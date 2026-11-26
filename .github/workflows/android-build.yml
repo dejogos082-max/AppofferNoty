@@ -28,10 +28,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -72,8 +72,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
-            if [ -f "$GITHUB_WORKSPACE/debug.keystore.base64" ]; then
-              base64 -d "$GITHUB_WORKSPACE/debug.keystore.base64" > "$GITHUB_WORKSPACE/debug.keystore"
+            if [ -f "$GITHUB_WORKSPACE/.github/debug.keystore.base64" ]; then
+              base64 -d "$GITHUB_WORKSPACE/.github/debug.keystore.base64" > "$GITHUB_WORKSPACE/debug.keystore"
             else
               echo "ERROR: debug.keystore.base64 not found. Refusing to generate a mismatched random keystore." >&2
               exit 1
@@ -131,7 +131,7 @@ jobs:
           ls -lh app/build/outputs/bundle/debug/app-debug-unsigned.aab
 
       - name: Upload Android binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: AppofferNoty-Android-${{ github.run_number }}
           path: |
