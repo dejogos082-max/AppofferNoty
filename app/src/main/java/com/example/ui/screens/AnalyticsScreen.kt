@@ -34,7 +34,8 @@ import com.example.data.model.UiState
 import com.example.ui.components.CategoryPerformanceChart
 import com.example.ui.components.DailyPerformanceChart
 import com.example.ui.components.PlatformBreakdownChart
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import com.example.viewmodel.AnalyticsDashboardModel
 
@@ -61,29 +62,18 @@ fun AnalyticsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "TELEMETRIA DE AFILIADOS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Painel de Performance",
-                        style = MaterialTheme.typography.headlineLarge
-                    )
-                }
+                Text(
+                    text = "Performance",
+                    style = MaterialTheme.typography.headlineLarge
+                )
             }
 
             if (!isSignedIn) {
                 item {
                     GuestSignInCard(
-                        title = "Acompanhe seus cliques, conversões e comissões",
-                        subtitle = "Entre com sua conta Google para registrar cliques em links afiliados e visualizar gráficos interativos calculados no motor C++ NDK.",
-                        highlights = listOf(
-                            "Gráficos Bezier interativos por toque com média móvel C++",
-                            "Medidor radial de eficiência e comparativo por plataforma",
-                            "Cálculo em tempo real de taxa de conversão, EPC e comissão"
-                        ),
+                        title = "Métricas de desempenho",
+                        subtitle = "Entre para acompanhar cliques e conversões.",
+                        highlights = emptyList(),
                         onAuthSuccess = onAuthSuccess
                     )
                 }
@@ -114,8 +104,8 @@ fun AnalyticsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             LumeLottieLoadingIndicator(
-                                size = 72.dp,
-                                label = "Calculando telemetria C++ NDK…"
+                                size = 64.dp,
+                                label = "Calculando métricas…"
                             )
                         }
                     }
@@ -141,9 +131,9 @@ fun AnalyticsScreen(
                     val data = dashboardState.data
                     val summary = data.nativeSummary
                     val engineDesc = if (summary.usingNativeCxx) {
-                        "Motor Analítico C++17 (NDK/JNI) ativo — média móvel nativa"
+                        "Motor C++ nativo"
                     } else {
-                        "Engine LumeMetrics ativo (módulo C++17 NDK pronto para compilação)"
+                        "Motor LumeMetrics"
                     }
 
                     if (useTwoColumns) {
@@ -160,10 +150,10 @@ fun AnalyticsScreen(
                                     EfficiencyRadialGauge(
                                         score = summary.efficiencyScore.toFloat(),
                                         conversionRateLabel = Formatters.formatPercent(summary.conversionRatePercent),
-                                        engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálculos",
+                                        engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálc.",
                                         scoreTextStyle = MaterialTheme.typography.displayMedium.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        )
+                                            fontFamily = OutfitFontFamily
+                                        ).tabularNumbers()
                                     )
                                     AnalyticsKpiGrid(data = data)
                                     ConversionFunnelCard(data = data)
@@ -183,10 +173,10 @@ fun AnalyticsScreen(
                             EfficiencyRadialGauge(
                                 score = summary.efficiencyScore.toFloat(),
                                 conversionRateLabel = Formatters.formatPercent(summary.conversionRatePercent),
-                                engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálculos",
+                                engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálc.",
                                 scoreTextStyle = MaterialTheme.typography.displayMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                )
+                                    fontFamily = OutfitFontFamily
+                                ).tabularNumbers()
                             )
                         }
                         item { AnalyticsKpiGrid(data = data) }
@@ -214,14 +204,14 @@ internal fun AnalyticsKpiGrid(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EditorialKpiCard(
-                label = "CLIQUES TOTAIS",
+                label = "Cliques",
                 value = data.totalClicks.toString(),
                 sublabel = "Índice ${summary.efficiencyScore.toInt()}/100",
                 accentPrimary = true,
                 modifier = Modifier.weight(1f)
             )
             EditorialKpiCard(
-                label = "CONVERSÕES",
+                label = "Conversões",
                 value = data.totalConversions.toString(),
                 sublabel = "Taxa ${Formatters.formatPercent(summary.conversionRatePercent)}",
                 accentPrimary = false,
@@ -233,16 +223,16 @@ internal fun AnalyticsKpiGrid(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EditorialKpiCard(
-                label = "COMISSÃO EST.",
+                label = "Comissão est.",
                 value = Formatters.formatBrl(summary.totalEstimatedCommission),
                 sublabel = "Ticket ${Formatters.formatBrl(summary.averageOrderValue)}",
                 accentPrimary = false,
                 modifier = Modifier.weight(1f)
             )
             EditorialKpiCard(
-                label = "EPC (GANHO/CLIQUE)",
+                label = "Ganho/clique",
                 value = Formatters.formatBrl(summary.epc),
-                sublabel = "Período ${data.rangeDays} dias",
+                sublabel = "${data.rangeDays} dias",
                 accentPrimary = true,
                 modifier = Modifier.weight(1f)
             )
@@ -276,9 +266,9 @@ private fun EditorialKpiCard(
             RollingNumericText(
                 text = value,
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold
-                ),
+                ).tabularNumbers(),
                 color = if (accentPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
             )
             Text(
@@ -306,18 +296,11 @@ internal fun ConversionFunnelCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "FUNIL DE CONVERSÃO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Cliques → Pedidos → Conversões",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Text(
+                text = "Funil de conversão",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
             ConversionFunnelCanvas(funnel = data.funnel)
         }
     }

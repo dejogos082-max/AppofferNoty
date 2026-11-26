@@ -440,21 +440,21 @@ private fun LumeOfertasAppShell(
                             },
                             onAddToCart = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta para adicionar produtos ao seu carrinho e sincronizar sua economia."
+                                    reason = "Entre para adicionar itens ao carrinho."
                                 ) {
                                     mainViewModel.onAddToCart(offer)
                                 }
                             },
                             onRegisterOrder = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta para registrar pedidos e receber atualizações de entrega em tempo real."
+                                    reason = "Entre para registrar e acompanhar pedidos."
                                 ) {
                                     mainViewModel.onRegisterOrder(offer, isStoredCatalogOffer = true)
                                 }
                             },
                             onToggleFavorite = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta para salvar promoções nos seus favoritos."
+                                    reason = "Entre para salvar favoritos."
                                 ) {
                                     mainViewModel.onToggleFavorite(offer)
                                 }
@@ -464,14 +464,14 @@ private fun LumeOfertasAppShell(
                             },
                             onTriggerAlertSync = {
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta para ativar e sincronizar alertas personalizados de ofertas relâmpago."
+                                    reason = "Entre para ativar alertas de preço."
                                 ) {
                                     mainViewModel.triggerImmediateAlertSync()
                                 }
                             },
                             onRequestSignIn = {
                                 pendingAuthAction = null
-                                signInPromptReason = "Entre com e-mail e senha ou Google para salvar promoções, usar o carrinho e ativar alertas de preço."
+                                signInPromptReason = "Entre para sincronizar favoritos, carrinho e alertas."
                             },
                             onNavigateToSearch = { activeTab = MainTab.SEARCH },
                             personalizedOffers = personalizedOffers,
@@ -508,21 +508,21 @@ private fun LumeOfertasAppShell(
                             },
                             onAddToCart = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para adicionar produtos ao seu carrinho."
+                                    reason = "Entre para adicionar itens ao carrinho."
                                 ) {
                                     mainViewModel.onAddToCart(offer)
                                 }
                             },
                             onRegisterOrder = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para registrar pedidos e acompanhar entregas."
+                                    reason = "Entre para registrar e acompanhar pedidos."
                                 ) {
                                     mainViewModel.onRegisterOrder(offer, isStoredCatalogOffer = true)
                                 }
                             },
                             onToggleFavorite = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para salvar promoções nos favoritos."
+                                    reason = "Entre para salvar favoritos."
                                 ) {
                                     mainViewModel.onToggleFavorite(offer)
                                 }
@@ -538,14 +538,14 @@ private fun LumeOfertasAppShell(
                             },
                             onToggleFavoriteMlItem = { item ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para salvar anúncios do Mercado Livre nos seus favoritos."
+                                    reason = "Entre para salvar favoritos."
                                 ) {
                                     mainViewModel.onToggleFavorite(item.toAffiliateOffer())
                                 }
                             },
                             onAddToCartMlItem = { item ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para adicionar itens do Mercado Livre ao carrinho."
+                                    reason = "Entre para adicionar itens ao carrinho."
                                 ) {
                                     mainViewModel.onAddToCart(item.toAffiliateOffer())
                                 }
@@ -640,7 +640,7 @@ private fun LumeOfertasAppShell(
                             onSetAccentPreset = themeViewModel::setAccentPreset,
                             onUpdateAlertPreferences = { flash, orders, promos ->
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta para salvar suas preferências de notificações e alertas."
+                                    reason = "Entre para salvar preferências de alerta."
                                 ) {
                                     mainViewModel.onUpdateAlertPreferences(flash, orders, promos)
                                 }
@@ -652,7 +652,7 @@ private fun LumeOfertasAppShell(
                             },
                             onOpenAdminPanel = {
                                 requireGoogleSignIn(
-                                    reason = "Entre na sua conta antes de validar o PIN do Painel Administrativo."
+                                    reason = "Entre para acessar o painel administrativo."
                                 ) {
                                     showAdminArea = true
                                 }

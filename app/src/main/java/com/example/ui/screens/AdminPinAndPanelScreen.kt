@@ -97,7 +97,9 @@ import com.example.ui.components.DailyPerformanceChart
 import com.example.ui.components.PlatformBadge
 import com.example.ui.components.PlatformBreakdownChart
 import com.example.ui.components.SmartOfferImage
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.AffiliateUrlValidator
 import com.example.util.Formatters
 import com.example.viewmodel.AnalyticsDashboardModel
@@ -165,10 +167,10 @@ fun AdminPinGateScreen(
                     )
                 }
 
-                Text("Código PIN de 6 Dígitos", style = MaterialTheme.typography.headlineMedium)
+                Text("Digite o PIN", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    text = "Validação criptográfica SHA-256 para gestão de estoques, ofertas, usuários e campanhas.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Informe o código de 6 dígitos.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
@@ -260,8 +262,8 @@ fun AdminPinGateScreen(
                                         Text(
                                             text = key,
                                             style = MaterialTheme.typography.headlineSmall.copy(
-                                                fontFamily = JetBrainsMonoFontFamily
-                                            )
+                                                fontFamily = OutfitFontFamily
+                                            ).tabularNumbers()
                                         )
                                     }
                                 }
@@ -385,7 +387,7 @@ fun AdminDashboardScreen(
                 selectedTabIndex = selectedTab,
                 edgePadding = 12.dp
             ) {
-                listOf("Ofertas & Estoque", "Campanhas", "Usuários", "Pedidos", "Analytics", "Sistema & API")
+                listOf("Ofertas", "Campanhas", "Usuários", "Pedidos", "Analytics", "Sistema")
                     .forEachIndexed { idx, label ->
                         Tab(
                             selected = selectedTab == idx,
@@ -478,8 +480,8 @@ private fun AdminOffersTab(
         if (offers.isEmpty()) {
             item {
                 Text(
-                    text = "Toque no botão + para cadastrar sua primeira oferta afiliada (Amazon, Mercado Livre, Shopee ou Magalu) com controle de estoque.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Toque em + para cadastrar sua primeira oferta.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -564,8 +566,8 @@ private fun AdminOffersTab(
                             Text(
                                 text = "Estoque: ${offer.stockCount} un.",
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
+                                    fontFamily = InterFontFamily
+                                ).tabularNumbers(),
                                 color = if (offer.stockCount <= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -841,7 +843,9 @@ private fun AdminOrdersTab(
                             PlatformBadge(platform = order.platformEnum())
                             Text(
                                 text = Formatters.formatBrl(order.amount),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily)
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = InterFontFamily
+                                ).tabularNumbers()
                             )
                         }
                         Text(order.offerTitle, style = MaterialTheme.typography.titleMedium)
@@ -884,9 +888,9 @@ private fun AdminGlobalAnalyticsTab(
     val perf by PerformanceTracker.snapshot.collectAsStateWithLifecycle()
     val summary = globalAnalytics.nativeSummary
     val engineDesc = if (summary.usingNativeCxx) {
-        "Motor Analítico C++17 (NDK/JNI) ativo — média móvel nativa"
+        "Motor C++ nativo"
     } else {
-        "Engine LumeMetrics ativo (módulo C++17 NDK pronto)"
+        "Motor LumeMetrics"
     }
 
     LazyColumn(
@@ -897,21 +901,14 @@ private fun AdminGlobalAnalyticsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "TELEMETRIA GLOBAL (EXCLUSIVO ADMIN)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(7 to "7 dias", 14 to "14 dias", 30 to "30 dias").forEach { (days, label) ->
-                        FilterChip(
-                            selected = selectedRangeDays == days,
-                            onClick = { onSelectRangeDays(days) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("admin_analytics_range_$days")
-                        )
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(7 to "7 dias", 14 to "14 dias", 30 to "30 dias").forEach { (days, label) ->
+                    FilterChip(
+                        selected = selectedRangeDays == days,
+                        onClick = { onSelectRangeDays(days) },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("admin_analytics_range_$days")
+                    )
                 }
             }
         }
@@ -920,10 +917,10 @@ private fun AdminGlobalAnalyticsTab(
             EfficiencyRadialGauge(
                 score = summary.efficiencyScore.toFloat(),
                 conversionRateLabel = Formatters.formatPercent(summary.conversionRatePercent),
-                engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálculos",
+                engineLabel = "$engineDesc • ${perf.nativeCallsCount} cálc.",
                 scoreTextStyle = MaterialTheme.typography.displayMedium.copy(
-                    fontFamily = JetBrainsMonoFontFamily
-                )
+                    fontFamily = OutfitFontFamily
+                ).tabularNumbers()
             )
         }
 

@@ -67,7 +67,9 @@ import com.example.core.designsystem.RollingNumericText
 import com.example.ui.components.DiscountStamp
 import com.example.ui.components.EditorialEmptyState
 import com.example.ui.components.PlatformBadge
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -108,7 +110,7 @@ fun SavedAndOrdersScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Salvos & Carrinho",
+            text = "Salvos",
             style = MaterialTheme.typography.headlineLarge
         )
 
@@ -131,7 +133,7 @@ fun SavedAndOrdersScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Modo offline • Favoritos salvos disponíveis para consulta",
+                        text = "Offline • Favoritos salvos",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
@@ -206,9 +208,9 @@ fun SavedAndOrdersScreen(
                                     Text(
                                         text = Formatters.formatBrl(fav.promoPrice),
                                         style = MaterialTheme.typography.titleLarge.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = OutfitFontFamily,
                                             fontWeight = FontWeight.Bold
-                                        ),
+                                        ).tabularNumbers(),
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Button(
@@ -216,7 +218,7 @@ fun SavedAndOrdersScreen(
                                         modifier = Modifier.height(44.dp),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
-                                        Text("Abrir oferta")
+                                        Text("Ver oferta")
                                     }
                                 }
                             }
@@ -225,14 +227,9 @@ fun SavedAndOrdersScreen(
                 }
                 item {
                     GuestSignInCard(
-                        title = "Salve ofertas, monte seu carrinho e ative alertas",
-                        subtitle = "Você pode navegar livremente pela Vitrine e Busca sem login. Entre com o Google apenas quando quiser sincronizar seus itens na nuvem.",
-                        highlights = listOf(
-                            "Salvar promoções favoritas em qualquer dispositivo",
-                            "Montar carrinho multiplataforma com cálculo de economia",
-                            "Configurar alertas com preço-alvo exato e notificações",
-                            "Acompanhar histórico de cliques e status de pedidos em tempo real"
-                        ),
+                        title = "Salve e acompanhe ofertas",
+                        subtitle = "Entre para sincronizar favoritos, carrinho e alertas.",
+                        highlights = emptyList(),
                         onAuthSuccess = onAuthSuccess
                     )
                 }
@@ -337,9 +334,9 @@ private fun FavoritesTabContent(
             item {
                 EditorialEmptyState(
                     icon = Icons.Filled.Favorite,
-                    title = "Nenhum favorito salvo",
-                    subtitle = "Toque no ícone de coração em qualquer oferta da Vitrine ou Busca para acompanhar preços e cupons aqui.",
-                    actionLabel = "Explorar Vitrine",
+                    title = "Sem favoritos",
+                    subtitle = "Toque no coração em qualquer oferta para salvar aqui.",
+                    actionLabel = "Ver ofertas",
                     onAction = onExploreDeals
                 )
             }
@@ -393,9 +390,9 @@ private fun FavoritesTabContent(
                             Text(
                                 text = Formatters.formatBrl(fav.promoPrice),
                                 style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = OutfitFontFamily,
                                     fontWeight = FontWeight.Bold
-                                ),
+                                ).tabularNumbers(),
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Button(
@@ -403,7 +400,7 @@ private fun FavoritesTabContent(
                                 modifier = Modifier.height(48.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Abrir oferta")
+                                Text("Ver oferta")
                                 Spacer(Modifier.size(6.dp))
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
                             }
@@ -470,9 +467,9 @@ private fun CartTabContent(
                     item {
                         EditorialEmptyState(
                             icon = Icons.Filled.ShoppingCart,
-                            title = "Seu carrinho está vazio",
-                            subtitle = "Adicione ofertas da Vitrine ou do Mercado Livre ao carrinho para comparar economia total e registrar seus pedidos.",
-                            actionLabel = "Explorar Ofertas",
+                            title = "Carrinho vazio",
+                            subtitle = "Adicione ofertas para acompanhar o total e economizar.",
+                            actionLabel = "Ver ofertas",
                             onAction = onExploreDeals
                         )
                     }
@@ -525,16 +522,16 @@ private fun CartSummaryCard(
             ) {
                 Column {
                     Text(
-                        text = "TOTAL DO CARRINHO",
+                        text = "Total",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     RollingNumericText(
                         text = Formatters.formatBrl(totalPromo),
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = OutfitFontFamily,
                             fontWeight = FontWeight.Bold
-                        ),
+                        ).tabularNumbers(),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
@@ -560,7 +557,7 @@ private fun CartSummaryCard(
                     .testTag("checkout_cart_button"),
                 shape = RoundedCornerShape(999.dp)
             ) {
-                Text("Registrar Pedidos do Carrinho ($totalUnits)")
+                Text("Finalizar ($totalUnits)")
             }
         }
     }
@@ -622,9 +619,9 @@ private fun CartItemCard(
                                 Text(
                                     text = Formatters.formatBrl(item.promoPrice * item.quantity),
                                     style = MaterialTheme.typography.titleLarge.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = OutfitFontFamily,
                                         fontWeight = FontWeight.Bold
-                                    ),
+                                    ).tabularNumbers(),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 if (item.quantity > 1L) {
@@ -647,7 +644,7 @@ private fun CartItemCard(
                                 }
                                 Text(
                                     text = item.quantity.toString(),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily)
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = InterFontFamily).tabularNumbers()
                                 )
                                 IconButton(
                                     onClick = { onUpdateQuantity(item.offerId, item.quantity + 1L) },
@@ -690,9 +687,9 @@ private fun ProductAlertsTabContent(
             item {
                 EditorialEmptyState(
                     icon = Icons.Filled.NotificationsActive,
-                    title = "Nenhum produto monitorado",
-                    subtitle = "Toque no ícone de sino em qualquer produto para definir um preço-alvo e receber alertas quando o valor cair ou o estoque ficar baixo.",
-                    actionLabel = "Explorar Vitrine",
+                    title = "Sem alertas ativos",
+                    subtitle = "Ative o sino em uma oferta para definir um preço-alvo.",
+                    actionLabel = "Ver ofertas",
                     onAction = onExploreDeals
                 )
             }
@@ -775,31 +772,31 @@ private fun ProductAlertsTabContent(
                         ) {
                             Column {
                                 Text(
-                                    text = "PREÇO ATUAL",
+                                    text = "Atual",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     text = Formatters.formatBrl(currentPrice),
                                     style = MaterialTheme.typography.titleMedium.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = InterFontFamily,
                                         fontWeight = FontWeight.Bold
-                                    ),
+                                    ).tabularNumbers(),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = "PREÇO-ALVO",
+                                    text = "Alvo",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = Formatters.formatBrl(targetPrice),
                                     style = MaterialTheme.typography.titleMedium.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = InterFontFamily,
                                         fontWeight = FontWeight.Bold
-                                    ),
+                                    ).tabularNumbers(),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -815,9 +812,9 @@ private fun ProductAlertsTabContent(
                             Text(
                                 text = evaluation.triggeredReason
                                     ?: if (remainingDrop > 0.0) {
-                                        "Faltam ${Formatters.formatBrl(remainingDrop)} para atingir seu preço-alvo"
+                                        "Faltam ${Formatters.formatBrl(remainingDrop)} para o alvo"
                                     } else {
-                                        "Monitorando queda de preço, oferta relâmpago e estoque baixo"
+                                        "Monitorando preço"
                                     },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -873,8 +870,8 @@ private fun HistoryTabContent(
                 EditorialEmptyState(
                     icon = Icons.Filled.History,
                     title = "Histórico vazio",
-                    subtitle = "Cada clique em link afiliado ou pedido registrado enquanto conectado fica salvo automaticamente aqui.",
-                    actionLabel = "Descobrir ofertas",
+                    subtitle = "Suas ofertas acessadas aparecem aqui.",
+                    actionLabel = "Ver ofertas",
                     onAction = onExploreDeals
                 )
             }
@@ -957,9 +954,9 @@ private fun OrdersTabContent(
             item {
                 EditorialEmptyState(
                     icon = Icons.Filled.LocalShipping,
-                    title = "Nenhum pedido rastreado",
-                    subtitle = "Ao comprar por um link afiliado ou finalizar o carrinho, acompanhe atualizações de entrega em tempo real aqui.",
-                    actionLabel = "Ir para Vitrine",
+                    title = "Sem pedidos",
+                    subtitle = "Seus pedidos registrados aparecem aqui.",
+                    actionLabel = "Ver ofertas",
                     onAction = onExploreDeals
                 )
             }
@@ -1037,9 +1034,9 @@ private fun OrderTrackingCard(
                     Text(
                         text = Formatters.formatBrl(order.amount),
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Bold
-                        ),
+                        ).tabularNumbers(),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(

@@ -174,7 +174,7 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Busca Avançada",
+                        text = "Buscar",
                         style = MaterialTheme.typography.headlineLarge
                     )
 
@@ -192,7 +192,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("search_query_input"),
-                            placeholder = { Text("Buscar produto, categoria ou cupom…") },
+                            placeholder = { Text("Buscar produto, loja ou cupom…") },
                             singleLine = true,
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             trailingIcon = {
@@ -414,7 +414,7 @@ fun SearchScreen(
                                 FilterChip(
                                     selected = filters.selectedCategory == null,
                                     onClick = { onUpdateFilters { it.copy(selectedCategory = null) } },
-                                    label = { Text("Todas categorias") }
+                                    label = { Text("Todas") }
                                 )
                             }
                             items(DefaultOfferCategories) { cat ->
@@ -496,8 +496,8 @@ fun SearchScreen(
                                     item {
                                         EditorialEmptyState(
                                             icon = Icons.Filled.Search,
-                                            title = "Nenhum resultado nos filtros",
-                                            subtitle = "Ajuste a faixa de preço, categoria ou explore a aba Mercado Livre API para resultados ao vivo.",
+                                            title = "Sem resultados",
+                                            subtitle = "Ajuste os filtros ou busque no Mercado Livre.",
                                             actionLabel = "Limpar filtros",
                                             onAction = onResetFilters
                                         )
@@ -540,7 +540,7 @@ fun SearchScreen(
                                 .testTag("search_ml_live_button"),
                             shape = RoundedCornerShape(999.dp)
                         ) {
-                            Text("Consultar API Pública do Mercado Livre")
+                            Text("Buscar no Mercado Livre")
                         }
 
                         when (mlLiveState) {
@@ -552,8 +552,8 @@ fun SearchScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     LumeLottieLoadingIndicator(
-                                        size = 68.dp,
-                                        label = "Consultando ofertas ao vivo no Mercado Livre…"
+                                        size = 64.dp,
+                                        label = "Buscando no Mercado Livre…"
                                     )
                                 }
                             }
@@ -582,7 +582,7 @@ fun SearchScreen(
                                             EditorialEmptyState(
                                                 icon = Icons.Filled.Search,
                                                 title = "Nenhum anúncio encontrado",
-                                                subtitle = "Digite um termo (ex: fone bluetooth, monitor 4k) e toque em Consultar API Pública do Mercado Livre."
+                                                subtitle = "Digite um produto e toque em Buscar."
                                             )
                                         }
                                     } else {
@@ -662,19 +662,19 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Filtros em Tempo Real", style = MaterialTheme.typography.headlineMedium)
+                    Text("Filtros", style = MaterialTheme.typography.headlineMedium)
                     TextButton(
                         onClick = onResetFilters,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Text("Redefinir")
+                        Text("Limpar")
                     }
                 }
 
                 // Price range
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Faixa de Preço: ${Formatters.formatBrl(filters.minPrice.toDouble())} – ${Formatters.formatBrl(filters.maxPrice.toDouble())}",
+                        text = "Preço: ${Formatters.formatBrl(filters.minPrice.toDouble())} – ${Formatters.formatBrl(filters.maxPrice.toDouble())}",
                         style = MaterialTheme.typography.titleSmall
                     )
                     RangeSlider(
@@ -738,7 +738,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Apenas ofertas relâmpago", style = MaterialTheme.typography.titleSmall)
+                    Text("Só relâmpago", style = MaterialTheme.typography.titleSmall)
                     Switch(
                         checked = filters.flashOnly,
                         onCheckedChange = { checked -> onUpdateFilters { it.copy(flashOnly = checked) } }
@@ -752,7 +752,7 @@ fun SearchScreen(
                         .height(48.dp),
                     shape = RoundedCornerShape(999.dp)
                 ) {
-                    Text("Aplicar Filtros")
+                    Text("Aplicar")
                 }
 
                 Spacer(Modifier.height(16.dp))

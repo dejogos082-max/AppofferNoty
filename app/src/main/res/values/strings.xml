@@ -1,25 +1,25 @@
 <resources>
     <string name="app_name">LumeOfertas</string>
-    <string name="brand_tagline">Curadoria editorial de ofertas afiliadas e inteligência de conversão</string>
+    <string name="brand_tagline">Ofertas e preços em tempo real</string>
 
     <!-- Auth -->
-    <string name="auth_headline">Ofertas curadas.\nDados em tempo real.</string>
-    <string name="auth_subtitle">Descubra promoções relâmpago do Mercado Livre, Amazon, Shopee e Magalu com rastreamento de cliques, histórico na nuvem e analytics nativo.</string>
+    <string name="auth_headline">Ofertas em tempo real.</string>
+    <string name="auth_subtitle">Compare preços, salve favoritos e receba alertas.</string>
     <string name="auth_tab_sign_in">Entrar</string>
     <string name="auth_tab_sign_up">Criar conta</string>
-    <string name="auth_name_label">Nome completo</string>
+    <string name="auth_name_label">Nome</string>
     <string name="auth_email_label">E-mail</string>
     <string name="auth_password_label">Senha</string>
     <string name="auth_confirm_password_label">Confirmar senha</string>
-    <string name="auth_sign_in_cta">Entrar com e-mail</string>
-    <string name="auth_sign_up_cta">Criar minha conta</string>
+    <string name="auth_sign_in_cta">Entrar</string>
+    <string name="auth_sign_up_cta">Criar conta</string>
     <string name="auth_forgot_password">Esqueci minha senha</string>
-    <string name="auth_or_divider">ou continue com</string>
-    <string name="auth_google_cta">Entrar com Google</string>
-    <string name="auth_loading">Autenticando com segurança…</string>
+    <string name="auth_or_divider">ou</string>
+    <string name="auth_google_cta">Continuar com Google</string>
+    <string name="auth_loading">Entrando…</string>
     <string name="auth_show_password">Mostrar senha</string>
     <string name="auth_hide_password">Ocultar senha</string>
-    <string name="auth_footer_note">Acesso seguro via Firebase Authentication (E-mail/Senha ou Google). Painel administrativo protegido por PIN.</string>
+    <string name="auth_footer_note">Protegido por Firebase Authentication.</string>
 
     <!-- Bottom / Rail Navigation -->
     <string name="nav_vitrine">Vitrine</string>
@@ -29,19 +29,19 @@
     <string name="nav_profile">Perfil</string>
 
     <!-- Vitrine / Home -->
-    <string name="home_flash_section">Ofertas Relâmpago</string>
-    <string name="home_curated_section">Seleção Editorial</string>
-    <string name="home_for_your_segment">Para seu perfil</string>
-    <string name="home_empty_title">Nenhuma oferta publicada ainda</string>
-    <string name="home_empty_subtitle">Explore a aba Buscar para descobrir ofertas ao vivo ou volte em breve para novas promoções selecionadas.</string>
-    <string name="cta_open_affiliate">Ir para a oferta</string>
-    <string name="cta_register_order">Registrar pedido</string>
+    <string name="home_flash_section">Relâmpago</string>
+    <string name="home_curated_section">Ofertas</string>
+    <string name="home_for_your_segment">Para você</string>
+    <string name="home_empty_title">Sem ofertas no momento</string>
+    <string name="home_empty_subtitle">Explore a busca para novas promoções.</string>
+    <string name="cta_open_affiliate">Ver oferta</string>
+    <string name="cta_register_order">Pedido</string>
 
     <!-- Search -->
-    <string name="search_placeholder">Buscar ofertas, marcas ou Mercado Livre…</string>
-    <string name="search_filters_title">Filtros Avançados</string>
-    <string name="search_source_catalog">Catálogo Afiliado</string>
-    <string name="search_source_ml_live">Mercado Livre API</string>
+    <string name="search_placeholder">Buscar produto, loja ou cupom…</string>
+    <string name="search_filters_title">Filtros</string>
+    <string name="search_source_catalog">Catálogo</string>
+    <string name="search_source_ml_live">Mercado Livre</string>
 
     <!-- Saved & Orders -->
     <string name="tab_favorites">Favoritos</string>
@@ -49,24 +49,24 @@
     <string name="tab_orders">Pedidos</string>
 
     <!-- Analytics -->
-    <string name="analytics_title">Painel de Performance</string>
-    <string name="analytics_subtitle">Cliques, conversões e comissão estimada via motor C++ NDK</string>
+    <string name="analytics_title">Performance</string>
+    <string name="analytics_subtitle">Cliques, conversões e comissão</string>
 
     <!-- Profile & Admin -->
-    <string name="profile_theme_title">Modo Noturno e Aparência</string>
-    <string name="profile_notifications_title">Notificações Inteligentes</string>
-    <string name="profile_admin_card_title">Painel Administrativo</string>
-    <string name="profile_admin_card_subtitle">Gerencie estoques, ofertas afiliadas, grupos de clientes e disparos de campanhas via PIN.</string>
-    <string name="admin_pin_title">Acesso Administrativo</string>
-    <string name="admin_pin_subtitle">Digite o código PIN de 6 dígitos para desbloquear controle total.</string>
-    <string name="admin_pin_error">PIN incorreto. Verifique o código de 6 dígitos.</string>
+    <string name="profile_theme_title">Aparência</string>
+    <string name="profile_notifications_title">Notificações</string>
+    <string name="profile_admin_card_title">Painel administrativo</string>
+    <string name="profile_admin_card_subtitle">Gerencie ofertas, estoque e campanhas.</string>
+    <string name="admin_pin_title">Acesso administrativo</string>
+    <string name="admin_pin_subtitle">Digite o PIN de 6 dígitos.</string>
+    <string name="admin_pin_error">PIN incorreto. Tente novamente.</string>
     <string name="sign_out_label">Sair da conta</string>
 
     <!-- Notifications -->
-    <string name="notif_channel_flash_name">Ofertas Relâmpago</string>
-    <string name="notif_channel_flash_desc">Alertas prioritários de descontos por tempo limitado</string>
-    <string name="notif_channel_orders_name">Atualizações de Pedidos</string>
-    <string name="notif_channel_orders_desc">Mudanças de status em tempo real dos pedidos rastreados</string>
-    <string name="notif_channel_campaigns_name">Promoções Personalizadas</string>
-    <string name="notif_channel_campaigns_desc">Ofertas segmentadas para seu perfil de interesses</string>
+    <string name="notif_channel_flash_name">Ofertas relâmpago</string>
+    <string name="notif_channel_flash_desc">Descontos por tempo limitado</string>
+    <string name="notif_channel_orders_name">Pedidos</string>
+    <string name="notif_channel_orders_desc">Atualizações dos seus pedidos</string>
+    <string name="notif_channel_campaigns_name">Promoções</string>
+    <string name="notif_channel_campaigns_desc">Ofertas dos seus interesses</string>
 </resources>

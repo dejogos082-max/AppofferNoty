@@ -79,6 +79,8 @@ import com.example.ui.components.FlashHeroBanner
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
 import com.example.ui.components.PlatformBadge
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
@@ -253,7 +255,7 @@ fun VitrineScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Modo offline ativo — exibindo ofertas salvas localmente",
+                                        text = "Offline • Exibindo ofertas salvas",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
@@ -379,13 +381,6 @@ fun VitrineScreen(
                                                     }
                                                 }
                                                 Text(
-                                                    text = offer.category.uppercase(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
                                                     text = offer.title,
                                                     style = MaterialTheme.typography.titleSmall,
                                                     maxLines = 2,
@@ -393,7 +388,9 @@ fun VitrineScreen(
                                                 )
                                                 Text(
                                                     text = Formatters.formatBrl(offer.promoPrice),
-                                                    style = MaterialTheme.typography.titleMedium,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontFamily = OutfitFontFamily
+                                                    ).tabularNumbers(),
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
@@ -419,14 +416,14 @@ fun VitrineScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Promoções para ${userSegment.displayName}",
-                                        style = MaterialTheme.typography.titleMedium
+                                        text = "Campanhas",
+                                        style = MaterialTheme.typography.headlineSmall
                                     )
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     items(relevantCampaigns, key = { it.id }) { campaign ->
                                         Surface(
-                                            modifier = Modifier.width(280.dp),
+                                            modifier = Modifier.width(264.dp),
                                             shape = MaterialTheme.shapes.medium,
                                             color = MaterialTheme.colorScheme.primaryContainer,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
@@ -436,7 +433,7 @@ fun VitrineScreen(
                                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
-                                                    text = "${campaign.platformEnum().displayName.uppercase()} • ${campaign.targetSegmentEnum().displayName.uppercase()}",
+                                                    text = campaign.platformEnum().displayName.uppercase(),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
@@ -451,7 +448,7 @@ fun VitrineScreen(
                                                     text = campaign.message,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                                                    maxLines = 2,
+                                                    maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
@@ -477,7 +474,7 @@ fun VitrineScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Ofertas Relâmpago",
+                                        text = "Relâmpago",
                                         style = MaterialTheme.typography.headlineMedium
                                     )
                                 }
@@ -515,7 +512,9 @@ fun VitrineScreen(
                                                 )
                                                 Text(
                                                     text = Formatters.formatBrl(offer.promoPrice),
-                                                    style = MaterialTheme.typography.titleMedium,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontFamily = OutfitFontFamily
+                                                    ).tabularNumbers(),
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
@@ -535,11 +534,11 @@ fun VitrineScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Seleção Editorial",
+                                text = "Ofertas",
                                 style = MaterialTheme.typography.headlineMedium
                             )
                             Text(
-                                text = "$totalVisible ofertas disponíveis",
+                                text = "$totalVisible itens",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -656,9 +655,9 @@ fun VitrineScreen(
                             item {
                                 EditorialEmptyState(
                                     icon = Icons.Filled.LocalOffer,
-                                    title = "Nenhuma oferta disponível no momento",
-                                    subtitle = "Explore a aba Buscar para consultar ofertas ao vivo ou volte em breve para novas promoções selecionadas.",
-                                    actionLabel = "Explorar Busca",
+                                    title = "Sem ofertas no momento",
+                                    subtitle = "Explore a busca para encontrar promoções ao vivo.",
+                                    actionLabel = "Ir para Busca",
                                     onAction = onNavigateToSearch
                                 )
                             }

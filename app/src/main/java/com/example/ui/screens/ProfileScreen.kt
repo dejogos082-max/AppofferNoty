@@ -85,22 +85,18 @@ fun ProfileScreen(
     ) {
         item {
             Text(
-                text = "Perfil & Ajustes",
+                text = "Perfil",
                 style = MaterialTheme.typography.headlineLarge
             )
         }
 
-        // Google User Profile Card or Optional Guest Sign-In Card
+        // User Profile Card or Optional Guest Sign-In Card
         item {
             if (!isSignedIn) {
                 GuestSignInCard(
-                    title = "Navegando como Visitante",
-                    subtitle = "O login Google não é obrigatório para explorar ofertas e personalizar o tema. Entre quando quiser salvar promoções, usar o carrinho ou receber alertas.",
-                    highlights = listOf(
-                        "Favoritos, carrinho e alertas de preço-alvo sincronizados",
-                        "Notificações personalizadas por categoria de interesse",
-                        "Acompanhamento de pedidos e histórico em qualquer dispositivo"
-                    ),
+                    title = "Sua conta",
+                    subtitle = "Entre para salvar favoritos, alertas e pedidos.",
+                    highlights = emptyList(),
                     onAuthSuccess = onAuthSuccess
                 )
             } else {
@@ -154,7 +150,7 @@ fun ProfileScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = "PERFIL: ${(userProfile?.segmentEnum()?.displayName ?: "Novo").uppercase()}",
+                                    text = userProfile?.segmentEnum()?.displayName ?: "Novo",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -181,13 +177,8 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Interesses do Feed (Para Você)",
+                        text = "Interesses",
                         style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Escolha suas categorias favoritas para personalizar as ofertas recomendadas na Vitrine.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,7 +210,7 @@ fun ProfileScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Modo Noturno Personalizável", style = MaterialTheme.typography.titleMedium)
+                    Text("Aparência", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -234,7 +225,7 @@ fun ProfileScreen(
                         }
                     }
 
-                    Text("Cor de Acento Editorial", style = MaterialTheme.typography.titleSmall)
+                    Text("Cor de destaque", style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LumeAccentPreset.entries.forEach { preset ->
                             val swatch = when (preset) {
@@ -287,7 +278,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Filled.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Notificações & Alertas", style = MaterialTheme.typography.titleMedium)
+                        Text("Notificações", style = MaterialTheme.typography.titleMedium)
                     }
 
                     if (!notificationsPermitted) {
@@ -298,25 +289,25 @@ fun ProfileScreen(
                                 .height(48.dp),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Permitir Notificações no Android")
+                            Text("Permitir notificações")
                         }
                     }
 
                     AlertToggleRow(
-                        title = "Ofertas Relâmpago",
-                        subtitle = "Alertas instantâneos de grandes descontos com estoque limitado",
+                        title = "Ofertas relâmpago",
+                        subtitle = "Descontos por tempo limitado",
                         checked = flashEnabled,
                         onCheckedChange = { onUpdateAlertPreferences(it, orderEnabled, promoEnabled) }
                     )
                     AlertToggleRow(
-                        title = "Atualizações de Pedidos",
-                        subtitle = "Notificações em tempo real ao confirmar ou enviar pedidos",
+                        title = "Pedidos",
+                        subtitle = "Atualizações de status",
                         checked = orderEnabled,
                         onCheckedChange = { onUpdateAlertPreferences(flashEnabled, it, promoEnabled) }
                     )
                     AlertToggleRow(
-                        title = "Promoções Personalizadas",
-                        subtitle = "Campanhas exclusivas para o seu grupo de interesses",
+                        title = "Promoções",
+                        subtitle = "Ofertas dos seus interesses",
                         checked = promoEnabled,
                         onCheckedChange = { onUpdateAlertPreferences(flashEnabled, orderEnabled, it) }
                     )
@@ -343,7 +334,7 @@ fun ProfileScreen(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "Sair da conta Google",
+                        text = "Sair da conta",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.error
                     )

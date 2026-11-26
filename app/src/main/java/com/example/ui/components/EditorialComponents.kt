@@ -60,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,11 +74,13 @@ import com.example.core.model.RiveDealMood
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
 import com.example.data.model.LiveMercadoLivreItem
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlatformAmazon
 import com.example.ui.theme.PlatformMagalu
 import com.example.ui.theme.PlatformMercadoLivre
 import com.example.ui.theme.PlatformShopee
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import kotlinx.coroutines.delay
 
@@ -179,7 +182,7 @@ fun FlashHeroBanner(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(236.dp)
+            .height(208.dp)
             .testTag("flash_hero_banner")
             .clickable {
                 if (offer != null) onOpenOffer(offer) else onExploreSearch()
@@ -239,7 +242,7 @@ fun FlashHeroBanner(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = if (offer != null) "RELÂMPAGO • ${offer.discountPercent}% OFF" else "CURADORIA AO VIVO",
+                                    text = if (offer != null) "RELÂMPAGO • ${offer.discountPercent}% OFF" else "DESTAQUES",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
@@ -281,7 +284,7 @@ fun FlashHeroBanner(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = offer?.title ?: remoteHeadline.ifBlank { "Ofertas Afiliadas de Alta Conversão" },
+                        text = offer?.title ?: remoteHeadline.ifBlank { "Melhores ofertas de hoje" },
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color(0xFFF7F4EE),
                         maxLines = 2,
@@ -294,10 +297,10 @@ fun FlashHeroBanner(
                         ) {
                             Text(
                                 text = Formatters.formatBrl(offer.promoPrice),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = OutfitFontFamily,
                                     fontWeight = FontWeight.Bold
-                                ),
+                                ).tabularNumbers(),
                                 color = MaterialTheme.colorScheme.primary
                             )
                             if (offer.originalPrice > offer.promoPrice) {
@@ -305,17 +308,18 @@ fun FlashHeroBanner(
                                     text = Formatters.formatBrl(offer.originalPrice),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         textDecoration = TextDecoration.LineThrough
-                                    ),
+                                    ).tabularNumbers(),
                                     color = Color(0xFFB5AFA6)
                                 )
                             }
                         }
                     } else {
                         Text(
-                            text = "Explore a busca ao vivo de ofertas e acompanhe o histórico de preços em tempo real.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Preços atualizados em tempo real.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFD6D0C7),
-                            maxLines = 2
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -326,10 +330,14 @@ fun FlashHeroBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = offer?.let { "${it.platformEnum().displayName} • ${it.stockCount} em estoque" }
-                            ?: "Mercado Livre • Amazon • Shopee • Magalu",
+                        text = offer?.let {
+                            if (it.stockCount in 1..10) "${it.platformEnum().displayName} • ${it.stockCount} un."
+                            else it.platformEnum().displayName
+                        } ?: "ML • Amazon • Shopee • Magalu",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFD6D0C7)
+                        color = Color(0xFFD6D0C7),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -507,9 +515,9 @@ fun EditorialOfferCard(
                         Text(
                             text = Formatters.formatBrl(offer.promoPrice),
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = OutfitFontFamily,
                                 fontWeight = FontWeight.Bold
-                            ),
+                            ).tabularNumbers(),
                             color = MaterialTheme.colorScheme.primary
                         )
                         if (offer.originalPrice > offer.promoPrice) {
@@ -517,7 +525,7 @@ fun EditorialOfferCard(
                                 text = Formatters.formatBrl(offer.originalPrice),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     textDecoration = TextDecoration.LineThrough
-                                ),
+                                ).tabularNumbers(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -525,62 +533,56 @@ fun EditorialOfferCard(
                 }
             }
 
-            if (offer.description.isNotBlank()) {
-                Text(
-                    text = offer.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+            if (offer.stockCount <= 10 || offer.couponCode.isNotBlank() || offer.category.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Inventory2,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = if (offer.stockCount <= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (offer.stockCount > 0) "${offer.stockCount} un." else "Esgotado",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                    if (offer.stockCount <= 10) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Inventory2,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (offer.stockCount <= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (offer.stockCount > 0) "${offer.stockCount} un." else "Esgotado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
-                }
-                Text(
-                    text = "${offer.category} • ${offer.clickCount} cliques",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (offer.couponCode.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "CUPOM ${offer.couponCode}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                    Text(
+                        text = offer.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (offer.couponCode.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = offer.couponCode,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -730,9 +732,9 @@ fun LiveMercadoLivreCard(
                         Text(
                             text = Formatters.formatBrl(item.price),
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.Bold
-                            ),
+                            ).tabularNumbers(),
                             color = MaterialTheme.colorScheme.primary
                         )
                         if (item.originalPrice > item.price) {
@@ -740,7 +742,7 @@ fun LiveMercadoLivreCard(
                                 text = Formatters.formatBrl(item.originalPrice),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     textDecoration = TextDecoration.LineThrough
-                                ),
+                                ).tabularNumbers(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -832,28 +834,30 @@ fun EditorialEmptyState(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                LumeLottieEmptyBadge(size = 86.dp)
+                LumeLottieEmptyBadge(size = 76.dp)
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))

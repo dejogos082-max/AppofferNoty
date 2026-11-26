@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -74,7 +75,9 @@ import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
 import com.example.core.model.RiveDealMood
 import com.example.data.model.AffiliateOffer
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import kotlinx.coroutines.delay
 
@@ -156,17 +159,10 @@ fun OfferDetailPane(
                         )
                     }
                 }
-                Column {
-                    Text(
-                        text = "DETALHES DA OFERTA",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = offer.category,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
+                Text(
+                    text = offer.category.ifBlank { "Oferta" },
+                    style = MaterialTheme.typography.titleLarge
+                )
             }
 
             Row(
@@ -265,9 +261,9 @@ fun OfferDetailPane(
                         RollingNumericText(
                             text = Formatters.formatBrl(offer.promoPrice),
                             style = MaterialTheme.typography.displayMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = OutfitFontFamily,
                                 fontWeight = FontWeight.Bold
-                            ),
+                            ).tabularNumbers(),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -324,16 +320,16 @@ fun OfferDetailPane(
                         ) {
                             Column {
                                 Text(
-                                    text = "CUPOM AFILIADO VERIFICADO",
+                                    text = "CUPOM",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = offer.couponCode,
                                     style = MaterialTheme.typography.titleLarge.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFamily = InterFontFamily,
                                         fontWeight = FontWeight.Bold
-                                    ),
+                                    ).tabularNumbers(),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
@@ -435,18 +431,11 @@ fun OfferDetailPane(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
-                        Column {
-                            Text(
-                                text = "Comparador de Preços",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Histórico real sincronizado (Firestore + Room)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Histórico de preços",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
@@ -459,19 +448,19 @@ fun OfferDetailPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PriceStatPill(
-                        label = "MENOR PREÇO",
+                        label = "Menor",
                         value = Formatters.formatBrl(effectiveMin),
                         highlighted = true,
                         modifier = Modifier.weight(1f)
                     )
                     PriceStatPill(
-                        label = "MÉDIA",
+                        label = "Média",
                         value = Formatters.formatBrl(effectiveAvg),
                         highlighted = false,
                         modifier = Modifier.weight(1f)
                     )
                     PriceStatPill(
-                        label = "MAIOR",
+                        label = "Maior",
                         value = Formatters.formatBrl(effectiveMax),
                         highlighted = false,
                         modifier = Modifier.weight(1f)
@@ -636,9 +625,9 @@ private fun PriceStatPill(
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Bold
-                ),
+                ).tabularNumbers(),
                 color = if (highlighted) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
@@ -662,19 +651,21 @@ fun OfferDetailEmptyPlaceholder(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(
-                modifier = Modifier.padding(28.dp),
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LumeLottieEmptyBadge(size = 86.dp)
+                LumeLottieEmptyBadge(size = 76.dp)
                 Text(
                     text = "Selecione uma oferta",
-                    style = MaterialTheme.typography.headlineMedium
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Toque em qualquer oferta da lista ao lado para inspecionar cupom, termômetro de desconto e ações rápidas sem sair da Vitrine.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Toque em uma oferta para ver preço, cupom e histórico.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         }

@@ -45,7 +45,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.LumeMotionTokens
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import com.example.viewmodel.CategoryMetricBreakdown
 import com.example.viewmodel.DailySeriesPoint
@@ -106,11 +107,11 @@ fun DailyPerformanceChart(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Evolução de Cliques & Conversões",
+                        text = "Cliques e conversões",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Toque ou arraste no gráfico para inspecionar cada dia",
+                        text = "Toque ou arraste para inspecionar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -148,9 +149,9 @@ fun DailyPerformanceChart(
                             Text(
                                 text = "${pt.clicks} cl • ${pt.conversions} conv • MA ${String.format("%.1f", pt.movingAverage)}",
                                 style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFamily = InterFontFamily,
                                     fontWeight = FontWeight.SemiBold
-                                ),
+                                ).tabularNumbers(),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
@@ -162,12 +163,12 @@ fun DailyPerformanceChart(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(150.dp),
+                        .height(140.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Clique em ofertas ou registre pedidos para visualizar a curva interativa diária.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Sem atividade no período.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -340,7 +341,7 @@ fun PlatformBreakdownChart(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Desempenho por Plataforma",
+                text = "Por plataforma",
                 style = MaterialTheme.typography.titleMedium
             )
             items.forEach { entry ->
@@ -405,13 +406,13 @@ fun CategoryPerformanceChart(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Conversão por Categoria",
+                text = "Por categoria",
                 style = MaterialTheme.typography.titleMedium
             )
             if (items.isEmpty()) {
                 Text(
-                    text = "Sem interações registradas nas categorias no período selecionado.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Sem dados no período.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
@@ -454,9 +455,9 @@ fun CategoryPerformanceChart(
                         Text(
                             text = "${cat.clicks} cl • ${Formatters.formatPercent(convRate)}",
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.SemiBold
-                            ),
+                            ).tabularNumbers(),
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
