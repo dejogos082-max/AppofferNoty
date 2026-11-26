@@ -1,0 +1,546 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'dejogos082@gmail.com' &&
+         request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admin_sessions/$(request.auth.uid))
+      );
+    }
+
+    function isValidPlatform(p) {
+      return p is string && p in ['MERCADO_LIVRE', 'AMAZON', 'SHOPEE', 'MAGALU'];
+    }
+
+    function isValidUserSegment(s) {
+      return s is string && s in ['GENERAL', 'TECH', 'VIP', 'NEW', 'REACTIVATION'];
+    }
+
+    function isValidTargetSegment(s) {
+      return s is string && s in ['ALL', 'GENERAL', 'TECH', 'VIP', 'NEW', 'REACTIVATION'];
+    }
+
+    function isValidHttpsUrl(url) {
+      return url is string && url.size() >= 10 && url.size() <= 800 && url.matches('^https://.*');
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string && url.size() <= 600 && (url.size() == 0 || url.matches('^https://.*'));
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 200 &&
+             (!('photoUrl' in data) || data.photoUrl == null || isValidOptionalUrl(data.photoUrl)) &&
+             isValidUserSegment(data.segment) &&
+             data.accountStatus is string && data.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
+             data.totalClicks is int && data.totalClicks >= 0 &&
+             data.totalConversions is int && data.totalConversions >= 0 &&
+             data.favoriteCategory is string && data.favoriteCategory.size() <= 80 &&
+             data.flashAlertsEnabled is bool &&
+             data.orderAlertsEnabled is bool &&
+             data.promoAlertsEnabled is bool &&
+             (!('interestCategories' in data) || (data.interestCategories is list && data.interestCategories.size() <= 12)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminSession(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.pinDigest is string &&
+             data.pinDigest == '75909dede1abea4b18a98770494d55871996839da970a54065de9dbd1a09674e' &&
+             data.grantedAt is timestamp && data.grantedAt <= request.time;
+    }
+
+    function isValidOffer(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+             data.description is string && data.description.size() <= 600 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 1000000 &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= data.originalPrice &&
+             data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 99 &&
+             isValidOptionalUrl(data.imageUrl) &&
+             isValidHttpsUrl(data.affiliateUrl) &&
+             data.couponCode is string && data.couponCode.size() <= 40 &&
+             data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 1000000 &&
+             data.flashDeal is bool &&
+             data.flashEndsAtMillis is int && data.flashEndsAtMillis >= 0 &&
+             isValidTargetSegment(data.targetSegment) &&
+             data.active is bool &&
+             data.clickCount is int && data.clickCount >= 0 &&
+             data.conversionCount is int && data.conversionCount >= 0 &&
+             data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 0.5 &&
+             data.externalId is string && data.externalId.size() <= 80 &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFavorite(data) {
+      return data.offerId is string && isValidId(data.offerId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= 1000000 &&
+             data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 1000000 &&
+             data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 99 &&
+             isValidOptionalUrl(data.imageUrl) &&
+             isValidHttpsUrl(data.affiliateUrl) &&
+             data.savedAt is timestamp && data.savedAt <= request.time;
+    }
+
+    function isValidCartItem(data) {
+      return data.offerId is string && isValidId(data.offerId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= 1000000 &&
+             data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 1000000 &&
+             data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 99 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 99 &&
+             isValidOptionalUrl(data.imageUrl) &&
+             isValidHttpsUrl(data.affiliateUrl) &&
+             data.addedAt is timestamp && data.addedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProductAlert(data) {
+      return data.offerId is string && isValidId(data.offerId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.watchedPrice is number && data.watchedPrice > 0 && data.watchedPrice <= 1000000 &&
+             (!('targetPrice' in data) || (data.targetPrice is number && data.targetPrice > 0 && data.targetPrice <= 1000000)) &&
+             data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 1000000 &&
+             data.notifyPriceDrop is bool &&
+             data.notifyFlashDeal is bool &&
+             data.notifyLowStock is bool &&
+             isValidOptionalUrl(data.imageUrl) &&
+             isValidHttpsUrl(data.affiliateUrl) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPriceHistorySnapshot(data) {
+      return data.offerId is string && isValidId(data.offerId) &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= 1000000 &&
+             data.originalPrice is number && data.originalPrice > 0 && data.originalPrice <= 1000000 &&
+             data.promoPrice <= data.originalPrice &&
+             data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 99 &&
+             data.source is string && data.source in ['ADMIN_CREATE', 'ADMIN_UPDATE', 'SYNC'] &&
+             data.offerActive is bool &&
+             data.recordedAt is timestamp && data.recordedAt <= request.time;
+    }
+
+    function isValidHistoryEntry(data) {
+      return data.offerId is string && isValidId(data.offerId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= 1000000 &&
+             data.actionType is string && data.actionType in ['VIEW', 'CLICK', 'CONVERSION'] &&
+             isValidHttpsUrl(data.affiliateUrl) &&
+             data.visitedAt is timestamp && data.visitedAt <= request.time;
+    }
+
+    function isValidAnalyticsEvent(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.offerId is string && isValidId(data.offerId) &&
+             data.offerTitle is string && data.offerTitle.size() >= 1 && data.offerTitle.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.eventType is string && data.eventType in ['CLICK', 'CONVERSION'] &&
+             data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= 1000000 &&
+             data.estimatedCommission is number && data.estimatedCommission >= 0 && data.estimatedCommission <= 500000 &&
+             data.dayBucket is int && data.dayBucket >= 18000 && data.dayBucket <= 50000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.offerId is string && isValidId(data.offerId) &&
+             data.offerTitle is string && data.offerTitle.size() >= 1 && data.offerTitle.size() <= 160 &&
+             isValidPlatform(data.platform) &&
+             data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+             data.status is string && data.status in ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED'] &&
+             data.trackingNote is string && data.trackingNote.size() <= 240 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCampaign(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 300 &&
+             isValidTargetSegment(data.targetSegment) &&
+             data.offerId is string && data.offerId.size() <= 128 &&
+             isValidPlatform(data.platform) &&
+             data.active is bool &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. Admin Sessions (PIN SHA-256 verification)
+    match /admin_sessions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               isOwner(userId) &&
+                               incoming().keys().hasAll(['userId', 'pinDigest', 'grantedAt']) &&
+                               incoming().keys().hasOnly(['userId', 'pinDigest', 'grantedAt']) &&
+                               isValidAdminSession(incoming());
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Users (PII isolated to owner or verified admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().accountStatus == 'ACTIVE' &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'email', 'segment', 'accountStatus',
+                         'totalClicks', 'totalConversions', 'favoriteCategory',
+                         'flashAlertsEnabled', 'orderAlertsEnabled', 'promoAlertsEnabled',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'photoUrl', 'segment', 'accountStatus',
+                         'totalClicks', 'totalConversions', 'favoriteCategory', 'interestCategories',
+                         'flashAlertsEnabled', 'orderAlertsEnabled', 'promoAlertsEnabled',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Admin user management
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'segment', 'accountStatus', 'favoriteCategory', 'updatedAt'
+                         ])) ||
+                         // Action: Owner profile & preferences update (cannot self-modify accountStatus or email)
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'photoUrl', 'segment', 'totalClicks', 'totalConversions',
+                           'favoriteCategory', 'interestCategories', 'flashAlertsEnabled',
+                           'orderAlertsEnabled', 'promoAlertsEnabled', 'updatedAt'
+                         ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // 2a. User Favorites (strictly user-scoped subcollection)
+      match /favorites/{offerId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(offerId) &&
+                                 isOwner(userId) &&
+                                 incoming().keys().hasAll([
+                                   'offerId', 'title', 'platform', 'category', 'promoPrice',
+                                   'originalPrice', 'discountPercent', 'imageUrl', 'affiliateUrl', 'savedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'offerId', 'title', 'platform', 'category', 'promoPrice',
+                                   'originalPrice', 'discountPercent', 'imageUrl', 'affiliateUrl', 'savedAt'
+                                 ]) &&
+                                 isValidFavorite(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+      }
+
+      // 2b. User Cart (strictly user-scoped subcollection)
+      match /cart/{offerId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(offerId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'offerId', 'title', 'platform', 'category', 'promoPrice',
+                           'originalPrice', 'discountPercent', 'quantity', 'imageUrl',
+                           'affiliateUrl', 'addedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'offerId', 'title', 'platform', 'category', 'promoPrice',
+                           'originalPrice', 'discountPercent', 'quantity', 'imageUrl',
+                           'affiliateUrl', 'addedAt', 'updatedAt'
+                         ]) &&
+                         isValidCartItem(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(offerId) &&
+                         isOwner(userId) &&
+                         incoming().offerId == existing().offerId &&
+                         incoming().addedAt == existing().addedAt &&
+                         isValidCartItem(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'quantity', 'promoPrice', 'originalPrice', 'discountPercent', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+      }
+
+      // 2c. User Product Alerts (strictly user-scoped subcollection)
+      match /product_alerts/{offerId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(offerId) &&
+                                 isOwner(userId) &&
+                                 incoming().keys().hasAll([
+                                   'offerId', 'title', 'platform', 'category', 'watchedPrice',
+                                   'originalPrice', 'notifyPriceDrop', 'notifyFlashDeal',
+                                   'notifyLowStock', 'imageUrl', 'affiliateUrl', 'createdAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'offerId', 'title', 'platform', 'category', 'watchedPrice', 'targetPrice',
+                                   'originalPrice', 'notifyPriceDrop', 'notifyFlashDeal',
+                                   'notifyLowStock', 'imageUrl', 'affiliateUrl', 'createdAt'
+                                 ]) &&
+                                 isValidProductAlert(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(offerId) && isOwner(userId);
+      }
+
+      // 2d. User Click & View History (strictly user-scoped subcollection)
+      match /history/{eventId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(eventId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(eventId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'offerId', 'title', 'platform', 'category', 'promoPrice',
+                           'actionType', 'affiliateUrl', 'visitedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'offerId', 'title', 'platform', 'category', 'promoPrice',
+                           'actionType', 'affiliateUrl', 'visitedAt'
+                         ]) &&
+                         isValidHistoryEntry(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+    }
+
+    // 3. Affiliate Offers Catalog (active offers publicly browsable; all mutations require auth/admin)
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId) && (resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'title', 'description', 'platform', 'category', 'originalPrice',
+                         'promoPrice', 'discountPercent', 'imageUrl', 'affiliateUrl',
+                         'couponCode', 'stockCount', 'flashDeal', 'flashEndsAtMillis',
+                         'targetSegment', 'active', 'clickCount', 'conversionCount',
+                         'commissionRate', 'externalId', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'description', 'platform', 'category', 'originalPrice',
+                         'promoPrice', 'discountPercent', 'imageUrl', 'affiliateUrl',
+                         'couponCode', 'stockCount', 'flashDeal', 'flashEndsAtMillis',
+                         'targetSegment', 'active', 'clickCount', 'conversionCount',
+                         'commissionRate', 'externalId', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOffer(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       isValidOffer(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Admin full offer & stock management
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'description', 'platform', 'category', 'originalPrice',
+                           'promoPrice', 'discountPercent', 'imageUrl', 'affiliateUrl',
+                           'couponCode', 'stockCount', 'flashDeal', 'flashEndsAtMillis',
+                           'targetSegment', 'active', 'commissionRate', 'externalId', 'updatedAt'
+                         ])) ||
+                         // Action: User atomic click / conversion counter increment (+1 max)
+                         (existing().active == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['clickCount', 'conversionCount', 'updatedAt']) &&
+                          incoming().clickCount >= existing().clickCount &&
+                          incoming().clickCount <= existing().clickCount + 1 &&
+                          incoming().conversionCount >= existing().conversionCount &&
+                          incoming().conversionCount <= existing().conversionCount + 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(offerId) && isAdmin();
+
+      // 3a. Offer Price History Snapshots (publicly readable for active offers; admin writes)
+      match /price_history/{snapshotId} {
+        allow get: if isValidId(offerId) && isValidId(snapshotId) &&
+                      (resource.data.offerActive == true || isAdmin());
+        allow list: if isValidId(offerId) &&
+                       (resource.data.offerActive == true || isAdmin());
+        allow create: if isSignedIn() &&
+                         isValidId(offerId) &&
+                         isValidId(snapshotId) &&
+                         isAdmin() &&
+                         incoming().offerId == offerId &&
+                         incoming().keys().hasAll([
+                           'offerId', 'promoPrice', 'originalPrice', 'discountPercent',
+                           'source', 'offerActive', 'recordedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'offerId', 'promoPrice', 'originalPrice', 'discountPercent',
+                           'source', 'offerActive', 'recordedAt'
+                         ]) &&
+                         isValidPriceHistorySnapshot(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(offerId) && isValidId(snapshotId) && isAdmin();
+      }
+    }
+
+    // 4. Analytics Events (immutable telemetry for C++ NDK dashboard)
+    match /analytics_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'offerId', 'offerTitle', 'platform', 'category',
+                         'eventType', 'promoPrice', 'estimatedCommission', 'dayBucket', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'offerId', 'offerTitle', 'platform', 'category',
+                         'eventType', 'promoPrice', 'estimatedCommission', 'dayBucket', 'createdAt'
+                       ]) &&
+                       isValidAnalyticsEvent(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(eventId) && isAdmin();
+    }
+
+    // 5. Tracked Orders (real-time order status updates)
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'userId', 'offerId', 'offerTitle', 'platform', 'amount',
+                         'status', 'trackingNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'offerId', 'offerTitle', 'platform', 'amount',
+                         'status', 'trackingNote', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOrder(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isValidOrder(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().offerId == existing().offerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Admin status update (including terminal correction)
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'trackingNote', 'updatedAt'
+                         ])) ||
+                         // Action: Owner cancel before terminal state
+                         (existing().userId == request.auth.uid &&
+                          existing().status == 'PENDING' &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'trackingNote', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(orderId) && isAdmin();
+    }
+
+    // 6. Targeted Promo Campaigns (global ALL campaigns publicly readable; segment-targeted require auth)
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        (resource.data.active == true && resource.data.targetSegment == 'ALL') ||
+        (isSignedIn() && resource.data.active == true) ||
+        isAdmin()
+      );
+      allow list: if (resource.data.active == true && resource.data.targetSegment == 'ALL') ||
+                     (isSignedIn() && resource.data.active == true) ||
+                     isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(campaignId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'title', 'message', 'targetSegment', 'offerId', 'platform',
+                         'active', 'createdBy', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'message', 'targetSegment', 'offerId', 'platform',
+                         'active', 'createdBy', 'createdAt'
+                       ]) &&
+                       isValidCampaign(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(campaignId) &&
+                       isValidCampaign(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       isAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'message', 'targetSegment', 'offerId', 'platform', 'active'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(campaignId) && isAdmin();
+    }
+  }
+}

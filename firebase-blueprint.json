@@ -1,0 +1,290 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil do usuário autenticado via Google, preferências de alerta, segmento automático e status da conta.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID do usuário." },
+        "displayName": { "type": "string", "description": "Nome de exibição do usuário." },
+        "email": { "type": "string", "description": "Endereço de e-mail (PII isolado)." },
+        "photoUrl": { "type": "string", "description": "URL opcional da foto de perfil." },
+        "segment": { "type": "string", "enum": ["GENERAL", "TECH", "VIP", "NEW", "REACTIVATION"], "description": "Grupo/segmento automático do cliente." },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"], "description": "Status operacional da conta gerenciado pelo admin." },
+        "totalClicks": { "type": "integer", "description": "Total acumulado de cliques em links afiliados." },
+        "totalConversions": { "type": "integer", "description": "Total acumulado de pedidos/conversões." },
+        "favoriteCategory": { "type": "string", "description": "Categoria de maior afinidade do usuário." },
+        "flashAlertsEnabled": { "type": "boolean", "description": "Habilita alertas de ofertas relâmpago." },
+        "orderAlertsEnabled": { "type": "boolean", "description": "Habilita alertas de atualizações de pedidos." },
+        "promoAlertsEnabled": { "type": "boolean", "description": "Habilita promoções segmentadas." },
+        "interestCategories": { "type": "array", "items": { "type": "string" }, "description": "Categorias de interesse selecionadas para o feed personalizado." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp de criação (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp de atualização (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId", "displayName", "email", "segment", "accountStatus",
+        "totalClicks", "totalConversions", "favoriteCategory",
+        "flashAlertsEnabled", "orderAlertsEnabled", "promoAlertsEnabled",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AdminSession": {
+      "title": "AdminSession",
+      "description": "Sessão administrativa validada por hash SHA-256 do PIN.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID do usuário que validou o PIN administrativo." },
+        "pinDigest": { "type": "string", "description": "Hash SHA-256 salted do PIN administrativo." },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "Server timestamp da concessão de acesso." }
+      },
+      "required": ["userId", "pinDigest", "grantedAt"]
+    },
+    "AffiliateOffer": {
+      "title": "AffiliateOffer",
+      "description": "Oferta promocional afiliada de marketplaces (Mercado Livre, Amazon, Shopee, Magalu) com controle de estoque e rastreamento.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Título editorial da oferta." },
+        "description": { "type": "string", "description": "Descrição concisa da promoção." },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"], "description": "Plataforma parceira." },
+        "category": { "type": "string", "description": "Categoria do produto." },
+        "originalPrice": { "type": "number", "description": "Preço original em reais." },
+        "promoPrice": { "type": "number", "description": "Preço promocional em reais." },
+        "discountPercent": { "type": "integer", "description": "Percentual de desconto calculado." },
+        "imageUrl": { "type": "string", "description": "URL HTTPS da imagem do produto." },
+        "affiliateUrl": { "type": "string", "description": "URL HTTPS do link afiliado rastreado." },
+        "couponCode": { "type": "string", "description": "Cupom promocional opcional." },
+        "stockCount": { "type": "integer", "description": "Quantidade disponível em estoque promocional." },
+        "flashDeal": { "type": "boolean", "description": "Indica se a oferta é relâmpago." },
+        "flashEndsAtMillis": { "type": "integer", "description": "Timestamp epoch em milissegundos do término da oferta relâmpago." },
+        "targetSegment": { "type": "string", "enum": ["ALL", "GENERAL", "TECH", "VIP", "NEW", "REACTIVATION"], "description": "Segmento-alvo prioritário." },
+        "active": { "type": "boolean", "description": "Status de publicação da oferta." },
+        "clickCount": { "type": "integer", "description": "Contador de cliques acumulados." },
+        "conversionCount": { "type": "integer", "description": "Contador de conversões acumuladas." },
+        "commissionRate": { "type": "number", "description": "Taxa estimada de comissão afiliada (0.0 a 0.5)." },
+        "externalId": { "type": "string", "description": "Identificador externo opcional (ex.: ID MLB do Mercado Livre)." },
+        "createdBy": { "type": "string", "description": "UID do administrador criador." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp de criação." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp de última atualização." }
+      },
+      "required": [
+        "title", "description", "platform", "category", "originalPrice", "promoPrice",
+        "discountPercent", "imageUrl", "affiliateUrl", "couponCode", "stockCount",
+        "flashDeal", "flashEndsAtMillis", "targetSegment", "active",
+        "clickCount", "conversionCount", "commissionRate", "externalId",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "FavoriteOffer": {
+      "title": "FavoriteOffer",
+      "description": "Oferta salva nos favoritos privados do usuário.",
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "title": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "category": { "type": "string" },
+        "promoPrice": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "discountPercent": { "type": "integer" },
+        "imageUrl": { "type": "string" },
+        "affiliateUrl": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "offerId", "title", "platform", "category", "promoPrice", "originalPrice",
+        "discountPercent", "imageUrl", "affiliateUrl", "savedAt"
+      ]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Registro no histórico pessoal de visualizações, cliques e conversões do usuário.",
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "title": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "category": { "type": "string" },
+        "promoPrice": { "type": "number" },
+        "actionType": { "type": "string", "enum": ["VIEW", "CLICK", "CONVERSION"] },
+        "affiliateUrl": { "type": "string" },
+        "visitedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "offerId", "title", "platform", "category", "promoPrice",
+        "actionType", "affiliateUrl", "visitedAt"
+      ]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Evento imutável de clique ou conversão para geração de gráficos e métricas no motor C++ NDK.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "offerId": { "type": "string" },
+        "offerTitle": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "category": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["CLICK", "CONVERSION"] },
+        "promoPrice": { "type": "number" },
+        "estimatedCommission": { "type": "number" },
+        "dayBucket": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "offerId", "offerTitle", "platform", "category",
+        "eventType", "promoPrice", "estimatedCommission", "dayBucket", "createdAt"
+      ]
+    },
+    "TrackedOrder": {
+      "title": "TrackedOrder",
+      "description": "Pedido vinculado a uma oferta afiliada com rastreamento de status em tempo real.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "offerId": { "type": "string" },
+        "offerTitle": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"] },
+        "trackingNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "offerId", "offerTitle", "platform", "amount",
+        "status", "trackingNote", "createdAt", "updatedAt"
+      ]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "Produto adicionado ao carrinho de ofertas privado do usuário autenticado.",
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "title": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "category": { "type": "string" },
+        "promoPrice": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "discountPercent": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "imageUrl": { "type": "string" },
+        "affiliateUrl": { "type": "string" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "offerId", "title", "platform", "category", "promoPrice", "originalPrice",
+        "discountPercent", "quantity", "imageUrl", "affiliateUrl", "addedAt", "updatedAt"
+      ]
+    },
+    "ProductAlert": {
+      "title": "ProductAlert",
+      "description": "Alerta de queda de preço, oferta relâmpago ou estoque baixo para um produto marcado pelo usuário.",
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "title": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "category": { "type": "string" },
+        "watchedPrice": { "type": "number" },
+        "targetPrice": { "type": "number", "description": "Preço-alvo definido pelo usuário para disparar alerta." },
+        "originalPrice": { "type": "number" },
+        "notifyPriceDrop": { "type": "boolean" },
+        "notifyFlashDeal": { "type": "boolean" },
+        "notifyLowStock": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "affiliateUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "offerId", "title", "platform", "category", "watchedPrice", "originalPrice",
+        "notifyPriceDrop", "notifyFlashDeal", "notifyLowStock", "imageUrl", "affiliateUrl", "createdAt"
+      ]
+    },
+    "PromoCampaign": {
+      "title": "PromoCampaign",
+      "description": "Campanha promocional disparada pelo painel administrativo para segmentos específicos de clientes.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "targetSegment": { "type": "string", "enum": ["ALL", "GENERAL", "TECH", "VIP", "NEW", "REACTIVATION"] },
+        "offerId": { "type": "string" },
+        "platform": { "type": "string", "enum": ["MERCADO_LIVRE", "AMAZON", "SHOPEE", "MAGALU"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title", "message", "targetSegment", "offerId", "platform",
+        "active", "createdBy", "createdAt"
+      ]
+    },
+    "PriceHistorySnapshot": {
+      "title": "PriceHistorySnapshot",
+      "description": "Registro histórico real de preço promocional e original de uma oferta no comparador.",
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "promoPrice": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "discountPercent": { "type": "integer" },
+        "source": { "type": "string", "enum": ["ADMIN_CREATE", "ADMIN_UPDATE", "SYNC"] },
+        "offerActive": { "type": "boolean" },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "offerId", "promoPrice", "originalPrice", "discountPercent",
+        "source", "offerActive", "recordedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis privados dos usuários autenticados e metadados de segmentação."
+    },
+    "/users/{userId}/favorites/{offerId}": {
+      "schema": { "$ref": "#/entities/FavoriteOffer" },
+      "description": "Ofertas favoritadas pelo usuário."
+    },
+    "/users/{userId}/cart/{offerId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "Carrinho privado de ofertas do usuário autenticado."
+    },
+    "/users/{userId}/product_alerts/{offerId}": {
+      "schema": { "$ref": "#/entities/ProductAlert" },
+      "description": "Produtos marcados pelo usuário para receber alertas de preço e estoque."
+    },
+    "/users/{userId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/HistoryEntry" },
+      "description": "Histórico pessoal de ofertas acessadas e clicadas."
+    },
+    "/admin_sessions/{userId}": {
+      "schema": { "$ref": "#/entities/AdminSession" },
+      "description": "Sessões administrativas autenticadas via hash SHA-256 do PIN."
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/AffiliateOffer" },
+      "description": "Catálogo público multiplataforma de ofertas afiliadas e estoques promocionais."
+    },
+    "/offers/{offerId}/price_history/{snapshotId}": {
+      "schema": { "$ref": "#/entities/PriceHistorySnapshot" },
+      "description": "Histórico real de evolução de preços da oferta para gráficos e menor preço histórico."
+    },
+    "/analytics_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Eventos de clique e conversão para gráficos de desempenho."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/TrackedOrder" },
+      "description": "Pedidos rastreados com atualizações em tempo real."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/PromoCampaign" },
+      "description": "Promoções e notificações direcionadas criadas no painel administrativo."
+    }
+  }
+}

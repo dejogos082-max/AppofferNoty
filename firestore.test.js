@@ -1,0 +1,559 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_user_01";
+const BOB_UID = "bob_user_02";
+const ADMIN_UID = "admin_pin_03";
+const VALID_PIN_DIGEST = "75909dede1abea4b18a98770494d55871996839da970a54065de9dbd1a09674e";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(msOffset = 2000) {
+  return new Date(Date.now() - msOffset);
+}
+
+function validOfferPayload(creatorUid, overrides = {}) {
+  const now = pastDate(3000);
+  return {
+    title: "Fone ANC Studio Pro",
+    description: "Cancelamento de ruído ativo com 40h de bateria.",
+    platform: "MERCADO_LIVRE",
+    category: "Áudio",
+    originalPrice: 1299.9,
+    promoPrice: 849.9,
+    discountPercent: 35,
+    imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+    affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+    couponCode: "LUME35",
+    stockCount: 42,
+    flashDeal: true,
+    flashEndsAtMillis: Date.now() + 7200000,
+    targetSegment: "TECH",
+    active: true,
+    clickCount: 0,
+    conversionCount: 0,
+    commissionRate: 0.08,
+    externalId: "MLB123456789",
+    createdBy: creatorUid,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validUserPayload(uid, overrides = {}) {
+  const now = pastDate(3000);
+  return {
+    userId: uid,
+    displayName: "Alice Costa",
+    email: "alice@example.com",
+    segment: "NEW",
+    accountStatus: "ACTIVE",
+    totalClicks: 0,
+    totalConversions: 0,
+    favoriteCategory: "Tecnologia",
+    flashAlertsEnabled: true,
+    orderAlertsEnabled: true,
+    promoAlertsEnabled: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated guests can browse active offers & global campaigns, but are denied on private data and all writes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("offers").doc("offer_pub").set(validOfferPayload(ADMIN_UID, { active: true }));
+    await ctx.firestore().collection("offers").doc("offer_hidden").set(validOfferPayload(ADMIN_UID, { active: false }));
+    await ctx.firestore().collection("campaigns").doc("camp_all").set({
+      title: "Semana Tech",
+      message: "Descontos em toda loja",
+      targetSegment: "ALL",
+      offerId: "offer_pub",
+      platform: "MERCADO_LIVRE",
+      active: true,
+      createdBy: ADMIN_UID,
+      createdAt: pastDate(2000),
+    });
+    await ctx.firestore().collection("campaigns").doc("camp_vip").set({
+      title: "VIP Exclusivo",
+      message: "Cupom VIP",
+      targetSegment: "VIP",
+      offerId: "offer_pub",
+      platform: "MERCADO_LIVRE",
+      active: true,
+      createdBy: ADMIN_UID,
+      createdAt: pastDate(2000),
+    });
+  });
+
+  const db = testEnv.unauthenticatedContext().firestore();
+  // Allowed public catalog reads
+  await assertSucceeds(db.collection("offers").where("active", "==", true).get());
+  await assertSucceeds(
+    db.collection("campaigns").where("active", "==", true).where("targetSegment", "==", "ALL").get()
+  );
+  // Denied hidden/segmented reads
+  await assertFails(db.collection("offers").get());
+  await assertFails(db.collection("offers").doc("offer_hidden").get());
+  await assertFails(db.collection("campaigns").where("active", "==", true).get());
+  // Strictly denied on all private collections and all writes
+  await assertFails(db.collection("users").doc(ALICE_UID).get());
+  await assertFails(db.collection("users").doc(ALICE_UID).collection("favorites").get());
+  await assertFails(db.collection("users").doc(ALICE_UID).collection("cart").get());
+  await assertFails(db.collection("users").doc(ALICE_UID).collection("product_alerts").get());
+  await assertFails(db.collection("orders").where("userId", "==", ALICE_UID).get());
+  await assertFails(db.collection("analytics_events").get());
+  await assertFails(
+    db.collection("offers").doc("offer_pub").update({ clickCount: 1, updatedAt: pastDate(500) })
+  );
+});
+
+test("User profile creation, self-update, PII isolation, and privilege escalation prevention", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+
+  // Owner updates allowed preferences & segment
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      segment: "TECH",
+      flashAlertsEnabled: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner cannot suspend/escalate own accountStatus or inject ghost fields
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accountStatus: "SUSPENDED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      isAdmin: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob cannot read Alice's PII or list all users
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+});
+
+test("Admin PIN session rejects wrong digest and grants admin control on valid SHA-256 digest", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Wrong PIN digest rejected
+  await assertFails(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: "0000000000000000000000000000000000000000000000000000000000000000",
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  // Valid PIN digest succeeds
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  // Regular user cannot create offers
+  await assertFails(
+    aliceDb.collection("offers").doc("offer_1").set(validOfferPayload(ALICE_UID))
+  );
+
+  // Verified admin creates offer and updates stock
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_1").set(validOfferPayload(ADMIN_UID))
+  );
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_1").update({
+      stockCount: 15,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject unsafe non-https affiliateUrl
+  await assertFails(
+    adminDb.collection("offers").doc("offer_bad").set(
+      validOfferPayload(ADMIN_UID, { affiliateUrl: "javascript:alert(1)" })
+    )
+  );
+});
+
+test("Email spoofing test: unverified owner email cannot act as admin", async () => {
+  const spoofDb = testEnv
+    .authenticatedContext("spoof_uid", { email: "dejogos082@gmail.com", email_verified: false })
+    .firestore();
+
+  await assertFails(
+    spoofDb.collection("offers").doc("spoof_offer").set(validOfferPayload("spoof_uid"))
+  );
+});
+
+test("Offer queries, user click increment (+1 only), favorites, and history subcollections", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("offers").doc("offer_active").set(validOfferPayload(ADMIN_UID));
+    await ctx.firestore().collection("offers").doc("offer_paused").set(
+      validOfferPayload(ADMIN_UID, { active: false })
+    );
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Filtered active query succeeds; unfiltered query fails for regular user
+  await assertSucceeds(aliceDb.collection("offers").where("active", "==", true).get());
+  await assertFails(aliceDb.collection("offers").get());
+
+  // User increments clickCount by +1
+  await assertSucceeds(
+    aliceDb.collection("offers").doc("offer_active").update({
+      clickCount: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // User cannot tamper with price or jump clickCount by +100
+  await assertFails(
+    aliceDb.collection("offers").doc("offer_active").update({
+      promoPrice: 1.0,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("offers").doc("offer_active").update({
+      clickCount: 100,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Favorites & History isolation
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favorites").doc("offer_active").set({
+      offerId: "offer_active",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      promoPrice: 849.9,
+      originalPrice: 1299.9,
+      discountPercent: 35,
+      imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      savedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("favorites").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("favorites").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("history").doc("hist_1").set({
+      offerId: "offer_active",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      promoPrice: 849.9,
+      actionType: "CLICK",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      visitedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("history").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("history").get());
+
+  // Cart & Product Alerts ownership and validation
+  const cartNow = pastDate(1500);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("offer_active").set({
+      offerId: "offer_active",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      promoPrice: 849.9,
+      originalPrice: 1299.9,
+      discountPercent: 35,
+      quantity: 1,
+      imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      addedAt: cartNow,
+      updatedAt: cartNow,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("offer_active").update({
+      quantity: 2,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("offer_active").update({
+      quantity: 0,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("cart").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("product_alerts").doc("offer_active").set({
+      offerId: "offer_active",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      watchedPrice: 849.9,
+      originalPrice: 1299.9,
+      notifyPriceDrop: true,
+      notifyFlashDeal: true,
+      notifyLowStock: true,
+      imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("product_alerts").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("product_alerts").get());
+});
+
+test("Analytics events, orders lifecycle, and targeted campaigns", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  // Analytics event append-only
+  await assertSucceeds(
+    aliceDb.collection("analytics_events").doc("ev_1").set({
+      userId: ALICE_UID,
+      offerId: "offer_active",
+      offerTitle: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      eventType: "CLICK",
+      promoPrice: 849.9,
+      estimatedCommission: 67.99,
+      dayBucket: 20780,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("analytics_events").where("userId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("analytics_events").get());
+  await assertSucceeds(adminDb.collection("analytics_events").get());
+
+  // Orders creation & status transition
+  const now = pastDate(2000);
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_1").set({
+      userId: ALICE_UID,
+      offerId: "offer_active",
+      offerTitle: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      amount: 849.9,
+      status: "PENDING",
+      trackingNote: "Clique rastreado, aguardando confirmação",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Owner cannot self-confirm order to DELIVERED
+  await assertFails(
+    aliceDb.collection("orders").doc("ord_1").update({
+      status: "DELIVERED",
+      trackingNote: "Fake",
+      updatedAt: pastDate(500),
+    })
+  );
+  // Admin updates order to SHIPPED
+  await assertSucceeds(
+    adminDb.collection("orders").doc("ord_1").update({
+      status: "SHIPPED",
+      trackingNote: "Objeto em trânsito - BR99201",
+      updatedAt: pastDate(500),
+    })
+  );
+  // Owner can list own orders; Bob cannot
+  await assertSucceeds(aliceDb.collection("orders").where("userId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("orders").doc("ord_1").get());
+
+  // Campaigns: only admin creates, signed-in users query active
+  await assertFails(
+    aliceDb.collection("campaigns").doc("camp_1").set({
+      title: "Fake Promo",
+      message: "Test",
+      targetSegment: "ALL",
+      offerId: "offer_active",
+      platform: "MERCADO_LIVRE",
+      active: true,
+      createdBy: ALICE_UID,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("campaigns").doc("camp_1").set({
+      title: "Relâmpago Áudio 35% OFF",
+      message: "Exclusivo para o grupo Tech por 2 horas!",
+      targetSegment: "TECH",
+      offerId: "offer_active",
+      platform: "MERCADO_LIVRE",
+      active: true,
+      createdBy: ADMIN_UID,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("campaigns").where("active", "==", true).get());
+});
+
+test("User interestCategories, ProductAlert targetPrice, and Offer price_history snapshots rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  // User creates profile with interestCategories and updates them
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, { interestCategories: ["Áudio", "Tecnologia"] })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      interestCategories: ["Áudio", "Games", "Casa Inteligente"],
+      updatedAt: pastDate(500),
+    })
+  );
+  // Reject too many interestCategories (> 12)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      interestCategories: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"],
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // ProductAlert with valid targetPrice succeeds; invalid targetPrice <= 0 fails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("product_alerts").doc("offer_hist").set({
+      offerId: "offer_hist",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      watchedPrice: 849.9,
+      targetPrice: 749.9,
+      originalPrice: 1299.9,
+      notifyPriceDrop: true,
+      notifyFlashDeal: true,
+      notifyLowStock: false,
+      imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("product_alerts").doc("offer_bad_target").set({
+      offerId: "offer_bad_target",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      watchedPrice: 849.9,
+      targetPrice: 0,
+      originalPrice: 1299.9,
+      notifyPriceDrop: true,
+      notifyFlashDeal: true,
+      notifyLowStock: false,
+      imageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Admin writes offer & price_history snapshot
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_hist").set(validOfferPayload(ADMIN_UID))
+  );
+  const validSnapshot = {
+    offerId: "offer_hist",
+    promoPrice: 849.9,
+    originalPrice: 1299.9,
+    discountPercent: 35,
+    source: "ADMIN_CREATE",
+    offerActive: true,
+    recordedAt: pastDate(1000),
+  };
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_hist").collection("price_history").doc("snap_1").set(validSnapshot)
+  );
+  // Non-admin cannot create price_history snapshot
+  await assertFails(
+    aliceDb.collection("offers").doc("offer_hist").collection("price_history").doc("snap_2").set(validSnapshot)
+  );
+  // Invalid promoPrice > originalPrice rejected even for admin
+  await assertFails(
+    adminDb.collection("offers").doc("offer_hist").collection("price_history").doc("snap_bad").set({
+      ...validSnapshot,
+      promoPrice: 1500.0,
+      originalPrice: 1299.9,
+    })
+  );
+  // Guest can query active price_history snapshots
+  await assertSucceeds(
+    guestDb.collection("offers").doc("offer_hist").collection("price_history").where("offerActive", "==", true).get()
+  );
+  // Immutable: cannot update existing snapshot
+  await assertFails(
+    adminDb.collection("offers").doc("offer_hist").collection("price_history").doc("snap_1").update({
+      promoPrice: 700.0,
+    })
+  );
+});
+
