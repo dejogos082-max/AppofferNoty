@@ -36,12 +36,13 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -euo pipefail
-          if [ ! -s app/google-services.json ]; then
-            if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
-              echo "::error::Firebase configuration is missing. Add app/google-services.json or set the repository Actions secret GOOGLE_SERVICES_JSON with the full JSON content."
-              exit 1
-            fi
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            # The Actions secret takes precedence so refreshed Firebase OAuth
+            # configuration is used even when a copy is tracked in the repo.
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -s app/google-services.json ]; then
+            echo "::error::Firebase configuration is missing. Add app/google-services.json or set the repository Actions secret GOOGLE_SERVICES_JSON with the full JSON content."
+            exit 1
           fi
           python - <<'PY'
           import json
@@ -105,21 +106,15 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-9.3.1/bin" >> "$GITHUB_PATH"
 
-      - name: Create the expected debug keystore
+      - name: Restore stable debug keystore and print OAuth fingerprint
         shell: bash
         run: |
-          if [ ! -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
-            keytool -genkeypair \
-              -keystore "$GITHUB_WORKSPACE/debug.keystore" \
-              -storepass android \
-              -keypass android \
-              -alias androiddebugkey \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storetype JKS
-          fi
+          set -euo pipefail
+          base64 --decode .github/debug.keystore.base64 > "$GITHUB_WORKSPACE/debug.keystore"
+          keytool -list -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey 2>&1 | grep -E 'SHA1:|SHA256:'
 
       - name: Build debug APK and debug bundle
         run: |
