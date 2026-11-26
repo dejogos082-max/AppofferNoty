@@ -5,9 +5,21 @@
     <!-- Auth -->
     <string name="auth_headline">Ofertas curadas.\nDados em tempo real.</string>
     <string name="auth_subtitle">Descubra promoções relâmpago do Mercado Livre, Amazon, Shopee e Magalu com rastreamento de cliques, histórico na nuvem e analytics nativo.</string>
+    <string name="auth_tab_sign_in">Entrar</string>
+    <string name="auth_tab_sign_up">Criar conta</string>
+    <string name="auth_name_label">Nome completo</string>
+    <string name="auth_email_label">E-mail</string>
+    <string name="auth_password_label">Senha</string>
+    <string name="auth_confirm_password_label">Confirmar senha</string>
+    <string name="auth_sign_in_cta">Entrar com e-mail</string>
+    <string name="auth_sign_up_cta">Criar minha conta</string>
+    <string name="auth_forgot_password">Esqueci minha senha</string>
+    <string name="auth_or_divider">ou continue com</string>
     <string name="auth_google_cta">Entrar com Google</string>
     <string name="auth_loading">Autenticando com segurança…</string>
-    <string name="auth_footer_note">Acesso seguro via Google Credential Manager. Painel administrativo protegido por PIN.</string>
+    <string name="auth_show_password">Mostrar senha</string>
+    <string name="auth_hide_password">Ocultar senha</string>
+    <string name="auth_footer_note">Acesso seguro via Firebase Authentication (E-mail/Senha ou Google). Painel administrativo protegido por PIN.</string>
 
     <!-- Bottom / Rail Navigation -->
     <string name="nav_vitrine">Vitrine</string>

@@ -45,7 +45,7 @@ class LumeFirestoreRepository @Inject constructor(
 ) {
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("Usuário precisa estar autenticado via Google antes de acessar o Firestore.")
+            ?: throw IllegalStateException("Usuário precisa estar autenticado antes de acessar o Firestore.")
 
     private fun currentDayBucket(): Long = (System.currentTimeMillis() / 86_400_000L).coerceIn(18000L, 50000L)
 

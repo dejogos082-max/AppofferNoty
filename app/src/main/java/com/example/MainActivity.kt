@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -153,7 +154,9 @@ fun LumeOfertasRoot(
         LumeOfertasAppShell(
             currentUid = currentUser?.uid,
             userEmail = currentUser?.email.orEmpty(),
-            userDisplayName = currentUser?.displayName ?: "Membro Lume",
+            userDisplayName = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: currentUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "Membro Lume",
             userPhotoUrl = currentUser?.photoUrl?.toString(),
             onRefreshUser = { currentUser = Firebase.auth.currentUser },
             incomingDeepLinkUri = incomingDeepLinkUri,
@@ -216,7 +219,7 @@ private fun LumeOfertasAppShell(
 
     fun openTargetPriceAlertSheet(offer: AffiliateOffer) {
         requireGoogleSignIn(
-            reason = "Entre com o Google para configurar alertas de preço-alvo e notificações de queda."
+            reason = "Entre na sua conta ou cadastre-se para configurar alertas de preço-alvo e notificações de queda."
         ) {
             alertSheetOffer = offer
         }
@@ -243,6 +246,14 @@ private fun LumeOfertasAppShell(
         mainViewModel.syncAuthUser(currentUid)
         adminViewModel.syncAuthState(currentUid)
         if (!currentUid.isNullOrBlank()) {
+            Log.i("GOOGLE_LOGIN", "navegação concluída")
+            // Ensure sign-in prompt sheet always closes and runs pending action once authenticated
+            if (signInPromptReason != null) {
+                val actionToRun = pendingAuthAction
+                signInPromptReason = null
+                pendingAuthAction = null
+                actionToRun?.invoke()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -429,21 +440,21 @@ private fun LumeOfertasAppShell(
                             },
                             onAddToCart = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para adicionar produtos ao seu carrinho e sincronizar sua economia."
+                                    reason = "Entre na sua conta para adicionar produtos ao seu carrinho e sincronizar sua economia."
                                 ) {
                                     mainViewModel.onAddToCart(offer)
                                 }
                             },
                             onRegisterOrder = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para registrar pedidos e receber atualizações de entrega em tempo real."
+                                    reason = "Entre na sua conta para registrar pedidos e receber atualizações de entrega em tempo real."
                                 ) {
                                     mainViewModel.onRegisterOrder(offer, isStoredCatalogOffer = true)
                                 }
                             },
                             onToggleFavorite = { offer ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para salvar promoções nos seus favoritos."
+                                    reason = "Entre na sua conta para salvar promoções nos seus favoritos."
                                 ) {
                                     mainViewModel.onToggleFavorite(offer)
                                 }
@@ -453,14 +464,14 @@ private fun LumeOfertasAppShell(
                             },
                             onTriggerAlertSync = {
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para ativar e sincronizar alertas personalizados de ofertas relâmpago."
+                                    reason = "Entre na sua conta para ativar e sincronizar alertas personalizados de ofertas relâmpago."
                                 ) {
                                     mainViewModel.triggerImmediateAlertSync()
                                 }
                             },
                             onRequestSignIn = {
                                 pendingAuthAction = null
-                                signInPromptReason = "Entre com o Google para salvar promoções, usar o carrinho e ativar alertas de preço."
+                                signInPromptReason = "Entre com e-mail e senha ou Google para salvar promoções, usar o carrinho e ativar alertas de preço."
                             },
                             onNavigateToSearch = { activeTab = MainTab.SEARCH },
                             personalizedOffers = personalizedOffers,
@@ -629,7 +640,7 @@ private fun LumeOfertasAppShell(
                             onSetAccentPreset = themeViewModel::setAccentPreset,
                             onUpdateAlertPreferences = { flash, orders, promos ->
                                 requireGoogleSignIn(
-                                    reason = "Entre com o Google para salvar suas preferências de notificações e alertas."
+                                    reason = "Entre na sua conta para salvar suas preferências de notificações e alertas."
                                 ) {
                                     mainViewModel.onUpdateAlertPreferences(flash, orders, promos)
                                 }
@@ -641,7 +652,7 @@ private fun LumeOfertasAppShell(
                             },
                             onOpenAdminPanel = {
                                 requireGoogleSignIn(
-                                    reason = "Entre com sua conta Google antes de validar o PIN do Painel Administrativo."
+                                    reason = "Entre na sua conta antes de validar o PIN do Painel Administrativo."
                                 ) {
                                     showAdminArea = true
                                 }
@@ -686,7 +697,7 @@ private fun LumeOfertasAppShell(
 
     // Contextual Google Sign-In Modal Bottom Sheet when guest taps a protected action
     val activeReason = signInPromptReason
-    if (activeReason != null) {
+    if (activeReason != null && !isSignedIn) {
         GoogleSignInPromptSheet(
             reason = activeReason,
             onDismiss = {
@@ -702,6 +713,7 @@ private fun LumeOfertasAppShell(
                 if (!uid.isNullOrBlank()) {
                     mainViewModel.syncAuthUser(uid)
                     adminViewModel.syncAuthState(uid)
+                    Log.i("GOOGLE_LOGIN", "navegação concluída")
                     actionToRun?.invoke()
                 }
             }

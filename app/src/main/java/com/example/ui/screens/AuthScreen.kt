@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,13 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
-import com.example.auth.onGoogleSignInClicked
+import com.example.ui.components.UnifiedAuthPanel
 
 @Composable
 fun AuthScreen(
@@ -61,16 +63,13 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
             onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Show interactive sign-in CTA */ }
+            onUnauthenticated = { /* Show interactive sign-in / sign-up options */ }
         )
     }
 
@@ -85,7 +84,7 @@ fun AuthScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
+                .height(340.dp)
                 .align(Alignment.TopCenter)
         )
 
@@ -109,11 +108,12 @@ fun AuthScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = 560.dp)
                 .align(Alignment.Center),
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -137,9 +137,9 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(140.dp))
+            Spacer(Modifier.height(48.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
                     text = stringResource(R.string.auth_headline),
                     style = MaterialTheme.typography.displayLarge,
@@ -166,67 +166,12 @@ fun AuthScreen(
                     )
                 }
 
-                if (errorMessage != null) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0x33DC2626),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444))
-                    ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFECACA),
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
+                Spacer(Modifier.height(4.dp))
 
-                Spacer(Modifier.height(6.dp))
-
-                Button(
-                    onClick = {
-                        isLoading = true
-                        errorMessage = null
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
-                    },
-                    enabled = !isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White
-                    )
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(Modifier.size(10.dp))
-                        Text(stringResource(R.string.auth_loading), style = MaterialTheme.typography.labelLarge)
-                    } else {
-                        Text(stringResource(R.string.auth_google_cta), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                UnifiedAuthPanel(
+                    onAuthSuccess = onAuthSuccess,
+                    darkEditorial = true
+                )
 
                 Text(
                     text = stringResource(R.string.auth_footer_note),
@@ -258,29 +203,26 @@ private fun AuthFeatureRow(icon: ImageVector, text: String) {
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoogleSignInPromptSheet(
     reason: String,
     onDismiss: () -> Unit,
     onAuthSuccess: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var isBusy by remember { mutableStateOf(false) }
 
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = { if (!isLoading) onDismiss() },
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-                .navigationBarsPadding(),
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Surface(
@@ -288,7 +230,7 @@ fun GoogleSignInPromptSheet(
                 color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
-                    text = "CONTA GOOGLE NECESSÁRIA",
+                    text = "ACESSO À SUA CONTA",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -296,7 +238,7 @@ fun GoogleSignInPromptSheet(
             }
 
             Text(
-                text = "Entre para salvar suas escolhas",
+                text = "Entre ou crie sua conta",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -307,64 +249,16 @@ fun GoogleSignInPromptSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (errorMessage != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
+            UnifiedAuthPanel(
+                onAuthSuccess = onAuthSuccess,
+                darkEditorial = false,
+                testTagPrefix = "sheet_",
+                onBusyChange = { isBusy = it }
+            )
 
-            Button(
-                onClick = {
-                    isLoading = true
-                    errorMessage = null
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        onAuthCancelled = {
-                            isLoading = false
-                        }
-                    )
-                },
-                enabled = !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("sheet_google_sign_in_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.size(10.dp))
-                    Text(stringResource(R.string.auth_loading), style = MaterialTheme.typography.labelLarge)
-                } else {
-                    Text(stringResource(R.string.auth_google_cta), style = MaterialTheme.typography.titleMedium)
-                }
-            }
-
-            androidx.compose.material3.TextButton(
+            TextButton(
                 onClick = onDismiss,
-                enabled = !isLoading,
+                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -386,13 +280,6 @@ fun GuestSignInCard(
     onAuthSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -448,60 +335,11 @@ fun GuestSignInCard(
                 }
             }
 
-            if (errorMessage != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            Button(
-                onClick = {
-                    isLoading = true
-                    errorMessage = null
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        onAuthCancelled = {
-                            isLoading = false
-                        }
-                    )
-                },
-                enabled = !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("google_sign_in_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.size(10.dp))
-                    Text(stringResource(R.string.auth_loading), style = MaterialTheme.typography.labelLarge)
-                } else {
-                    Text(stringResource(R.string.auth_google_cta), style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            UnifiedAuthPanel(
+                onAuthSuccess = onAuthSuccess,
+                darkEditorial = false,
+                testTagPrefix = "guest_"
+            )
         }
     }
 }
