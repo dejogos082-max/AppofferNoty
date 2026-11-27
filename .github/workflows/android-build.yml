@@ -44,6 +44,20 @@ jobs:
           gradle-version: '9.3.1'
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
+      # GitHub-hosted runners are ephemeral. Cache the exact SDK components
+      # this project needs so future runs can restore them instead of downloading
+      # the NDK/CMake/platform/build-tools again.
+      - name: Restore Android SDK components cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/android/sdk/platform-tools
+            /usr/local/android/sdk/platforms/android-36
+            /usr/local/android/sdk/build-tools/36.0.0
+            /usr/local/android/sdk/ndk/27.2.12479018
+            /usr/local/android/sdk/cmake/3.22.1
+          key: android-sdk-linux-v1-platform36-buildtools36-ndk27-cmake322
+
       - name: Configure Android SDK (install only missing packages)
         shell: bash
         run: |
@@ -70,6 +84,17 @@ jobs:
           else
             echo "All required Android SDK packages are already present."
           fi
+
+      - name: Save Android SDK components cache
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /usr/local/android/sdk/platform-tools
+            /usr/local/android/sdk/platforms/android-36
+            /usr/local/android/sdk/build-tools/36.0.0
+            /usr/local/android/sdk/ndk/27.2.12479018
+            /usr/local/android/sdk/cmake/3.22.1
+          key: android-sdk-linux-v1-platform36-buildtools36-ndk27-cmake322
 
       - name: Restore deterministic debug keystore
         shell: bash
