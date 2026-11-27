@@ -5,6 +5,7 @@ add_library(
     lume_metrics
     SHARED
     metrics_engine.cpp
+    mk_intelligence_engine.cpp
 )
 
 target_compile_features(lume_metrics PRIVATE cxx_std_17)

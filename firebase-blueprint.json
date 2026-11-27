@@ -239,6 +239,77 @@
         "offerId", "promoPrice", "originalPrice", "discountPercent",
         "source", "offerActive", "recordedAt"
       ]
+    },
+    "OfferCategory": {
+      "title": "OfferCategory",
+      "description": "Categoria personalizada de ofertas gerenciada no painel administrativo com nome, ícone e ordenação sincronizados na nuvem.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Nome exibido da categoria (2 a 40 caracteres)." },
+        "iconKey": {
+          "type": "string",
+          "enum": [
+            "DEVICES", "HEADPHONES", "HOME", "SPORTS_ESPORTS", "SMARTPHONE", "CHECKROOM",
+            "FITNESS", "SPA", "DIRECTIONS_CAR", "SHOPPING_BASKET", "PETS", "MENU_BOOK",
+            "BUILD", "FLIGHT", "TOYS", "WORK", "LOCAL_OFFER", "LAPTOP"
+          ],
+          "description": "Chave do ícone Material Symbols associado à categoria."
+        },
+        "active": { "type": "boolean", "description": "Define se a categoria está visível para usuários finais." },
+        "displayOrder": { "type": "integer", "description": "Ordem numérica de exibição da categoria." },
+        "createdBy": { "type": "string", "description": "UID do administrador que criou a categoria." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp de criação." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp da última atualização." }
+      },
+      "required": ["name", "iconKey", "active", "displayOrder", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MkGlobalMemory": {
+      "title": "MkGlobalMemory",
+      "description": "Memória coletiva em tempo real compartilhada entre todos os usuários da MK Intelligence (termos, intenções, faixas de preço e ofertas vencedoras).",
+      "type": "object",
+      "properties": {
+        "topicKey": { "type": "string", "description": "Chave normalizada do tema ou intenção de compra." },
+        "displayLabel": { "type": "string", "description": "Descrição amigável exibida no Visor de Memória." },
+        "category": { "type": "string", "description": "Categoria principal associada ao aprendizado." },
+        "preferredTerms": { "type": "array", "items": { "type": "string" }, "description": "Sinônimos e termos aprendidos relacionados ao tema." },
+        "winningOfferId": { "type": "string", "description": "ID da oferta que mais agradou neste tema." },
+        "winningOfferTitle": { "type": "string", "description": "Título da oferta de referência aprendida." },
+        "avgPrice": { "type": "number", "description": "Preço médio observado nas buscas e interações." },
+        "avgDiscount": { "type": "integer", "description": "Desconto médio observado nas ofertas vencedoras." },
+        "usageCount": { "type": "integer", "description": "Número acumulado de reforços coletivos." },
+        "confidenceScore": { "type": "number", "description": "Índice de confiança consolidado (0 a 100)." },
+        "active": { "type": "boolean", "description": "Indica se o registro coletivo está ativo." },
+        "lastContributorUid": { "type": "string", "description": "UID do último usuário autenticado que reforçou este aprendizado." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "topicKey", "displayLabel", "category", "preferredTerms",
+        "winningOfferId", "winningOfferTitle", "avgPrice", "avgDiscount",
+        "usageCount", "confidenceScore", "active", "lastContributorUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "MkPersonalMemory": {
+      "title": "MkPersonalMemory",
+      "description": "Memória pessoal sincronizada na conta do usuário (preferências aprendidas, regras ensinadas diretamente à MK Intelligence e histórico de intenção).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memoryType": { "type": "string", "enum": ["PREFERENCE", "TAUGHT_FACT", "QUERY_OUTCOME", "CATEGORY_AFFINITY"] },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "priceReference": { "type": "number" },
+        "reinforcements": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "memoryType", "title", "content", "category",
+        "keywords", "priceReference", "reinforcements", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -261,6 +332,10 @@
     "/users/{userId}/history/{eventId}": {
       "schema": { "$ref": "#/entities/HistoryEntry" },
       "description": "Histórico pessoal de ofertas acessadas e clicadas."
+    },
+    "/users/{userId}/mk_memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MkPersonalMemory" },
+      "description": "Memórias pessoais e preferências ensinadas à MK Intelligence sincronizadas na conta do usuário."
     },
     "/admin_sessions/{userId}": {
       "schema": { "$ref": "#/entities/AdminSession" },
@@ -285,6 +360,14 @@
     "/campaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/PromoCampaign" },
       "description": "Promoções e notificações direcionadas criadas no painel administrativo."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/OfferCategory" },
+      "description": "Categorias dinâmicas criadas e gerenciadas no painel administrativo, sincronizadas em todo o aplicativo."
+    },
+    "/mk_global_memory/{memoryId}": {
+      "schema": { "$ref": "#/entities/MkGlobalMemory" },
+      "description": "Memória coletiva em tempo real da MK Intelligence compartilhada entre todos os usuários."
     }
   }
 }

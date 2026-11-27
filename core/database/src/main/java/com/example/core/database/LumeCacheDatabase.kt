@@ -17,9 +17,10 @@ import javax.inject.Singleton
         RemoteKeyEntity::class,
         CachedFavoriteEntity::class,
         SearchHistoryEntity::class,
-        PriceHistorySnapshotEntity::class
+        PriceHistorySnapshotEntity::class,
+        MkMemoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class LumeCacheDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class LumeCacheDatabase : RoomDatabase() {
     abstract fun cachedFavoriteDao(): CachedFavoriteDao
     abstract fun searchHistoryDao(): SearchHistoryDao
     abstract fun priceHistoryDao(): PriceHistoryDao
+    abstract fun mkMemoryDao(): MkMemoryDao
 }
 
 @Module
@@ -65,4 +67,8 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun providePriceHistoryDao(db: LumeCacheDatabase): PriceHistoryDao = db.priceHistoryDao()
+
+    @Provides
+    @Singleton
+    fun provideMkMemoryDao(db: LumeCacheDatabase): MkMemoryDao = db.mkMemoryDao()
 }

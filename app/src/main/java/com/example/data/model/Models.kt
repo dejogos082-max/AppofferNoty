@@ -271,16 +271,64 @@ data class PromoCampaign(
     fun targetSegmentEnum(): CustomerSegment = CustomerSegment.fromRaw(targetSegment)
 }
 
+@Keep
+@IgnoreExtraProperties
+data class OfferCategory(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val iconKey: String = "LOCAL_OFFER",
+    val active: Boolean = true,
+    val displayOrder: Long = 0L,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 typealias LiveMercadoLivreItem = com.example.core.model.LiveMercadoLivreItem
 typealias MercadoLivreCategory = com.example.core.model.MercadoLivreCategory
 
-val DefaultOfferCategories: List<String> = listOf(
-    "Tecnologia",
-    "Áudio",
-    "Casa & Design",
-    "Games",
-    "Smartphones",
-    "Moda",
-    "Esportes",
-    "Beleza"
+val ValidCategoryIconKeys: Set<String> = setOf(
+    "DEVICES", "HEADPHONES", "HOME", "SPORTS_ESPORTS", "SMARTPHONE",
+    "CHECKROOM", "FITNESS", "SPA", "DIRECTIONS_CAR", "SHOPPING_BASKET",
+    "PETS", "MENU_BOOK", "BUILD", "FLIGHT", "TOYS",
+    "WORK", "LOCAL_OFFER", "LAPTOP"
 )
+
+val DefaultCategorySpecs: List<OfferCategory> = listOf(
+    OfferCategory(id = "default_tecnologia", name = "Tecnologia", iconKey = "DEVICES", active = true, displayOrder = 10L),
+    OfferCategory(id = "default_audio", name = "Áudio", iconKey = "HEADPHONES", active = true, displayOrder = 20L),
+    OfferCategory(id = "default_casa", name = "Casa & Design", iconKey = "HOME", active = true, displayOrder = 30L),
+    OfferCategory(id = "default_games", name = "Games", iconKey = "SPORTS_ESPORTS", active = true, displayOrder = 40L),
+    OfferCategory(id = "default_smartphones", name = "Smartphones", iconKey = "SMARTPHONE", active = true, displayOrder = 50L),
+    OfferCategory(id = "default_moda", name = "Moda", iconKey = "CHECKROOM", active = true, displayOrder = 60L),
+    OfferCategory(id = "default_esportes", name = "Esportes", iconKey = "FITNESS", active = true, displayOrder = 70L),
+    OfferCategory(id = "default_beleza", name = "Beleza", iconKey = "SPA", active = true, displayOrder = 80L)
+)
+
+val DefaultOfferCategories: List<String> = DefaultCategorySpecs.map { it.name }
+
+/**
+ * Merges active cloud categories with built-in defaults.
+ * Cloud categories take precedence (name/icon/order) when matched case-insensitively.
+ */
+fun mergeOfferCategories(cloudCategories: List<OfferCategory>): List<OfferCategory> {
+    val activeCloud = cloudCategories
+        .filter { it.active && it.name.isNotBlank() }
+        .sortedWith(compareBy<OfferCategory> { it.displayOrder }.thenBy { it.name.lowercase() })
+    val seen = mutableSetOf<String>()
+    val result = mutableListOf<OfferCategory>()
+    activeCloud.forEach { cat ->
+        val key = cat.name.trim().lowercase()
+        if (seen.add(key)) {
+            result.add(cat)
+        }
+    }
+    DefaultCategorySpecs.forEach { fallback ->
+        val key = fallback.name.trim().lowercase()
+        if (seen.add(key)) {
+            result.add(fallback)
+        }
+    }
+    return result
+}
+

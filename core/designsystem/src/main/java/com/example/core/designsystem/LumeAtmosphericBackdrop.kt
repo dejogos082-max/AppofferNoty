@@ -23,104 +23,116 @@ enum class AtmosphericPosture {
 }
 
 /**
- * GPU-drawn warm Coral & soft Amber atmospheric backdrop tailored for frosted-glass cards
+ * Complete chromatic recipe for the full-bleed atmospheric backdrop, dynamically paired
+ * with the active accent color preset and Light / Dark Graphite / AMOLED posture.
+ */
+data class AtmosphericPalette(
+    val baseTop: Color,
+    val baseMid: Color,
+    val baseBottom: Color,
+    val primaryHaloCore: Color,
+    val primaryHaloMid: Color,
+    val secondaryHaloCore: Color,
+    val secondaryHaloMid: Color,
+    val bottomMistCore: Color
+)
+
+/**
+ * Default warm Coral & Amber palette fallback when no explicit [AtmosphericPalette] is supplied.
+ */
+@Composable
+fun defaultWarmAtmosphericPalette(posture: AtmosphericPosture): AtmosphericPalette {
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    return when (posture) {
+        AtmosphericPosture.LIGHT -> AtmosphericPalette(
+            baseTop = Color(0xFFFBF5EE),
+            baseMid = Color(0xFFF5EAE0),
+            baseBottom = Color(0xFFEFE2D5),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.21f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.07f),
+            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.19f),
+            secondaryHaloMid = Color(0xFFF2B05E).copy(alpha = 0.06f),
+            bottomMistCore = Color(0xFFF39C7B).copy(alpha = 0.18f)
+        )
+
+        AtmosphericPosture.DARK_GRAPHITE -> AtmosphericPalette(
+            baseTop = Color(0xFF131012),
+            baseMid = Color(0xFF181316),
+            baseBottom = Color(0xFF111014),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.25f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.08f),
+            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.16f),
+            secondaryHaloMid = Color(0xFFD97706).copy(alpha = 0.045f),
+            bottomMistCore = Color(0xFFE06A4B).copy(alpha = 0.17f)
+        )
+
+        AtmosphericPosture.DARK_AMOLED -> AtmosphericPalette(
+            baseTop = Color(0xFF000000),
+            baseMid = Color(0xFF000000),
+            baseBottom = Color(0xFF000000),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.16f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.04f),
+            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.10f),
+            secondaryHaloMid = Color(0xFFD97706).copy(alpha = 0.025f),
+            bottomMistCore = accentPrimary.copy(alpha = 0.13f)
+        )
+    }
+}
+
+/**
+ * GPU-drawn multi-layer atmospheric backdrop tailored for sculpted frosted-glass cards
  * and the live-blurred floating bottom bar.
  *
- * Adapts dynamically to [AtmosphericPosture] (Light Porcelain/Peach, Dark Warm Obsidian,
- * and Pure AMOLED with restrained edge halos), reacts to the active theme accent (`primary`),
- * and smoothly shifts halo focal geometry when switching top-level tabs without infinite loops.
+ * Adapts smoothly to both [AtmosphericPosture] (Light, Dark Graphite, Pure AMOLED) and
+ * the active [AtmosphericPalette] derived from the user's chosen accent color, shifting halo
+ * focal geometry gently on tab navigation with zero infinite GPU loops.
  */
 @Composable
 fun LumeAtmosphericBackdrop(
     posture: AtmosphericPosture,
     activeTabIndex: Int = 0,
+    palette: AtmosphericPalette? = null,
     modifier: Modifier = Modifier
 ) {
-    val accentPrimary = MaterialTheme.colorScheme.primary
-
-    // Base vertical canvas stops calibrated per theme posture
-    val targetBaseTop = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFFBF5EE)        // Porcelana Quente
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFF131012) // Obsidiana Quente
-        AtmosphericPosture.DARK_AMOLED -> Color(0xFF000000)   // Preto Puro AMOLED
-    }
-    val targetBaseMid = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFF5EAE0)        // Marfim Pêssego
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFF181316) // Carvão Espresso
-        AtmosphericPosture.DARK_AMOLED -> Color(0xFF000000)
-    }
-    val targetBaseBottom = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFEFE2D5)        // Areia Suave
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFF111014) // Grafite Sombra
-        AtmosphericPosture.DARK_AMOLED -> Color(0xFF000000)
-    }
-
-    // Warm Coral, Amber, and Peach-Terracotta halo colors calibrated for balanced depth
-    val targetCoralCore = when (posture) {
-        AtmosphericPosture.LIGHT -> accentPrimary.copy(alpha = 0.21f)
-        AtmosphericPosture.DARK_GRAPHITE -> accentPrimary.copy(alpha = 0.25f)
-        AtmosphericPosture.DARK_AMOLED -> accentPrimary.copy(alpha = 0.16f)
-    }
-    val targetCoralMid = when (posture) {
-        AtmosphericPosture.LIGHT -> accentPrimary.copy(alpha = 0.07f)
-        AtmosphericPosture.DARK_GRAPHITE -> accentPrimary.copy(alpha = 0.08f)
-        AtmosphericPosture.DARK_AMOLED -> accentPrimary.copy(alpha = 0.04f)
-    }
-
-    val targetAmberCore = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFF5A623).copy(alpha = 0.19f)
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFFF5A623).copy(alpha = 0.16f)
-        AtmosphericPosture.DARK_AMOLED -> Color(0xFFF5A623).copy(alpha = 0.10f)
-    }
-    val targetAmberMid = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFF2B05E).copy(alpha = 0.06f)
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFFD97706).copy(alpha = 0.045f)
-        AtmosphericPosture.DARK_AMOLED -> Color(0xFFD97706).copy(alpha = 0.025f)
-    }
-
-    val targetBottomMistCore = when (posture) {
-        AtmosphericPosture.LIGHT -> Color(0xFFF39C7B).copy(alpha = 0.18f)
-        AtmosphericPosture.DARK_GRAPHITE -> Color(0xFFE06A4B).copy(alpha = 0.17f)
-        AtmosphericPosture.DARK_AMOLED -> accentPrimary.copy(alpha = 0.13f)
-    }
+    val resolvedPalette = palette ?: defaultWarmAtmosphericPalette(posture)
 
     val baseTop by animateColorAsState(
-        targetValue = targetBaseTop,
+        targetValue = resolvedPalette.baseTop,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_top"
     )
     val baseMid by animateColorAsState(
-        targetValue = targetBaseMid,
+        targetValue = resolvedPalette.baseMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_mid"
     )
     val baseBottom by animateColorAsState(
-        targetValue = targetBaseBottom,
+        targetValue = resolvedPalette.baseBottom,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_bottom"
     )
-    val coralCore by animateColorAsState(
-        targetValue = targetCoralCore,
+    val primaryCore by animateColorAsState(
+        targetValue = resolvedPalette.primaryHaloCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "backdrop_coral_core"
+        label = "backdrop_primary_core"
     )
-    val coralMid by animateColorAsState(
-        targetValue = targetCoralMid,
+    val primaryMid by animateColorAsState(
+        targetValue = resolvedPalette.primaryHaloMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "backdrop_coral_mid"
+        label = "backdrop_primary_mid"
     )
-    val amberCore by animateColorAsState(
-        targetValue = targetAmberCore,
+    val secondaryCore by animateColorAsState(
+        targetValue = resolvedPalette.secondaryHaloCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "backdrop_amber_core"
+        label = "backdrop_secondary_core"
     )
-    val amberMid by animateColorAsState(
-        targetValue = targetAmberMid,
+    val secondaryMid by animateColorAsState(
+        targetValue = resolvedPalette.secondaryHaloMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "backdrop_amber_mid"
+        label = "backdrop_secondary_mid"
     )
     val bottomMistCore by animateColorAsState(
-        targetValue = targetBottomMistCore,
+        targetValue = resolvedPalette.bottomMistCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_bottom_mist"
     )
@@ -129,13 +141,13 @@ fun LumeAtmosphericBackdrop(
     val tabSlot = activeTabIndex.coerceIn(0, 3)
     val isAmoled = posture == AtmosphericPosture.DARK_AMOLED
 
-    val targetCoralX = when (tabSlot) {
+    val targetPrimaryX = when (tabSlot) {
         0 -> 0.86f
         1 -> 0.22f
         2 -> 0.78f
         else -> 0.50f
     }
-    val targetCoralY = if (isAmoled) {
+    val targetPrimaryY = if (isAmoled) {
         0.03f
     } else {
         when (tabSlot) {
@@ -146,7 +158,7 @@ fun LumeAtmosphericBackdrop(
         }
     }
 
-    val targetAmberX = if (isAmoled) {
+    val targetSecondaryX = if (isAmoled) {
         if (tabSlot % 2 == 0) 0.04f else 0.96f
     } else {
         when (tabSlot) {
@@ -156,7 +168,7 @@ fun LumeAtmosphericBackdrop(
             else -> 0.18f
         }
     }
-    val targetAmberY = when (tabSlot) {
+    val targetSecondaryY = when (tabSlot) {
         0 -> 0.44f
         1 -> 0.40f
         2 -> 0.56f
@@ -171,25 +183,25 @@ fun LumeAtmosphericBackdrop(
     }
     val targetBottomY = if (isAmoled) 0.97f else 0.91f
 
-    val coralX by animateFloatAsState(
-        targetValue = targetCoralX,
+    val primaryX by animateFloatAsState(
+        targetValue = targetPrimaryX,
         animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_coral_x"
+        label = "backdrop_primary_x"
     )
-    val coralY by animateFloatAsState(
-        targetValue = targetCoralY,
+    val primaryY by animateFloatAsState(
+        targetValue = targetPrimaryY,
         animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_coral_y"
+        label = "backdrop_primary_y"
     )
-    val amberX by animateFloatAsState(
-        targetValue = targetAmberX,
+    val secondaryX by animateFloatAsState(
+        targetValue = targetSecondaryX,
         animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_amber_x"
+        label = "backdrop_secondary_x"
     )
-    val amberY by animateFloatAsState(
-        targetValue = targetAmberY,
+    val secondaryY by animateFloatAsState(
+        targetValue = targetSecondaryY,
         animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_amber_y"
+        label = "backdrop_secondary_y"
     )
     val bottomX by animateFloatAsState(
         targetValue = targetBottomX,
@@ -202,9 +214,9 @@ fun LumeAtmosphericBackdrop(
         label = "backdrop_bottom_y"
     )
 
-    val coralRadiusScale = if (isAmoled) 0.42f else 0.64f
-    val amberRadiusScale = if (isAmoled) 0.34f else 0.58f
-    val bottomRadiusScale = if (isAmoled) 0.38f else 0.56f
+    val primaryRadiusScale = if (isAmoled) 0.44f else 0.66f
+    val secondaryRadiusScale = if (isAmoled) 0.36f else 0.60f
+    val bottomRadiusScale = if (isAmoled) 0.40f else 0.58f
 
     Box(
         modifier = modifier
@@ -212,7 +224,7 @@ fun LumeAtmosphericBackdrop(
             .drawBehind {
                 val maxDim = size.maxDimension.coerceAtLeast(1f)
 
-                // Layer 1: Warm multi-stop editorial canvas gradient
+                // Layer 1: Accent-matched multi-stop canvas gradient
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to baseTop,
@@ -221,37 +233,37 @@ fun LumeAtmosphericBackdrop(
                     )
                 )
 
-                // Layer 2: Upper Coral diffused halo
-                val coralCenter = Offset(size.width * coralX, size.height * coralY)
-                val coralRadius = maxDim * coralRadiusScale
+                // Layer 2: Upper primary diffused halo
+                val primaryCenter = Offset(size.width * primaryX, size.height * primaryY)
+                val primaryRadius = maxDim * primaryRadiusScale
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0f to coralCore,
-                        0.48f to coralMid,
+                        0f to primaryCore,
+                        0.48f to primaryMid,
                         1f to Color.Transparent,
-                        center = coralCenter,
-                        radius = coralRadius
+                        center = primaryCenter,
+                        radius = primaryRadius
                     ),
-                    radius = coralRadius,
-                    center = coralCenter
+                    radius = primaryRadius,
+                    center = primaryCenter
                 )
 
-                // Layer 3: Mid-lateral Golden Amber diffused halo
-                val amberCenter = Offset(size.width * amberX, size.height * amberY)
-                val amberRadius = maxDim * amberRadiusScale
+                // Layer 3: Mid-lateral complementary halo
+                val secondaryCenter = Offset(size.width * secondaryX, size.height * secondaryY)
+                val secondaryRadius = maxDim * secondaryRadiusScale
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0f to amberCore,
-                        0.46f to amberMid,
+                        0f to secondaryCore,
+                        0.46f to secondaryMid,
                         1f to Color.Transparent,
-                        center = amberCenter,
-                        radius = amberRadius
+                        center = secondaryCenter,
+                        radius = secondaryRadius
                     ),
-                    radius = amberRadius,
-                    center = amberCenter
+                    radius = secondaryRadius,
+                    center = secondaryCenter
                 )
 
-                // Layer 4: Lower Peach-Coral atmospheric mist feeding the live-blurred bottom bar
+                // Layer 4: Lower atmospheric mist feeding the live-blurred bottom bar
                 val bottomCenter = Offset(size.width * bottomX, size.height * bottomY)
                 val bottomRadius = maxDim * bottomRadiusScale
                 drawCircle(

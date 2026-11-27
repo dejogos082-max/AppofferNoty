@@ -121,7 +121,7 @@ fun DailyPerformanceChart(
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 LegendChip(color = clickColor, label = "Cliques")
                 LegendChip(color = conversionColor, label = "Conversões")
-                LegendChip(color = movingAvgColor, label = "Média C++")
+                LegendChip(color = movingAvgColor, label = "Média móvel")
             }
 
             AnimatedVisibility(

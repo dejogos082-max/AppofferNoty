@@ -213,6 +213,54 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidCategoryIconKey(k) {
+      return k is string && k in [
+        'DEVICES', 'HEADPHONES', 'HOME', 'SPORTS_ESPORTS', 'SMARTPHONE', 'CHECKROOM',
+        'FITNESS', 'SPA', 'DIRECTIONS_CAR', 'SHOPPING_BASKET', 'PETS', 'MENU_BOOK',
+        'BUILD', 'FLIGHT', 'TOYS', 'WORK', 'LOCAL_OFFER', 'LAPTOP'
+      ];
+    }
+
+    function isValidCategory(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             isValidCategoryIconKey(data.iconKey) &&
+             data.active is bool &&
+             data.displayOrder is int && data.displayOrder >= 0 && data.displayOrder <= 1000 &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMkGlobalMemory(data) {
+      return data.topicKey is string && data.topicKey.size() >= 2 && data.topicKey.size() <= 96 &&
+             data.displayLabel is string && data.displayLabel.size() >= 2 && data.displayLabel.size() <= 120 &&
+             data.category is string && data.category.size() <= 60 &&
+             data.preferredTerms is list && data.preferredTerms.size() <= 12 &&
+             data.winningOfferId is string && data.winningOfferId.size() <= 128 &&
+             data.winningOfferTitle is string && data.winningOfferTitle.size() <= 160 &&
+             data.avgPrice is number && data.avgPrice >= 0 && data.avgPrice <= 1000000 &&
+             data.avgDiscount is int && data.avgDiscount >= 0 && data.avgDiscount <= 99 &&
+             data.usageCount is int && data.usageCount >= 1 && data.usageCount <= 100000000 &&
+             data.confidenceScore is number && data.confidenceScore >= 0 && data.confidenceScore <= 100 &&
+             data.active is bool &&
+             data.lastContributorUid is string && isValidId(data.lastContributorUid) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMkPersonalMemory(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.memoryType is string && data.memoryType in ['PREFERENCE', 'TAUGHT_FACT', 'QUERY_OUTCOME', 'CATEGORY_AFFINITY'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 2 && data.content.size() <= 300 &&
+             data.category is string && data.category.size() <= 60 &&
+             data.keywords is list && data.keywords.size() <= 12 &&
+             data.priceReference is number && data.priceReference >= 0 && data.priceReference <= 1000000 &&
+             data.reinforcements is int && data.reinforcements >= 1 && data.reinforcements <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. Admin Sessions (PIN SHA-256 verification)
@@ -364,6 +412,38 @@ service cloud.firestore {
                          ]) &&
                          isValidHistoryEntry(incoming());
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+
+      // 2e. User Personal MK Intelligence Memories (strictly user-scoped subcollection)
+      match /mk_memories/{memoryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         isOwner(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'memoryType', 'title', 'content', 'category',
+                           'keywords', 'priceReference', 'reinforcements', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'memoryType', 'title', 'content', 'category',
+                           'keywords', 'priceReference', 'reinforcements', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMkPersonalMemory(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidMkPersonalMemory(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'memoryType', 'title', 'content', 'category',
+                           'keywords', 'priceReference', 'reinforcements', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(memoryId) && isOwner(userId);
       }
     }
 
@@ -541,6 +621,83 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isSignedIn() && isValidId(campaignId) && isAdmin();
+    }
+
+    // 7. Dynamic Offer Categories (active categories publicly browsable; admin-only CRUD)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(categoryId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'name', 'iconKey', 'active', 'displayOrder',
+                         'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'iconKey', 'active', 'displayOrder',
+                         'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCategory(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(categoryId) &&
+                       isValidCategory(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       isAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'iconKey', 'active', 'displayOrder', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(categoryId) && isAdmin();
+    }
+
+    // 8. MK Intelligence Collective Real-Time Cloud Memory (public active read, authenticated validated contribution)
+    match /mk_global_memory/{memoryId} {
+      allow get: if isValidId(memoryId) && (resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(memoryId) &&
+                       incoming().lastContributorUid == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().keys().hasAll([
+                         'topicKey', 'displayLabel', 'category', 'preferredTerms',
+                         'winningOfferId', 'winningOfferTitle', 'avgPrice', 'avgDiscount',
+                         'usageCount', 'confidenceScore', 'active', 'lastContributorUid',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'topicKey', 'displayLabel', 'category', 'preferredTerms',
+                         'winningOfferId', 'winningOfferTitle', 'avgPrice', 'avgDiscount',
+                         'usageCount', 'confidenceScore', 'active', 'lastContributorUid',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMkGlobalMemory(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(memoryId) &&
+                       isValidMkGlobalMemory(incoming()) &&
+                       incoming().topicKey == existing().topicKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastContributorUid == request.auth.uid &&
+                       incoming().usageCount >= existing().usageCount &&
+                       (
+                         isAdmin() ||
+                         (
+                           incoming().active == existing().active &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayLabel', 'category', 'preferredTerms',
+                             'winningOfferId', 'winningOfferTitle', 'avgPrice', 'avgDiscount',
+                             'usageCount', 'confidenceScore', 'lastContributorUid', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(memoryId) && isAdmin();
     }
   }
 }

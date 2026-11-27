@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Lock
@@ -37,18 +38,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.designsystem.FrostedGlassCard
 import com.example.data.local.AppPreferences
-import com.example.data.model.DefaultOfferCategories
+import com.example.data.model.DefaultCategorySpecs
+import com.example.data.model.OfferCategory
 import com.example.data.model.UserProfile
-import com.example.ui.theme.CoralEditorialLight
-import com.example.ui.theme.CrimsonLight
+import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.LumeAccentPreset
 import com.example.ui.theme.LumeThemeMode
-import com.example.ui.theme.TerracottaLight
+import com.example.ui.theme.accentPreviewColor
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,6 +72,7 @@ fun ProfileScreen(
     onOpenAdminPanel: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     selectedInterestCategories: Set<String> = emptySet(),
     onToggleInterestCategory: (String) -> Unit = {}
 ) {
@@ -100,11 +104,10 @@ fun ProfileScreen(
                     onAuthSuccess = onAuthSuccess
                 )
             } else {
-                Surface(
+                FrostedGlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    accentColor = MaterialTheme.colorScheme.primary
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -162,15 +165,14 @@ fun ProfileScreen(
             }
         }
 
-        // Personalized Feed Interest Categories
+        // Personalized Feed Interest Categories (Dynamic + Cloud-Synced)
         item {
-            Surface(
+            FrostedGlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("profile_interests_card"),
                 shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                accentColor = MaterialTheme.colorScheme.primary
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -184,13 +186,20 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        DefaultOfferCategories.forEach { cat ->
-                            val selected = selectedInterestCategories.contains(cat)
+                        availableCategories.forEach { cat ->
+                            val selected = selectedInterestCategories.contains(cat.name)
                             FilterChip(
                                 selected = selected,
-                                onClick = { onToggleInterestCategory(cat) },
-                                label = { Text(cat) },
-                                modifier = Modifier.testTag("interest_chip_$cat")
+                                onClick = { onToggleInterestCategory(cat.name) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = categoryIconFor(cat.iconKey, cat.name),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(cat.name) },
+                                modifier = Modifier.testTag("interest_chip_${cat.name}")
                             )
                         }
                     }
@@ -198,13 +207,12 @@ fun ProfileScreen(
             }
         }
 
-        // Customizable Night Mode & Accent
+        // Customizable Night Mode & Expanded Accent Colors (harmonizes atmospheric backdrop)
         item {
-            Surface(
+            FrostedGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                accentColor = MaterialTheme.colorScheme.primary
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -225,35 +233,85 @@ fun ProfileScreen(
                         }
                     }
 
-                    Text("Cor de destaque", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Cor de destaque e atmosfera", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Harmoniza botões, vidro e halos do fundo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("accent_preset_grid")
+                    ) {
                         LumeAccentPreset.entries.forEach { preset ->
-                            val swatch = when (preset) {
-                                LumeAccentPreset.CORAL -> CoralEditorialLight
-                                LumeAccentPreset.TERRACOTTA -> TerracottaLight
-                                LumeAccentPreset.CRIMSON -> CrimsonLight
-                            }
+                            val swatch = accentPreviewColor(preset)
+                            val isWhitePreset = preset == LumeAccentPreset.WHITE
                             val selected = appPreferences.accentPreset == preset
+                            val activeBorderColor = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                            }
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+                                    )
                                     .border(
                                         width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) swatch else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(10.dp)
+                                        color = activeBorderColor,
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable { onSetAccentPreset(preset) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(horizontal = 11.dp, vertical = 9.dp)
+                                    .testTag("accent_preset_${preset.name}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(14.dp)
+                                        .size(18.dp)
                                         .clip(CircleShape)
                                         .background(swatch)
+                                        .border(
+                                            width = if (isWhitePreset) 1.25.dp else 0.75.dp,
+                                            color = if (isWhitePreset) {
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.35f)
+                                            },
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Selecionado",
+                                            tint = if (isWhitePreset || preset == LumeAccentPreset.GOLD) {
+                                                Color(0xFF141418)
+                                            } else {
+                                                Color.White
+                                            },
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
-                                Text(preset.label, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -263,11 +321,10 @@ fun ProfileScreen(
 
         // Consumer Notification Preferences
         item {
-            Surface(
+            FrostedGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                accentColor = MaterialTheme.colorScheme.primary
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
@@ -72,10 +73,12 @@ import coil.request.ImageRequest
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
 import com.example.data.model.CustomerSegment
-import com.example.data.model.DefaultOfferCategories
+import com.example.data.model.DefaultCategorySpecs
+import com.example.data.model.OfferCategory
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.remote.LinkPreviewUiState
 import com.example.ui.components.PlatformBadge
+import com.example.ui.components.categoryIconFor
 import com.example.util.AffiliateUrlValidator
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -91,7 +94,9 @@ internal fun OfferEditorDialog(
     onPreviewLink: (String, Boolean) -> Unit,
     onClearPreview: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (AffiliateOffer) -> Unit
+    onConfirm: (AffiliateOffer) -> Unit,
+    availableCategories: List<OfferCategory> = DefaultCategorySpecs,
+    onQuickCreateCategory: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isNewOffer = initial.id.isBlank()
@@ -559,11 +564,33 @@ internal fun OfferEditorDialog(
 
                 Text("Categoria", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DefaultOfferCategories.forEach { cat ->
+                    availableCategories.forEach { cat ->
                         FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat) }
+                            selected = category.equals(cat.name, ignoreCase = true),
+                            onClick = { category = cat.name },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = categoryIconFor(cat.iconKey, cat.name),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                    if (onQuickCreateCategory != null) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onQuickCreateCategory,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Criar nova categoria",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Nova") },
+                            modifier = Modifier.testTag("offer_dialog_quick_new_category")
                         )
                     }
                 }

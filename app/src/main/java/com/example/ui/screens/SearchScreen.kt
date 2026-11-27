@@ -89,9 +89,10 @@ import com.example.core.model.SearchSuggestion
 import com.example.core.model.SearchSuggestionType
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
-import com.example.data.model.DefaultOfferCategories
+import com.example.data.model.DefaultCategorySpecs
 import com.example.data.model.LiveMercadoLivreItem
 import com.example.data.model.MercadoLivreCategory
+import com.example.data.model.OfferCategory
 import com.example.data.model.ProductAlert
 import com.example.data.model.UiState
 import com.example.ui.components.EditorialEmptyState
@@ -99,6 +100,7 @@ import com.example.ui.components.EditorialOfferCard
 import com.example.ui.components.LiveMercadoLivreCard
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
+import com.example.ui.components.categoryIconFor
 import com.example.util.Formatters
 import com.example.viewmodel.OfferSortOption
 import com.example.viewmodel.SearchFilterState
@@ -130,6 +132,7 @@ fun SearchScreen(
     onToggleAlertMlItem: (LiveMercadoLivreItem) -> Unit,
     onImportMercadoLivreItem: (LiveMercadoLivreItem) -> Unit,
     modifier: Modifier = Modifier,
+    availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     searchHistory: List<SearchHistoryEntity> = emptyList(),
     searchSuggestions: List<SearchSuggestion> = emptyList(),
     onRecordSearchQuery: (String) -> Unit = {},
@@ -422,15 +425,24 @@ fun SearchScreen(
                                     label = { Text("Todas") }
                                 )
                             }
-                            items(DefaultOfferCategories) { cat ->
+                            items(availableCategories, key = { it.name }) { cat ->
                                 FilterChip(
-                                    selected = filters.selectedCategory == cat,
+                                    selected = filters.selectedCategory.equals(cat.name, ignoreCase = true),
                                     onClick = {
                                         onUpdateFilters {
-                                            it.copy(selectedCategory = if (it.selectedCategory == cat) null else cat)
+                                            it.copy(
+                                                selectedCategory = if (it.selectedCategory.equals(cat.name, ignoreCase = true)) null else cat.name
+                                            )
                                         }
                                     },
-                                    label = { Text(cat) }
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = categoryIconFor(cat.iconKey, cat.name),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(cat.name) }
                                 )
                             }
                         }

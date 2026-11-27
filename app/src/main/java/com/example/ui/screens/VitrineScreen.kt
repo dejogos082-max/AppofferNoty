@@ -73,7 +73,8 @@ import com.example.core.model.RemoteFeatureFlags
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
 import com.example.data.model.CustomerSegment
-import com.example.data.model.DefaultOfferCategories
+import com.example.data.model.DefaultCategorySpecs
+import com.example.data.model.OfferCategory
 import com.example.data.model.ProductAlert
 import com.example.data.model.PromoCampaign
 import com.example.data.model.UiState
@@ -85,6 +86,7 @@ import com.example.ui.components.FlashHeroBanner
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
 import com.example.ui.components.PlatformBadge
+import com.example.ui.components.categoryIconFor
 import com.example.ui.components.platformAccentColor
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
@@ -114,6 +116,7 @@ fun VitrineScreen(
     onRequestSignIn: () -> Unit,
     onNavigateToSearch: () -> Unit,
     modifier: Modifier = Modifier,
+    availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     personalizedOffers: List<AffiliateOffer> = emptyList(),
     selectedInterestCategories: Set<String> = emptySet(),
     onToggleInterestCategory: (String) -> Unit = {},
@@ -124,7 +127,9 @@ fun VitrineScreen(
     onInspectOffer: (AffiliateOffer?) -> Unit = {},
     onShareOffer: (AffiliateOffer) -> Unit = {},
     externalSelectedOffer: AffiliateOffer? = null,
-    onConsumeExternalOffer: () -> Unit = {}
+    onConsumeExternalOffer: () -> Unit = {},
+    mkCapturedEventsCount: Long = 0L,
+    onOpenMkIntelligence: (String?) -> Unit = {}
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     var pinnedDeepLinkOffer by remember { mutableStateOf<AffiliateOffer?>(null) }
@@ -287,6 +292,14 @@ fun VitrineScreen(
                         }
                     }
 
+                    // MK Inteligence Quick-Access Shortcut Banner
+                    item {
+                        MkVitrineShortcutBanner(
+                            capturedEventsCount = mkCapturedEventsCount,
+                            onOpenMkAi = onOpenMkIntelligence
+                        )
+                    }
+
                     // Platform Filter Chips
                     item {
                         LazyRow(
@@ -350,12 +363,19 @@ fun VitrineScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.testTag("interest_category_chips")
                                 ) {
-                                    items(DefaultOfferCategories) { category ->
-                                        val selected = selectedInterestCategories.contains(category)
+                                    items(availableCategories, key = { it.name }) { category ->
+                                        val selected = selectedInterestCategories.contains(category.name)
                                         FilterChip(
                                             selected = selected,
-                                            onClick = { onToggleInterestCategory(category) },
-                                            label = { Text(category, style = MaterialTheme.typography.labelMedium) }
+                                            onClick = { onToggleInterestCategory(category.name) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = categoryIconFor(category.iconKey, category.name),
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = { Text(category.name, style = MaterialTheme.typography.labelMedium) }
                                         )
                                     }
                                 }

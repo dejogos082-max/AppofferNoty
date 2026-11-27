@@ -23,6 +23,7 @@
 
     <!-- Bottom / Rail Navigation -->
     <string name="nav_vitrine">Vitrine</string>
+    <string name="nav_mk_ai">MK IA</string>
     <string name="nav_search">Buscar</string>
     <string name="nav_saved">Salvos</string>
     <string name="nav_analytics">Analytics</string>

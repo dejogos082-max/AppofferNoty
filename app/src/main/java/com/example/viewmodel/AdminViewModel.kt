@@ -9,6 +9,7 @@ import com.example.data.model.AffiliatePlatform
 import com.example.data.model.AnalyticsEvent
 import com.example.data.model.CustomerSegment
 import com.example.data.model.LiveMercadoLivreItem
+import com.example.data.model.OfferCategory
 import com.example.data.model.OrderStatus
 import com.example.data.model.PromoCampaign
 import com.example.data.model.TrackedOrder
@@ -210,6 +211,17 @@ class AdminViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val allCategories: StateFlow<List<OfferCategory>> = adminActiveUid
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList())
+            else firestoreRepository.observeAllCategoriesAdmin(uid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val globalAnalytics: StateFlow<AnalyticsDashboardModel> = combine(
         adminActiveUid.flatMapLatest { uid ->
             if (uid.isBlank()) flowOf(emptyList<AnalyticsEvent>())
@@ -375,6 +387,122 @@ class AdminViewModel @Inject constructor(
             firestoreRepository.updateOrderStatusAdmin(orderId, status, note)
                 .onSuccess { _adminFeedback.tryEmit("Pedido atualizado para ${status.displayName}") }
                 .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao atualizar pedido") }
+        }
+    }
+
+    fun advanceOrderStatus(order: TrackedOrder) {
+        val next = when (order.statusEnum()) {
+            OrderStatus.PENDING -> OrderStatus.CONFIRMED to "Pedido confirmado pelo painel administrativo."
+            OrderStatus.CONFIRMED -> OrderStatus.SHIPPED to "Pedido despachado e em transporte."
+            OrderStatus.SHIPPED -> OrderStatus.DELIVERED to "Pedido entregue ao cliente."
+            OrderStatus.DELIVERED, OrderStatus.CANCELLED -> return
+        }
+        updateOrderStatus(order.id, next.first, next.second)
+    }
+
+    fun duplicateOffer(offer: AffiliateOffer) {
+        val suffix = " (Cópia)"
+        val copyTitle = (offer.title.take(160 - suffix.length) + suffix).trim()
+        val cloned = offer.copy(
+            id = "",
+            title = copyTitle,
+            active = true,
+            clickCount = 0L,
+            conversionCount = 0L,
+            createdBy = "",
+            createdAt = null,
+            updatedAt = null
+        )
+        saveOffer(cloned)
+    }
+
+    fun toggleOfferFlash(offer: AffiliateOffer) {
+        viewModelScope.launch {
+            val nextFlash = !offer.flashDeal
+            val nextEnds = if (nextFlash) System.currentTimeMillis() + 6L * 3_600_000L else 0L
+            firestoreRepository.toggleOfferFlashAdmin(offer.id, nextFlash, nextEnds)
+                .onSuccess {
+                    _adminFeedback.tryEmit(
+                        if (nextFlash) "Oferta marcada como Relâmpago (6h)" else "Modo Relâmpago desativado"
+                    )
+                }
+                .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao alterar modo Relâmpago") }
+        }
+    }
+
+    fun pauseOutOfStockOffers(offers: List<AffiliateOffer>) {
+        val targets = offers.filter { it.active && it.stockCount <= 0L }
+        if (targets.isEmpty()) {
+            _adminFeedback.tryEmit("Nenhuma oferta ativa sem estoque encontrada.")
+            return
+        }
+        viewModelScope.launch {
+            var paused = 0
+            targets.forEach { item ->
+                val res = firestoreRepository.toggleOfferActiveAdmin(item.id, false)
+                if (res.isSuccess) {
+                    paused++
+                    runCatching { offersPagingRepository.updateCachedActive(item.id, false) }
+                }
+            }
+            _adminFeedback.tryEmit("$paused oferta(s) esgotada(s) pausada(s).")
+        }
+    }
+
+    fun saveCategory(category: OfferCategory) {
+        viewModelScope.launch {
+            val isNew = category.id.isBlank() || category.id.startsWith("default_")
+            val result = if (isNew) {
+                firestoreRepository.createCategoryAdmin(
+                    name = category.name,
+                    iconKey = category.iconKey,
+                    active = category.active,
+                    displayOrder = category.displayOrder
+                ).map { Unit }
+            } else {
+                firestoreRepository.updateCategoryAdmin(
+                    categoryId = category.id,
+                    name = category.name,
+                    iconKey = category.iconKey,
+                    active = category.active,
+                    displayOrder = category.displayOrder
+                )
+            }
+            result.onSuccess {
+                _adminFeedback.tryEmit(
+                    if (isNew) "Categoria '${category.name.trim()}' criada e sincronizada!"
+                    else "Categoria '${category.name.trim()}' atualizada!"
+                )
+            }.onFailure { err ->
+                _adminFeedback.tryEmit(err.message ?: "Erro ao salvar categoria")
+            }
+        }
+    }
+
+    fun toggleCategoryActive(categoryId: String, active: Boolean) {
+        viewModelScope.launch {
+            firestoreRepository.toggleCategoryActiveAdmin(categoryId, active)
+                .onSuccess {
+                    _adminFeedback.tryEmit(if (active) "Categoria ativada" else "Categoria ocultada da vitrine")
+                }
+                .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao atualizar categoria") }
+        }
+    }
+
+    fun reorderCategory(category: OfferCategory, delta: Long) {
+        val nextOrder = (category.displayOrder + delta).coerceIn(0L, 1000L)
+        if (nextOrder == category.displayOrder) return
+        viewModelScope.launch {
+            firestoreRepository.updateCategoryOrderAdmin(category.id, nextOrder)
+                .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao reordenar categoria") }
+        }
+    }
+
+    fun deleteCategory(categoryId: String) {
+        viewModelScope.launch {
+            firestoreRepository.deleteCategoryAdmin(categoryId)
+                .onSuccess { _adminFeedback.tryEmit("Categoria removida da nuvem") }
+                .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao excluir categoria") }
         }
     }
 

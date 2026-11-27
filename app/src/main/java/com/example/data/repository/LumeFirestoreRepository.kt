@@ -11,12 +11,14 @@ import com.example.data.model.CustomerSegment
 import com.example.data.model.FavoriteOffer
 import com.example.data.model.HistoryActionType
 import com.example.data.model.HistoryEntry
+import com.example.data.model.OfferCategory
 import com.example.data.model.OrderStatus
 import com.example.data.model.PriceHistorySnapshot
 import com.example.data.model.ProductAlert
 import com.example.data.model.PromoCampaign
 import com.example.data.model.TrackedOrder
 import com.example.data.model.UserProfile
+import com.example.data.model.ValidCategoryIconKeys
 import com.example.util.AdminPinHasher
 import com.example.util.AffiliateUrlValidator
 import com.google.firebase.Timestamp
@@ -454,6 +456,31 @@ class LumeFirestoreRepository @Inject constructor(
             db.collection("offers").document(offerId).update(
                 mapOf(
                     "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleOfferFlashAdmin(
+        offerId: String,
+        flashDeal: Boolean,
+        flashEndsAtMillis: Long
+    ): Result<Unit> {
+        val path = "offers/$offerId"
+        return try {
+            requireUserId()
+            require(offerId.isNotBlank())
+            db.collection("offers").document(offerId).update(
+                mapOf(
+                    "flashDeal" to flashDeal,
+                    "flashEndsAtMillis" to flashEndsAtMillis.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1248,6 +1275,162 @@ class LumeFirestoreRepository @Inject constructor(
         return try {
             requireUserId()
             db.collection("campaigns").document(campaignId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- DYNAMIC OFFER CATEGORIES (CLOUD-SYNCED) ---
+
+    fun observeActiveCategories(userId: String? = null): Flow<List<OfferCategory>> = flow {
+        val path = "categories"
+        emitAll(
+            db.collection("categories")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(OfferCategory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareBy<OfferCategory> { it.displayOrder }.thenBy { it.name.lowercase() })
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, userId)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeAllCategoriesAdmin(userId: String): Flow<List<OfferCategory>> = flow {
+        require(userId.isNotBlank())
+        val path = "categories"
+        emitAll(
+            db.collection("categories")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(OfferCategory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareBy<OfferCategory> { it.displayOrder }.thenBy { it.name.lowercase() })
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createCategoryAdmin(
+        name: String,
+        iconKey: String,
+        active: Boolean,
+        displayOrder: Long
+    ): Result<String> {
+        val path = "categories"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(40)
+            require(cleanName.length >= 2) { "Nome da categoria precisa ter ao menos 2 caracteres." }
+            val safeIcon = iconKey.trim().uppercase().takeIf { it in ValidCategoryIconKeys } ?: "LOCAL_OFFER"
+            val docRef = db.collection("categories").document()
+            docRef.set(
+                mapOf(
+                    "name" to cleanName,
+                    "iconKey" to safeIcon,
+                    "active" to active,
+                    "displayOrder" to displayOrder.coerceIn(0L, 1000L),
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCategoryAdmin(
+        categoryId: String,
+        name: String,
+        iconKey: String,
+        active: Boolean,
+        displayOrder: Long
+    ): Result<Unit> {
+        val path = "categories/$categoryId"
+        return try {
+            requireUserId()
+            require(categoryId.isNotBlank()) { "ID da categoria inválido." }
+            val cleanName = name.trim().take(40)
+            require(cleanName.length >= 2) { "Nome da categoria precisa ter ao menos 2 caracteres." }
+            val safeIcon = iconKey.trim().uppercase().takeIf { it in ValidCategoryIconKeys } ?: "LOCAL_OFFER"
+            db.collection("categories").document(categoryId).update(
+                mapOf(
+                    "name" to cleanName,
+                    "iconKey" to safeIcon,
+                    "active" to active,
+                    "displayOrder" to displayOrder.coerceIn(0L, 1000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCategoryActiveAdmin(categoryId: String, active: Boolean): Result<Unit> {
+        val path = "categories/$categoryId"
+        return try {
+            requireUserId()
+            require(categoryId.isNotBlank())
+            db.collection("categories").document(categoryId).update(
+                mapOf(
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCategoryOrderAdmin(categoryId: String, displayOrder: Long): Result<Unit> {
+        val path = "categories/$categoryId"
+        return try {
+            requireUserId()
+            require(categoryId.isNotBlank())
+            db.collection("categories").document(categoryId).update(
+                mapOf(
+                    "displayOrder" to displayOrder.coerceIn(0L, 1000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCategoryAdmin(categoryId: String): Result<Unit> {
+        val path = "categories/$categoryId"
+        return try {
+            requireUserId()
+            require(categoryId.isNotBlank())
+            db.collection("categories").document(categoryId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

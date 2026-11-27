@@ -130,11 +130,7 @@ fun AnalyticsScreen(
                 is UiState.Success -> {
                     val data = dashboardState.data
                     val summary = data.nativeSummary
-                    val engineDesc = if (summary.usingNativeCxx) {
-                        "Motor C++ nativo"
-                    } else {
-                        "Motor LumeMetrics"
-                    }
+                    val engineDesc = "Análise em tempo real"
 
                     if (useTwoColumns) {
                         item {

@@ -51,6 +51,8 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.ui.components.UnifiedAuthPanel
+import com.example.ui.components.resolveAuthContrastForeground
+import com.example.ui.components.resolveEditorialSafeAccent
 
 @Composable
 fun AuthScreen(
@@ -117,14 +119,22 @@ fun AuthScreen(
                 .align(Alignment.Center),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            val badgeBg = resolveEditorialSafeAccent(
+                primary = MaterialTheme.colorScheme.primary,
+                darkEditorial = true
+            )
+            val badgeFg = resolveAuthContrastForeground(
+                background = badgeBg,
+                preferred = MaterialTheme.colorScheme.onPrimary
+            )
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.primary
+                color = badgeBg
             ) {
                 Text(
                     text = "FRONTMK OFFERS",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = badgeFg,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
@@ -201,6 +211,10 @@ fun GoogleSignInPromptSheet(
                 onBusyChange = { isBusy = it }
             )
 
+            val guestCtaColor = resolveAuthContrastForeground(
+                background = MaterialTheme.colorScheme.surfaceContainerLow,
+                preferred = MaterialTheme.colorScheme.primary
+            )
             TextButton(
                 onClick = onDismiss,
                 enabled = !isBusy,
@@ -209,7 +223,11 @@ fun GoogleSignInPromptSheet(
                     .height(48.dp)
                     .testTag("sheet_continue_guest_button")
             ) {
-                Text("Continuar sem login", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = "Continuar sem login",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = guestCtaColor
+                )
             }
 
             Spacer(Modifier.height(8.dp))

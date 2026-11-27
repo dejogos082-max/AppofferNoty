@@ -101,9 +101,17 @@ fun PlatformBadge(
     val dotColor = platformAccentColor(platform)
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+        border = BorderStroke(
+            width = 0.9.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.50f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                )
+            )
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -133,8 +141,16 @@ fun DiscountStamp(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = if (isFlash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+        shape = RoundedCornerShape(8.dp),
+        color = if (isFlash) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+        } else {
+            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f)
+        },
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = Color.White.copy(alpha = 0.34f)
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -417,9 +433,18 @@ fun EditorialOfferCard(
                 Box(
                     modifier = Modifier
                         .size(92.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.56f))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.62f),
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+                                )
+                            ),
+                            shape = RoundedCornerShape(15.dp)
+                        )
                 ) {
                     SmartOfferImage(
                         imageUrl = offer.imageUrl,
@@ -535,8 +560,9 @@ fun EditorialOfferCard(
                 ) {
                     if (offer.stockCount <= 10) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -567,8 +593,9 @@ fun EditorialOfferCard(
                     )
                     if (offer.couponCode.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f))
                         ) {
                             Text(
                                 text = offer.couponCode,

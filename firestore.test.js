@@ -557,3 +557,202 @@ test("User interestCategories, ProductAlert targetPrice, and Offer price_history
   );
 });
 
+test("Dynamic categories collection: public active read, admin-only CRUD, icon validation, and immutability", async () => {
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  // Grant admin session via valid PIN digest
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  const now = pastDate(2000);
+  const validCat = {
+    name: "Notebooks",
+    iconKey: "LAPTOP",
+    active: true,
+    displayOrder: 9,
+    createdBy: ADMIN_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Regular user and guest cannot create categories
+  await assertFails(aliceDb.collection("categories").doc("cat_alice").set({ ...validCat, createdBy: ALICE_UID }));
+  await assertFails(guestDb.collection("categories").doc("cat_guest").set(validCat));
+
+  // Admin creates active and paused categories
+  await assertSucceeds(adminDb.collection("categories").doc("cat_laptops").set(validCat));
+  await assertSucceeds(
+    adminDb.collection("categories").doc("cat_paused").set({
+      ...validCat,
+      name: "Automotivo",
+      iconKey: "DIRECTIONS_CAR",
+      active: false,
+      displayOrder: 10,
+    })
+  );
+
+  // Invalid iconKey and tampered future timestamp rejected even for admin
+  await assertFails(
+    adminDb.collection("categories").doc("cat_bad_icon").set({
+      ...validCat,
+      iconKey: "UNKNOWN_ICON",
+    })
+  );
+  await assertFails(
+    adminDb.collection("categories").doc("cat_future").set({
+      ...validCat,
+      createdAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Guests and users can query active categories, but not paused or unfiltered list
+  await assertSucceeds(guestDb.collection("categories").where("active", "==", true).get());
+  await assertSucceeds(aliceDb.collection("categories").where("active", "==", true).get());
+  await assertFails(guestDb.collection("categories").get());
+  await assertFails(aliceDb.collection("categories").doc("cat_paused").get());
+
+  // Admin can list all categories, update allowed fields, and delete
+  await assertSucceeds(adminDb.collection("categories").get());
+  await assertSucceeds(
+    adminDb.collection("categories").doc("cat_laptops").update({
+      name: "Notebooks & PCs",
+      iconKey: "DEVICES",
+      displayOrder: 2,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Cannot mutate immutable createdBy
+  await assertFails(
+    adminDb.collection("categories").doc("cat_laptops").update({
+      createdBy: ALICE_UID,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Non-admin cannot delete; admin can delete
+  await assertFails(aliceDb.collection("categories").doc("cat_paused").delete());
+  await assertSucceeds(adminDb.collection("categories").doc("cat_paused").delete());
+});
+
+test("MK Intelligence collective cloud memory (mk_global_memory) and personal memory (users/mk_memories)", async () => {
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  const now = pastDate(2000);
+  const validGlobal = {
+    topicKey: "notebook_gamer",
+    displayLabel: "Notebooks Gamer em promoção",
+    category: "Tecnologia",
+    preferredTerms: ["notebook", "gamer", "rtx", "ssd"],
+    winningOfferId: "offer_nb_1",
+    winningOfferTitle: "Notebook Gamer RTX 4050",
+    avgPrice: 4499.9,
+    avgDiscount: 28,
+    usageCount: 1,
+    confidenceScore: 86.5,
+    active: true,
+    lastContributorUid: ALICE_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Guests cannot write collective memory
+  await assertFails(guestDb.collection("mk_global_memory").doc("mem_nb_gamer").set(validGlobal));
+
+  // Alice creates collective memory
+  await assertSucceeds(aliceDb.collection("mk_global_memory").doc("mem_nb_gamer").set(validGlobal));
+
+  // Guests and Bob can read active collective memory in real time
+  await assertSucceeds(guestDb.collection("mk_global_memory").where("active", "==", true).get());
+  await assertSucceeds(bobDb.collection("mk_global_memory").doc("mem_nb_gamer").get());
+
+  // Bob reinforces collective memory with non-decreasing usageCount
+  await assertSucceeds(
+    bobDb.collection("mk_global_memory").doc("mem_nb_gamer").update({
+      usageCount: 2,
+      confidenceScore: 91.0,
+      avgDiscount: 31,
+      lastContributorUid: BOB_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Cannot decrease usageCount or deactivate or delete as non-admin
+  await assertFails(
+    bobDb.collection("mk_global_memory").doc("mem_nb_gamer").update({
+      usageCount: 1,
+      lastContributorUid: BOB_UID,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    bobDb.collection("mk_global_memory").doc("mem_nb_gamer").update({
+      active: false,
+      lastContributorUid: BOB_UID,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(bobDb.collection("mk_global_memory").doc("mem_nb_gamer").delete());
+
+  // Admin can delete collective memory
+  await assertSucceeds(adminDb.collection("mk_global_memory").doc("mem_nb_gamer").delete());
+
+  // Personal memory strictly isolated per user
+  const validPersonal = {
+    userId: ALICE_UID,
+    memoryType: "TAUGHT_FACT",
+    title: "Preferência de notebook",
+    content: "Prefiro notebooks com 16GB de RAM e tela Full HD",
+    category: "Tecnologia",
+    keywords: ["notebook", "16gb", "ram"],
+    priceReference: 4200.0,
+    reinforcements: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("mk_memories").doc("pref_1").set(validPersonal)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("mk_memories").doc("pref_1").update({
+      reinforcements: 2,
+      updatedAt: pastDate(400),
+    })
+  );
+  // Bob and guests denied on Alice's personal memories
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("mk_memories").doc("pref_1").get()
+  );
+  await assertFails(
+    guestDb.collection("users").doc(ALICE_UID).collection("mk_memories").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("mk_memories").doc("pref_1").delete()
+  );
+  // Alice can delete her own personal memory
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("mk_memories").doc("pref_1").delete()
+  );
+});
+
+
+

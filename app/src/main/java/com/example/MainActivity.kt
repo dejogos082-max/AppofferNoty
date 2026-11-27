@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Person
@@ -66,11 +68,13 @@ import com.example.ui.components.TargetPriceAlertSheet
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminPinGateScreen
 import com.example.ui.screens.GoogleSignInPromptSheet
+import com.example.ui.screens.MkIntelligenceScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SavedAndOrdersScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.VitrineScreen
 import com.example.ui.theme.LumeOfertasTheme
+import com.example.ui.theme.resolveAtmosphericPalette
 import com.example.ui.theme.resolveAtmosphericPosture
 import com.example.util.AffiliateUrlValidator
 import com.example.util.OfferShareHelper
@@ -90,6 +94,7 @@ private enum class MainTab(
     val unselectedIcon: ImageVector
 ) {
     VITRINE("vitrine", "Vitrine", Icons.Filled.LocalOffer, Icons.Outlined.LocalOffer),
+    MK_AI("mk_ai", "MK IA", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
     SEARCH("search", "Buscar", Icons.Filled.Search, Icons.Outlined.Search),
     SAVED("saved", "Salvos", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
     PROFILE("profile", "Perfil", Icons.Filled.Person, Icons.Outlined.Person)
@@ -277,6 +282,7 @@ private fun LumeOfertasAppShell(
     val appPreferences by themeViewModel.preferences.collectAsStateWithLifecycle()
     val userProfile by mainViewModel.userProfile.collectAsStateWithLifecycle()
     val offersState by mainViewModel.offersState.collectAsStateWithLifecycle()
+    val availableCategories by mainViewModel.availableCategories.collectAsStateWithLifecycle()
     val vitrinePagedOffers = mainViewModel.vitrinePagedOffers.collectAsLazyPagingItems()
     val searchPagedOffers = mainViewModel.searchPagedOffers.collectAsLazyPagingItems()
     val remoteFlags by mainViewModel.remoteFlags.collectAsStateWithLifecycle()
@@ -310,6 +316,7 @@ private fun LumeOfertasAppShell(
     val deepLinkOffer by mainViewModel.deepLinkOffer.collectAsStateWithLifecycle()
     val mlCategories by mainViewModel.mlCategories.collectAsStateWithLifecycle()
     val mlLiveState by mainViewModel.mlLiveState.collectAsStateWithLifecycle()
+    val mkIntelligenceState by mainViewModel.mkIntelligenceState.collectAsStateWithLifecycle()
 
     val productAlertsByOfferId = remember(productAlerts) { productAlerts.associateBy { it.offerId } }
     val liveOffersById = remember(offersState) {
@@ -340,13 +347,16 @@ private fun LumeOfertasAppShell(
                 pinError = pinError,
                 onSubmitPin = adminViewModel::submitAdminPin,
                 onClearError = adminViewModel::clearPinError,
-                onBack = { showAdminArea = false }
+                onBack = { showAdminArea = false },
+                themeMode = appPreferences.themeMode,
+                accentPreset = appPreferences.accentPreset
             )
         } else {
             val adminOffers by adminViewModel.allOffers.collectAsStateWithLifecycle()
             val adminUsers by adminViewModel.allUsers.collectAsStateWithLifecycle()
             val adminOrders by adminViewModel.allOrders.collectAsStateWithLifecycle()
             val adminCampaigns by adminViewModel.allCampaigns.collectAsStateWithLifecycle()
+            val adminCategories by adminViewModel.allCategories.collectAsStateWithLifecycle()
             val globalAnalytics by adminViewModel.globalAnalytics.collectAsStateWithLifecycle()
             val adminAnalyticsRangeDays by adminViewModel.analyticsRangeDays.collectAsStateWithLifecycle()
             val segmentCounts by adminViewModel.segmentUserCounts.collectAsStateWithLifecycle()
@@ -382,7 +392,19 @@ private fun LumeOfertasAppShell(
                 onUpdateOrderStatus = adminViewModel::updateOrderStatus,
                 onSaveMercadoLivreToken = themeViewModel::setMercadoLivreToken,
                 onLockAdmin = adminViewModel::lockAdmin,
-                onBack = { showAdminArea = false }
+                onBack = { showAdminArea = false },
+                themeMode = appPreferences.themeMode,
+                accentPreset = appPreferences.accentPreset,
+                categories = adminCategories,
+                availableCategories = availableCategories,
+                onSaveCategory = adminViewModel::saveCategory,
+                onToggleCategoryActive = adminViewModel::toggleCategoryActive,
+                onReorderCategory = adminViewModel::reorderCategory,
+                onDeleteCategory = adminViewModel::deleteCategory,
+                onDuplicateOffer = adminViewModel::duplicateOffer,
+                onToggleOfferFlash = adminViewModel::toggleOfferFlash,
+                onPauseOutOfStockOffers = adminViewModel::pauseOutOfStockOffers,
+                onAdvanceOrderStatus = adminViewModel::advanceOrderStatus
             )
         }
         return
@@ -402,6 +424,7 @@ private fun LumeOfertasAppShell(
     }
 
     val atmosphericPosture = resolveAtmosphericPosture(appPreferences.themeMode)
+    val atmosphericPalette = resolveAtmosphericPalette(appPreferences.accentPreset, atmosphericPosture)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -418,7 +441,8 @@ private fun LumeOfertasAppShell(
             Box(modifier = Modifier.fillMaxSize()) {
                 LumeAtmosphericBackdrop(
                     posture = atmosphericPosture,
-                    activeTabIndex = activeTab.ordinal
+                    activeTabIndex = activeTab.ordinal,
+                    palette = atmosphericPalette
                 )
 
                 Box(
@@ -512,6 +536,7 @@ private fun LumeOfertasAppShell(
                                 signInPromptReason = "Entre para sincronizar favoritos, carrinho e alertas."
                             },
                             onNavigateToSearch = { activeTab = MainTab.SEARCH },
+                            availableCategories = availableCategories,
                             personalizedOffers = personalizedOffers,
                             selectedInterestCategories = selectedInterestCategories,
                             onToggleInterestCategory = mainViewModel::toggleInterestCategory,
@@ -522,7 +547,54 @@ private fun LumeOfertasAppShell(
                             onInspectOffer = mainViewModel::setInspectedOffer,
                             onShareOffer = { offer -> OfferShareHelper.shareOffer(context, offer) },
                             externalSelectedOffer = deepLinkOffer,
-                            onConsumeExternalOffer = mainViewModel::consumeDeepLinkOffer
+                            onConsumeExternalOffer = mainViewModel::consumeDeepLinkOffer,
+                            mkCapturedEventsCount = mkIntelligenceState.telemetry.totalCapturedEvents,
+                            onOpenMkIntelligence = { prefillPrompt ->
+                                activeTab = MainTab.MK_AI
+                                if (!prefillPrompt.isNullOrBlank()) {
+                                    mainViewModel.submitMkQuery(prefillPrompt)
+                                }
+                            }
+                        )
+
+                        MainTab.MK_AI -> MkIntelligenceScreen(
+                            state = mkIntelligenceState,
+                            availableCategories = availableCategories,
+                            favoriteIds = favoriteIds,
+                            cartItemIds = cartItemIds,
+                            alertOfferIds = alertOfferIds,
+                            onSubmitQuery = mainViewModel::submitMkQuery,
+                            onSelectSourceMode = mainViewModel::selectMkSourceMode,
+                            onToggleQuickChip = mainViewModel::toggleMkQuickFilterChip,
+                            onClearQuickChips = mainViewModel::clearMkQuickFilterChips,
+                            onTeachPreference = mainViewModel::teachMkPreference,
+                            onDeletePersonalMemory = mainViewModel::deleteMkPersonalMemory,
+                            onSelectKnowledgePackTier = mainViewModel::selectMkKnowledgePackTier,
+                            onClearKnowledgePack = mainViewModel::clearMkKnowledgePack,
+                            onUpdateGuidedFilter = mainViewModel::updateMkGuidedFilter,
+                            onRunGuidedAssistant = mainViewModel::runMkGuidedAssistant,
+                            onResetConversation = mainViewModel::resetMkConversation,
+                            onOpenRecommendation = { offer, isLiveMl ->
+                                mainViewModel.onMkRecommendationClicked(offer, isLiveMl)
+                                AffiliateUrlValidator.openSafeAffiliateLink(context, offer.affiliateUrl)
+                            },
+                            onToggleFavorite = { offer ->
+                                requireGoogleSignIn(
+                                    reason = "Entre para salvar favoritos."
+                                ) {
+                                    mainViewModel.onToggleFavorite(offer)
+                                }
+                            },
+                            onAddToCart = { offer ->
+                                requireGoogleSignIn(
+                                    reason = "Entre para adicionar itens ao carrinho."
+                                ) {
+                                    mainViewModel.onAddToCart(offer)
+                                }
+                            },
+                            onToggleAlert = { offer ->
+                                openTargetPriceAlertSheet(offer)
+                            }
                         )
 
                         MainTab.SEARCH -> SearchScreen(
@@ -602,6 +674,7 @@ private fun LumeOfertasAppShell(
                                     commissionRate = 0.08
                                 )
                             },
+                            availableCategories = availableCategories,
                             searchHistory = searchHistory,
                             searchSuggestions = searchSuggestions,
                             onRecordSearchQuery = mainViewModel::recordSearchQuery,
@@ -700,6 +773,7 @@ private fun LumeOfertasAppShell(
                             onSignOut = {
                                 signOutUser(credentialManager, scope)
                             },
+                            availableCategories = availableCategories,
                             selectedInterestCategories = selectedInterestCategories,
                             onToggleInterestCategory = mainViewModel::toggleInterestCategory
                         )

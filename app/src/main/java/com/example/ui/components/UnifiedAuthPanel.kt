@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -82,6 +83,30 @@ private enum class ActiveAuthAction {
     EMAIL,
     GOOGLE,
     RESET
+}
+
+internal fun resolveAuthContrastForeground(background: Color, preferred: Color): Color {
+    fun contrastRatio(a: Color, b: Color): Float {
+        val l1 = a.luminance()
+        val l2 = b.luminance()
+        return (maxOf(l1, l2) + 0.05f) / (minOf(l1, l2) + 0.05f)
+    }
+    val darkInk = Color(0xFF121216)
+    val lightInk = Color(0xFFFFFFFF)
+    if (contrastRatio(background, preferred) >= 4.5f) return preferred
+    return if (contrastRatio(background, darkInk) >= contrastRatio(background, lightInk)) {
+        darkInk
+    } else {
+        lightInk
+    }
+}
+
+internal fun resolveEditorialSafeAccent(primary: Color, darkEditorial: Boolean): Color {
+    return if (darkEditorial && primary.luminance() < 0.22f) {
+        Color(0xFFE6EBF5)
+    } else {
+        primary
+    }
 }
 
 @Composable
@@ -157,28 +182,39 @@ fun UnifiedAuthPanel(
         }
     }
 
+    val effectiveAccent = resolveEditorialSafeAccent(
+        primary = MaterialTheme.colorScheme.primary,
+        darkEditorial = darkEditorial
+    )
+    val effectiveOnAccent = resolveAuthContrastForeground(
+        background = effectiveAccent,
+        preferred = MaterialTheme.colorScheme.onPrimary
+    )
+
     val fieldColors = if (darkEditorial) {
         OutlinedTextFieldDefaults.colors(
             focusedTextColor = Color(0xFFF7F4EE),
             unfocusedTextColor = Color(0xFFF7F4EE),
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            focusedBorderColor = effectiveAccent,
             unfocusedBorderColor = Color(0xFF3A3835),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            focusedLabelColor = effectiveAccent,
             unfocusedLabelColor = Color(0xFFB5AFA6),
-            focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
+            focusedLeadingIconColor = effectiveAccent,
             unfocusedLeadingIconColor = Color(0xFF9C968D),
             focusedTrailingIconColor = Color(0xFFE7E2D9),
             unfocusedTrailingIconColor = Color(0xFF9C968D),
-            cursorColor = MaterialTheme.colorScheme.primary,
+            cursorColor = effectiveAccent,
             focusedContainerColor = Color(0xFF1A191C),
             unfocusedContainerColor = Color(0xFF161518)
         )
     } else {
         OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            focusedBorderColor = effectiveAccent,
             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
-            unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+            focusedLabelColor = effectiveAccent,
+            focusedLeadingIconColor = effectiveAccent,
+            unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            cursorColor = effectiveAccent
         )
     }
 
@@ -209,6 +245,8 @@ fun UnifiedAuthPanel(
                     selected = mode == AuthPanelMode.SIGN_IN,
                     enabled = !isBusy,
                     darkEditorial = darkEditorial,
+                    activeBg = effectiveAccent,
+                    activeFg = effectiveOnAccent,
                     testTag = "${testTagPrefix}auth_mode_login_tab",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -222,6 +260,8 @@ fun UnifiedAuthPanel(
                     selected = mode == AuthPanelMode.SIGN_UP,
                     enabled = !isBusy,
                     darkEditorial = darkEditorial,
+                    activeBg = effectiveAccent,
+                    activeFg = effectiveOnAccent,
                     testTag = "${testTagPrefix}auth_mode_signup_tab",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -428,7 +468,7 @@ fun UnifiedAuthPanel(
                     Text(
                         text = stringResource(R.string.auth_forgot_password),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = effectiveAccent
                     )
                 }
             }
@@ -488,27 +528,31 @@ fun UnifiedAuthPanel(
                 .testTag("${testTagPrefix}auth_email_submit_button"),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White
+                containerColor = effectiveAccent,
+                contentColor = effectiveOnAccent,
+                disabledContainerColor = effectiveAccent.copy(alpha = 0.50f),
+                disabledContentColor = effectiveOnAccent.copy(alpha = 0.72f)
             )
         ) {
             if (activeAction == ActiveAuthAction.EMAIL || activeAction == ActiveAuthAction.RESET) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
-                    color = Color.White,
+                    color = effectiveOnAccent,
                     strokeWidth = 2.dp
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = stringResource(R.string.auth_loading),
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    color = effectiveOnAccent
                 )
             } else {
                 Text(
                     text = stringResource(
                         if (mode == AuthPanelMode.SIGN_IN) R.string.auth_sign_in_cta else R.string.auth_sign_up_cta
                     ),
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = effectiveOnAccent
                 )
             }
         }
@@ -579,7 +623,7 @@ fun UnifiedAuthPanel(
             if (activeAction == ActiveAuthAction.GOOGLE) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = effectiveAccent,
                     strokeWidth = 2.dp
                 )
                 Spacer(Modifier.width(10.dp))
@@ -588,18 +632,20 @@ fun UnifiedAuthPanel(
                     style = MaterialTheme.typography.labelLarge
                 )
             } else {
+                val googleBadgeBg = if (darkEditorial) Color(0xFF282730) else MaterialTheme.colorScheme.primaryContainer
+                val googleBadgeFg = resolveAuthContrastForeground(googleBadgeBg, effectiveAccent)
                 Box(
                     modifier = Modifier
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(googleBadgeBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "G",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = googleBadgeFg
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -618,16 +664,18 @@ private fun AuthModePill(
     selected: Boolean,
     enabled: Boolean,
     darkEditorial: Boolean,
+    activeBg: Color,
+    activeFg: Color,
     testTag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bgColor = when {
-        selected -> MaterialTheme.colorScheme.primary
+        selected -> activeBg
         else -> Color.Transparent
     }
     val textColor = when {
-        selected -> Color.White
+        selected -> activeFg
         darkEditorial -> Color(0xFFC8C2B8)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }

@@ -34,14 +34,28 @@ import com.example.core.model.RemoteConfigDiagnostics
 import com.example.core.model.RemoteFeatureFlags
 import com.example.core.model.SearchSuggestion
 import com.example.data.local.ThemePreferencesRepository
+import com.example.data.model.DefaultCategorySpecs
 import com.example.data.model.DefaultOfferCategories
+import com.example.data.model.OfferCategory
+import com.example.data.model.mergeOfferCategories
 import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.repository.LumeFirestoreRepository
 import com.example.data.repository.MarketIntelligenceRepository
 import com.example.data.repository.MercadoLivreRepository
+import com.example.data.repository.MkMemoryRepository
 import com.example.data.repository.OfflineCacheRepository
 import com.example.data.repository.OfflineCacheStats
+import com.example.domain.intelligence.MkBudgetTier
+import com.example.domain.intelligence.MkChatMessage
+import com.example.domain.intelligence.MkDefaultQuickFilterChips
+import com.example.domain.intelligence.MkGuidedFilterState
+import com.example.domain.intelligence.MkIntelligenceEngine
+import com.example.domain.intelligence.MkIntelligenceIntentParser
+import com.example.domain.intelligence.MkIntelligenceUiState
+import com.example.domain.intelligence.MkIntentPriority
+import com.example.domain.intelligence.MkKnowledgePackTier
+import com.example.domain.intelligence.MkSourceMode
 import com.example.domain.usecases.AnalyzePriceHistoryUseCase
 import com.example.domain.usecases.BuildSearchSuggestionsUseCase
 import com.example.domain.usecases.EvaluateTargetPriceAlertsUseCase
@@ -50,6 +64,7 @@ import com.example.domain.usecases.ParseOfferDeepLinkUseCase
 import com.example.domain.usecases.RankPersonalizedFeedUseCase
 import com.example.nativeengine.MetricsNativeBridge
 import com.example.nativeengine.NativeAnalyticsSummary
+import com.example.nativeengine.NativeInteractionEventType
 import com.example.worker.DealsSyncWorker
 import com.example.worker.PromoNotificationHelper
 import com.google.firebase.auth.FirebaseAuth
@@ -137,6 +152,7 @@ class MainAppViewModel @Inject constructor(
     private val marketIntelligenceRepository: MarketIntelligenceRepository,
     private val offersPagingRepository: OffersPagingRepository,
     private val offlineCacheRepository: OfflineCacheRepository,
+    private val mkMemoryRepository: MkMemoryRepository,
     private val themePreferencesRepository: ThemePreferencesRepository,
     private val remoteConfigRepository: RemoteConfigRepository,
     private val parseOfferDeepLink: ParseOfferDeepLinkUseCase,
@@ -170,6 +186,10 @@ class MainAppViewModel @Inject constructor(
 
     private val _mlLiveState = MutableStateFlow<UiState<List<LiveMercadoLivreItem>>>(UiState.Success(emptyList()))
     val mlLiveState: StateFlow<UiState<List<LiveMercadoLivreItem>>> = _mlLiveState.asStateFlow()
+
+    // MK Inteligence local AI state (backed by C++17 JNI ring buffer & scorer)
+    private val _mkIntelligenceState = MutableStateFlow(createInitialMkState())
+    val mkIntelligenceState: StateFlow<MkIntelligenceUiState> = _mkIntelligenceState.asStateFlow()
 
     // Remote Config, App Check, and Room Offline Cache states
     val remoteFlags: StateFlow<RemoteFeatureFlags> = remoteConfigRepository.flags
@@ -234,6 +254,43 @@ class MainAppViewModel @Inject constructor(
         viewModelScope.launch {
             marketIntelligenceRepository.preloadMarketIndicators()
         }
+        // Real-time collective + personal unlimited memory & expandable knowledge pack observers
+        viewModelScope.launch {
+            mkMemoryRepository.observeCollectiveMemories().collect { globalList ->
+                _mkIntelligenceState.update { state ->
+                    state.copy(
+                        globalMemories = globalList,
+                        totalMemoryCount = maxOf(state.totalMemoryCount, globalList.size + state.personalMemories.size)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeUid.flatMapLatest { uid ->
+                mkMemoryRepository.observePersonalMemories(uid)
+            }.collect { personalList ->
+                _mkIntelligenceState.update { state ->
+                    state.copy(
+                        personalMemories = personalList,
+                        totalMemoryCount = maxOf(state.totalMemoryCount, state.globalMemories.size + personalList.size)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            mkMemoryRepository.observeTotalLocalMemoryCount().collect { localCount ->
+                _mkIntelligenceState.update { state ->
+                    state.copy(
+                        totalMemoryCount = maxOf(localCount, state.globalMemories.size + state.personalMemories.size)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            mkMemoryRepository.knowledgePackStatus.collect { packStatus ->
+                _mkIntelligenceState.update { it.copy(knowledgePackStatus = packStatus) }
+            }
+        }
         loadMercadoLivreCategories()
         searchMercadoLivreLive("ofertas tecnologia", null)
     }
@@ -284,6 +341,17 @@ class MainAppViewModel @Inject constructor(
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val availableCategories: StateFlow<List<OfferCategory>> = activeUid
+        .flatMapLatest { uid ->
+            firestoreRepository.observeActiveCategories(uid.ifBlank { null })
+                .map { cloud -> mergeOfferCategories(cloud) }
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(DefaultCategorySpecs)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DefaultCategorySpecs)
 
     fun refreshRemoteConfig() {
         viewModelScope.launch {
@@ -337,8 +405,9 @@ class MainAppViewModel @Inject constructor(
         _searchFilters.map { it.query }.distinctUntilChanged(),
         searchHistory,
         offersState,
-        marketIntelligenceRepository.marketIndicators
-    ) { query, recentEntities, catalogState, indicators ->
+        marketIntelligenceRepository.marketIndicators,
+        availableCategories
+    ) { query, recentEntities, catalogState, indicators, dynamicCategories ->
         val catalogItems = (catalogState as? UiState.Success)?.data.orEmpty().map { offer ->
             BuildSearchSuggestionsUseCase.CatalogSuggestionInput(
                 id = offer.id,
@@ -348,7 +417,7 @@ class MainAppViewModel @Inject constructor(
                 discountPercent = offer.discountPercent.toInt()
             )
         }
-        val mergedCategories = (DefaultOfferCategories + indicators.entities.categories)
+        val mergedCategories = (dynamicCategories.map { it.name } + DefaultOfferCategories + indicators.entities.categories)
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
         buildSearchSuggestions.build(
@@ -627,6 +696,14 @@ class MainAppViewModel @Inject constructor(
     fun recordSearchQuery(query: String) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return
+        val parsedCat = MkIntelligenceIntentParser.parse(
+            rawQuery = trimmed,
+            availableCategoryNames = availableCategories.value.map { it.name }
+        ).detectedCategory.orEmpty()
+        recordNativeEvent(
+            type = NativeInteractionEventType.SEARCH_QUERY,
+            category = parsedCat
+        )
         viewModelScope.launch {
             runCatching {
                 offlineCacheRepository.recordSearch(trimmed, filteredCatalogOffers.value.size)
@@ -664,10 +741,20 @@ class MainAppViewModel @Inject constructor(
     }
 
     fun setInspectedOffer(offer: AffiliateOffer?) {
+        val previousId = _inspectedOffer.value?.id
         _inspectedOffer.value = offer
         if (offer == null) {
             _inspectedProductMarket.value = null
             return
+        }
+        if (offer.id != previousId) {
+            recordNativeEvent(
+                type = NativeInteractionEventType.OFFER_VIEW,
+                category = offer.category,
+                platformOrdinal = offer.platformEnum().ordinal,
+                price = offer.promoPrice,
+                discountPercent = offer.discountPercent.toInt()
+            )
         }
         if (offer.id.isNotBlank() && offer.promoPrice > 0.0) {
             viewModelScope.launch {
@@ -762,6 +849,13 @@ class MainAppViewModel @Inject constructor(
                 notifyFlashDeal = notifyFlashDeal,
                 notifyLowStock = notifyLowStock
             ).onSuccess {
+                recordNativeEvent(
+                    type = NativeInteractionEventType.PRICE_ALERT_SET,
+                    category = offer.category,
+                    platformOrdinal = offer.platformEnum().ordinal,
+                    price = targetPrice,
+                    discountPercent = offer.discountPercent.toInt()
+                )
                 _snackbarMessages.tryEmit(
                     "Alerta configurado! Avisaremos ao atingir ${com.example.util.Formatters.formatBrl(targetPrice)}."
                 )
@@ -809,6 +903,13 @@ class MainAppViewModel @Inject constructor(
     }
 
     fun onTrackAffiliateClick(offer: AffiliateOffer, isStoredCatalogOffer: Boolean = true) {
+        recordNativeEvent(
+            type = NativeInteractionEventType.AFFILIATE_CLICK,
+            category = offer.category,
+            platformOrdinal = offer.platformEnum().ordinal,
+            price = offer.promoPrice,
+            discountPercent = offer.discountPercent.toInt()
+        )
         if (auth.currentUser == null) return
         viewModelScope.launch {
             firestoreRepository.trackAffiliateClick(
@@ -825,6 +926,13 @@ class MainAppViewModel @Inject constructor(
 
     fun onRegisterOrder(offer: AffiliateOffer, isStoredCatalogOffer: Boolean = true) {
         if (auth.currentUser == null) return
+        recordNativeEvent(
+            type = NativeInteractionEventType.ORDER_CONVERSION,
+            category = offer.category,
+            platformOrdinal = offer.platformEnum().ordinal,
+            price = offer.promoPrice,
+            discountPercent = offer.discountPercent.toInt()
+        )
         viewModelScope.launch {
             firestoreRepository.registerOrderConversion(
                 offer = offer,
@@ -844,6 +952,15 @@ class MainAppViewModel @Inject constructor(
         val key = offer.id.ifBlank { offer.externalId }
             .replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
         val isFav = favoriteIds.value.contains(key)
+        if (!isFav) {
+            recordNativeEvent(
+                type = NativeInteractionEventType.FAVORITE_ADD,
+                category = offer.category,
+                platformOrdinal = offer.platformEnum().ordinal,
+                price = offer.promoPrice,
+                discountPercent = offer.discountPercent.toInt()
+            )
+        }
         viewModelScope.launch {
             firestoreRepository.toggleFavorite(uid, offer, isFav).onSuccess {
                 _snackbarMessages.tryEmit(if (isFav) "Removido dos favoritos" else "Promoção salva nos seus favoritos")
@@ -856,6 +973,13 @@ class MainAppViewModel @Inject constructor(
     fun onAddToCart(offer: AffiliateOffer) {
         val uid = auth.currentUser?.uid.orEmpty()
         if (uid.isBlank()) return
+        recordNativeEvent(
+            type = NativeInteractionEventType.CART_ADD,
+            category = offer.category,
+            platformOrdinal = offer.platformEnum().ordinal,
+            price = offer.promoPrice,
+            discountPercent = offer.discountPercent.toInt()
+        )
         val key = offer.id.ifBlank { offer.externalId }
             .replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
         val existing = cartItems.value.firstOrNull { it.offerId == key }
@@ -973,6 +1097,282 @@ class MainAppViewModel @Inject constructor(
     fun triggerImmediateAlertSync() {
         DealsSyncWorker.enqueueImmediateCheck(workManager)
         _snackbarMessages.tryEmit("Verificação de ofertas relâmpago e pedidos agendada via WorkManager")
+    }
+
+    // --- MK Intelligence Deep Thinking, Quick Chips & Unlimited Memory Actions ---
+
+    fun selectMkSourceMode(mode: MkSourceMode) {
+        _mkIntelligenceState.update { it.copy(sourceMode = mode) }
+    }
+
+    fun toggleMkQuickFilterChip(chipId: String) {
+        if (_mkIntelligenceState.value.isAnalyzing) return
+        val current = _mkIntelligenceState.value.activeQuickChipIds
+        val updated = if (chipId in current) current - chipId else current + chipId
+        _mkIntelligenceState.update { it.copy(activeQuickChipIds = updated) }
+        if (updated.isNotEmpty()) {
+            val naturalQuery = MkDefaultQuickFilterChips.buildNaturalQuery(updated)
+            if (naturalQuery.isNotBlank()) {
+                submitMkQuery(naturalQuery)
+            }
+        }
+    }
+
+    fun clearMkQuickFilterChips() {
+        _mkIntelligenceState.update { it.copy(activeQuickChipIds = emptySet()) }
+    }
+
+    fun teachMkPreference(instruction: String) {
+        viewModelScope.launch {
+            mkMemoryRepository.teachCustomPreference(instruction)
+                .onSuccess {
+                    _snackbarMessages.tryEmit("Preferência salva na memória da MK Intelligence.")
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.message ?: "Não foi possível salvar a preferência.")
+                }
+        }
+    }
+
+    fun deleteMkPersonalMemory(memoryId: String) {
+        viewModelScope.launch {
+            mkMemoryRepository.deletePersonalMemory(memoryId)
+            _snackbarMessages.tryEmit("Memória removida.")
+        }
+    }
+
+    fun selectMkKnowledgePackTier(tier: MkKnowledgePackTier) {
+        mkMemoryRepository.buildKnowledgePack(tier)
+    }
+
+    fun clearMkKnowledgePack() {
+        mkMemoryRepository.clearKnowledgePack()
+        _snackbarMessages.tryEmit("Espaço de conhecimento liberado.")
+    }
+
+    fun updateMkGuidedFilter(transform: (MkGuidedFilterState) -> MkGuidedFilterState) {
+        _mkIntelligenceState.update { it.copy(guidedState = transform(it.guidedState)) }
+    }
+
+    fun runMkGuidedAssistant() {
+        val guided = _mkIntelligenceState.value.guidedState
+        val queryParts = buildList {
+            when (guided.selectedPriority) {
+                MkIntentPriority.BEST_VALUE -> add("Quero o melhor custo-benefício")
+                MkIntentPriority.HIGHEST_DISCOUNT -> add("Quero a maior promoção com maior desconto")
+                MkIntentPriority.LOWEST_PRICE -> add("Quero o produto mais barato")
+                MkIntentPriority.PREMIUM_TOP -> add("Quero o modelo mais top premium")
+                MkIntentPriority.FLASH_URGENT -> add("Quero ofertas relâmpago")
+            }
+            if (!guided.selectedCategory.isNullOrBlank()) {
+                add("em ${guided.selectedCategory}")
+            }
+            when (guided.selectedBudget) {
+                MkBudgetTier.ANY -> Unit
+                MkBudgetTier.ABOVE_5000 -> add("acima de R$ 5.000")
+                else -> add(guided.selectedBudget.label.lowercase())
+            }
+        }
+        submitMkQuery(queryParts.joinToString(" "))
+    }
+
+    fun resetMkConversation() {
+        _mkIntelligenceState.update { current ->
+            createInitialMkState().copy(
+                sourceMode = current.sourceMode,
+                telemetry = MetricsNativeBridge.getTelemetrySnapshot(),
+                topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(
+                    MetricsNativeBridge.getTelemetrySnapshot().topCategoryHash
+                ),
+                globalMemories = current.globalMemories,
+                personalMemories = current.personalMemories,
+                totalMemoryCount = current.totalMemoryCount,
+                knowledgePackStatus = current.knowledgePackStatus
+            )
+        }
+    }
+
+    fun onMkRecommendationClicked(offer: AffiliateOffer, isLiveMl: Boolean) {
+        recordNativeEvent(
+            type = NativeInteractionEventType.AI_RECOMMENDATION_CLICK,
+            category = offer.category,
+            platformOrdinal = offer.platformEnum().ordinal,
+            price = offer.promoPrice,
+            discountPercent = offer.discountPercent.toInt()
+        )
+        mkMemoryRepository.recordLearningFromOfferInteraction(offer)
+        if (!isLiveMl) {
+            onTrackAffiliateClick(offer, isStoredCatalogOffer = true)
+        } else {
+            onTrackAffiliateClick(offer, isStoredCatalogOffer = false)
+        }
+    }
+
+    fun submitMkQuery(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isBlank()) return
+
+        val now = System.currentTimeMillis()
+        val userMessage = MkChatMessage(
+            id = "u_${now}_${clean.hashCode()}",
+            isUser = true,
+            text = clean,
+            timestampMillis = now
+        )
+
+        val currentSourceMode = _mkIntelligenceState.value.sourceMode
+        val effectiveSourceMode = if (clean.lowercase().contains("mercado livre") && currentSourceMode == MkSourceMode.CATALOG_MAX_DISCOUNT) {
+            MkSourceMode.CATALOG_PLUS_ML
+        } else {
+            currentSourceMode
+        }
+
+        _mkIntelligenceState.update { state ->
+            state.copy(
+                sourceMode = effectiveSourceMode,
+                messages = state.messages + userMessage,
+                isAnalyzing = true,
+                currentThinkingLabel = "Entendendo o que você procura…",
+                activeThinkingSteps = emptyList()
+            )
+        }
+
+        viewModelScope.launch {
+            val categoryNames = availableCategories.value.map { it.name }
+            val preParsed = MkIntelligenceIntentParser.parse(
+                rawQuery = clean,
+                availableCategoryNames = categoryNames,
+                previousIntent = _mkIntelligenceState.value.lastParsedIntent
+            )
+
+            // Capture AI query event into native engine silently
+            recordNativeEvent(
+                type = NativeInteractionEventType.AI_QUERY,
+                category = preParsed.detectedCategory.orEmpty(),
+                platformOrdinal = preParsed.detectedPlatform?.ordinal ?: -1,
+                price = preParsed.maxBudget
+            )
+
+            val catalogOffers = (offersState.value as? UiState.Success)?.data
+                ?.takeIf { it.isNotEmpty() }
+                ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
+
+            val liveMlItems: List<LiveMercadoLivreItem> =
+                if (effectiveSourceMode == MkSourceMode.ALL_SOURCES || effectiveSourceMode == MkSourceMode.CATALOG_PLUS_ML) {
+                    val mlQuery = MkIntelligenceEngine.buildMercadoLivreSearchTerm(preParsed)
+                    mercadoLivreRepository.searchOffers(query = mlQuery, categoryId = null)
+                        .getOrElse {
+                            (_mlLiveState.value as? UiState.Success)?.data.orEmpty()
+                        }
+                } else {
+                    emptyList()
+                }
+
+            val favCats = favorites.value.map { it.category }.filter { it.isNotBlank() }.toSet()
+            val currentState = _mkIntelligenceState.value
+            val batch = MkIntelligenceEngine.recommendWithThinking(
+                rawQuery = clean,
+                catalogOffers = catalogOffers,
+                liveMercadoLivreItems = liveMlItems,
+                sourceMode = effectiveSourceMode,
+                favoriteCategories = favCats,
+                interestCategories = selectedInterestCategories.value,
+                availableCategoryNames = categoryNames,
+                previousIntent = currentState.lastParsedIntent,
+                globalMemories = currentState.globalMemories,
+                personalMemories = currentState.personalMemories,
+                localVectorPackPath = mkMemoryRepository.activeKnowledgePackPathOrNull(),
+                maxResults = 5,
+                onThinkingUpdate = { label, steps ->
+                    _mkIntelligenceState.update { s ->
+                        s.copy(
+                            currentThinkingLabel = label,
+                            activeThinkingSteps = steps
+                        )
+                    }
+                }
+            )
+
+            // Continuously learn from every query & top verified recommendation (local + real-time cloud)
+            mkMemoryRepository.recordLearningFromSearch(
+                intent = batch.parsedIntent,
+                topOffer = batch.rankedProducts.firstOrNull()?.offer
+            )
+
+            val snapshot = MetricsNativeBridge.getTelemetrySnapshot()
+            val aiMessage = MkChatMessage(
+                id = "ai_${System.currentTimeMillis()}_${clean.hashCode()}",
+                isUser = false,
+                text = batch.assistantSummary,
+                intentSummary = batch.intentSummaryLine,
+                recommendations = batch.rankedProducts,
+                followUpPrompts = batch.followUpPrompts,
+                thinkingSteps = batch.thinkingSteps,
+                thinkingDurationMillis = batch.thinkingDurationMillis,
+                memoryHighlightsCount = batch.memoryHighlightsCount,
+                usedLiveMercadoLivre = batch.usedLiveMercadoLivre,
+                computeTimeMicros = batch.computeTimeMicros,
+                usedNativeCxx = batch.usedNativeCxx
+            )
+
+            _mkIntelligenceState.update { state ->
+                state.copy(
+                    messages = state.messages + aiMessage,
+                    isAnalyzing = false,
+                    currentThinkingLabel = "",
+                    activeThinkingSteps = emptyList(),
+                    telemetry = snapshot,
+                    topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(snapshot.topCategoryHash),
+                    lastParsedIntent = batch.parsedIntent
+                )
+            }
+        }
+    }
+
+    private fun recordNativeEvent(
+        type: NativeInteractionEventType,
+        category: String = "",
+        platformOrdinal: Int = -1,
+        price: Double = 0.0,
+        discountPercent: Int = 0
+    ) {
+        MetricsNativeBridge.recordInteractionEvent(
+            eventType = type,
+            category = category,
+            platformOrdinal = platformOrdinal,
+            price = price,
+            discountPercent = discountPercent
+        )
+        val snap = MetricsNativeBridge.getTelemetrySnapshot()
+        _mkIntelligenceState.update {
+            it.copy(
+                telemetry = snap,
+                topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(snap.topCategoryHash)
+            )
+        }
+    }
+
+    private fun createInitialMkState(): MkIntelligenceUiState {
+        val snap = MetricsNativeBridge.getTelemetrySnapshot()
+        return MkIntelligenceUiState(
+            messages = listOf(
+                MkChatMessage(
+                    id = "mk_welcome",
+                    isUser = false,
+                    text = "Olá! Sou a MK Intelligence. Me conte o que você procura ou toque em um filtro rápido acima — eu penso em cada detalhe para encontrar as melhores ofertas para você.",
+                    intentSummary = null,
+                    followUpPrompts = listOf(
+                        "Quero o melhor notebook com a melhor promoção",
+                        "Celular custo-benefício até R$ 2.000",
+                        "Maior desconto em fones agora",
+                        "Ofertas relâmpago imperdíveis hoje"
+                    ),
+                    usedNativeCxx = MetricsNativeBridge.isNativeCxxActive
+                )
+            ),
+            telemetry = snap,
+            topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(snap.topCategoryHash)
+        )
     }
 
     private fun handleNewCampaignNotifications(campaigns: List<PromoCampaign>) {
