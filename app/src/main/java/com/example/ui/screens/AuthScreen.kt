@@ -73,11 +73,16 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF111113))
+            .background(Color(0xFF131012))
     ) {
+        com.example.core.designsystem.LumeAtmosphericBackdrop(
+            posture = com.example.core.designsystem.AtmosphericPosture.DARK_GRAPHITE,
+            activeTabIndex = 0
+        )
+
         Image(
             painter = painterResource(id = R.drawable.img_editorial_hero_1795673231035),
-            contentDescription = "Capa LumeOfertas",
+            contentDescription = "Capa FrontMK Offers",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
@@ -91,10 +96,10 @@ fun AuthScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x55111113),
-                            Color(0xCC111113),
-                            Color(0xFF111113),
-                            Color(0xFF111113)
+                            Color(0x52131012),
+                            Color(0xC2131012),
+                            Color(0xE8131012),
+                            Color(0xCC111014)
                         )
                     )
                 )
@@ -117,7 +122,7 @@ fun AuthScreen(
                 color = MaterialTheme.colorScheme.primary
             ) {
                 Text(
-                    text = "LUMEOFERTAS",
+                    text = "FRONTMK OFFERS",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

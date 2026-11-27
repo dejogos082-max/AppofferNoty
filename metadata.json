@@ -1,5 +1,5 @@
 {
-  "name": "LumeOfertas",
+  "name": "FrontMK Offers",
   "description": "Plataforma editorial de ofertas afiliadas com busca em tempo real, notificações inteligentes, analytics em C++ NDK e painel administrativo.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

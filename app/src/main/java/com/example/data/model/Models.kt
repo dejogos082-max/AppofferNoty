@@ -29,7 +29,7 @@ enum class CustomerSegment(val displayName: String, val description: String) {
     GENERAL("Explorador Geral", "Usuários com interesses variados"),
     TECH("Caçadores de Tech", "Alta afinidade com tecnologia, áudio e games"),
     VIP("Compradores VIP", "Alto engajamento e múltiplas conversões"),
-    NEW("Novos Usuários", "Recém-chegados ao LumeOfertas"),
+    NEW("Novos Usuários", "Recém-chegados ao FrontMK Offers"),
     REACTIVATION("Reativação", "Clientes elegíveis para cupom de retorno");
 
     companion object {

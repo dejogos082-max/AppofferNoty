@@ -73,11 +73,11 @@ private fun editorialLightScheme(accent: LumeAccentPreset): ColorScheme {
         surfaceVariant = PaperSurfaceVariant,
         onSurfaceVariant = InkSecondary,
         surfaceContainerLowest = PaperElevated,
-        surfaceContainerLow = Color(0xFFF6F2EC),
+        surfaceContainerLow = Color(0xFFF7EFE6),
         surfaceContainer = PaperSurfaceVariant,
-        surfaceContainerHigh = Color(0xFFEAE3D9),
+        surfaceContainerHigh = Color(0xFFEDE2D6),
         outline = PaperBorder,
-        outlineVariant = Color(0xFFEDE7DE),
+        outlineVariant = Color(0xFFECE2D7),
         error = ErrorEditorial,
         onError = Color.White
     )
@@ -89,6 +89,8 @@ private fun editorialDarkScheme(accent: LumeAccentPreset, amoled: Boolean): Colo
     val surface = if (amoled) AmoledSurface else GraphiteSurface
     val surfaceVariant = if (amoled) AmoledSurfaceVariant else GraphiteSurfaceVariant
     val outline = if (amoled) AmoledBorder else GraphiteBorder
+    val containerHigh = if (amoled) Color(0xFF241F23) else Color(0xFF30282D)
+    val outlineVar = if (amoled) Color(0xFF262024) else Color(0xFF2B2429)
     return darkColorScheme(
         primary = primary,
         onPrimary = onPrimary,
@@ -111,12 +113,27 @@ private fun editorialDarkScheme(accent: LumeAccentPreset, amoled: Boolean): Colo
         surfaceContainerLowest = bg,
         surfaceContainerLow = surface,
         surfaceContainer = surfaceVariant,
-        surfaceContainerHigh = Color(0xFF2D2D35),
+        surfaceContainerHigh = containerHigh,
         outline = outline,
-        outlineVariant = Color(0xFF24242A),
+        outlineVariant = outlineVar,
         error = Color(0xFFF87171),
         onError = Color(0xFF2D0606)
     )
+}
+
+@Composable
+fun resolveAtmosphericPosture(themeMode: LumeThemeMode): com.example.core.designsystem.AtmosphericPosture {
+    val systemDark = isSystemInDarkTheme()
+    return when (themeMode) {
+        LumeThemeMode.SYSTEM -> if (systemDark) {
+            com.example.core.designsystem.AtmosphericPosture.DARK_GRAPHITE
+        } else {
+            com.example.core.designsystem.AtmosphericPosture.LIGHT
+        }
+        LumeThemeMode.LIGHT -> com.example.core.designsystem.AtmosphericPosture.LIGHT
+        LumeThemeMode.DARK_GRAPHITE -> com.example.core.designsystem.AtmosphericPosture.DARK_GRAPHITE
+        LumeThemeMode.DARK_AMOLED -> com.example.core.designsystem.AtmosphericPosture.DARK_AMOLED
+    }
 }
 
 @Composable

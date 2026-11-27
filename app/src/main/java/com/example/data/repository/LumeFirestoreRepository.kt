@@ -58,7 +58,7 @@ class LumeFirestoreRepository @Inject constructor(
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val safeName = (user.displayName?.takeIf { it.isNotBlank() } ?: user.email?.substringBefore("@") ?: "Membro Lume").take(100)
+                val safeName = (user.displayName?.takeIf { it.isNotBlank() } ?: user.email?.substringBefore("@") ?: "Membro FrontMK").take(100)
                 val safeEmail = user.email.orEmpty().take(200)
                 val safePhoto = user.photoUrl?.toString()?.takeIf { it.startsWith("https://") }?.take(600)
                 val payload = buildMap<String, Any> {

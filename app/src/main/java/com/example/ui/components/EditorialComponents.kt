@@ -66,10 +66,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.designsystem.FrostedGlassCard
 import com.example.core.designsystem.HeroCountdownArcCanvas
 import com.example.core.designsystem.LumeLottieEmptyBadge
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.RiveInteractiveDealBadge
+import com.example.core.designsystem.SpringAnimatedActionIcon
 import com.example.core.model.RiveDealMood
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
@@ -383,38 +385,28 @@ fun EditorialOfferCard(
     onSelectDetail: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null
 ) {
-    val favTint by animateColorAsState(
-        targetValue = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "favTint"
-    )
-    val alertTint by animateColorAsState(
-        targetValue = if (hasAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "alertTint"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "cardBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isSelected) 2.dp else 1.dp,
-        animationSpec = LumeMotionTokens.fastSpatial(),
-        label = "cardBorderWidth"
-    )
+    val platformAccent = platformAccentColor(offer.platformEnum())
 
-    Surface(
+    FrostedGlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (onSelectDetail != null) Modifier.clickable(onClick = onSelectDetail)
-                else Modifier
-            )
             .testTag("offer_card_${offer.id}"),
         shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(borderWidth, borderColor)
+        accentColor = platformAccent,
+        isSelected = isSelected,
+        onClick = onSelectDetail,
+        ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
+            {
+                AsyncImage(
+                    model = offer.imageUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            null
+        }
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -425,9 +417,9 @@ fun EditorialOfferCard(
                 Box(
                     modifier = Modifier
                         .size(92.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                 ) {
                     SmartOfferImage(
                         imageUrl = offer.imageUrl,
@@ -479,10 +471,11 @@ fun EditorialOfferCard(
                                     .minimumInteractiveComponentSize()
                                     .testTag("alert_button_${offer.id}")
                             ) {
-                                Icon(
-                                    imageVector = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                    contentDescription = if (hasAlert) "Configurar alerta de preço" else "Receber alerta deste produto",
-                                    tint = alertTint
+                                SpringAnimatedActionIcon(
+                                    isActive = hasAlert,
+                                    activeIcon = Icons.Filled.NotificationsActive,
+                                    inactiveIcon = Icons.Outlined.NotificationsNone,
+                                    contentDescription = if (hasAlert) "Configurar alerta de preço" else "Receber alerta deste produto"
                                 )
                             }
                             IconButton(
@@ -491,10 +484,11 @@ fun EditorialOfferCard(
                                     .minimumInteractiveComponentSize()
                                     .testTag("favorite_button_${offer.id}")
                             ) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = if (isFavorite) "Remover dos favoritos" else "Salvar nos favoritos",
-                                    tint = favTint
+                                SpringAnimatedActionIcon(
+                                    isActive = isFavorite,
+                                    activeIcon = Icons.Filled.Favorite,
+                                    inactiveIcon = Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (isFavorite) "Remover dos favoritos" else "Salvar nos favoritos"
                                 )
                             }
                         }
@@ -542,7 +536,7 @@ fun EditorialOfferCard(
                     if (offer.stockCount <= 10) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -574,7 +568,7 @@ fun EditorialOfferCard(
                     if (offer.couponCode.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
                         ) {
                             Text(
                                 text = offer.couponCode,
@@ -599,7 +593,7 @@ fun EditorialOfferCard(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("open_offer_button_${offer.id}"),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
                     Text(
@@ -619,18 +613,20 @@ fun EditorialOfferCard(
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("add_cart_button_${offer.id}"),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isInCart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        if (isInCart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                    SpringAnimatedActionIcon(
+                        isActive = isInCart,
+                        activeIcon = Icons.Filled.ShoppingCart,
+                        inactiveIcon = Icons.Filled.AddShoppingCart,
                         contentDescription = "Adicionar ao carrinho",
-                        tint = if (isInCart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
+                        inactiveTint = MaterialTheme.colorScheme.onSurface,
+                        iconSize = 18.dp
                     )
                 }
                 OutlinedButton(
@@ -638,8 +634,8 @@ fun EditorialOfferCard(
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("register_order_button_${offer.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
                     Icon(
@@ -672,21 +668,33 @@ fun LiveMercadoLivreCard(
     onImportToCatalog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    FrostedGlassCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("ml_live_card_${item.id}"),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        accentColor = PlatformMercadoLivre,
+        onClick = onOpenLink,
+        ambientBackdrop = if (item.thumbnailUrl.isNotBlank()) {
+            {
+                AsyncImage(
+                    model = item.thumbnailUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            null
+        }
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 Box(
                     modifier = Modifier
                         .size(78.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
                 ) {
                     AsyncImage(
                         model = item.thumbnailUrl,
@@ -758,7 +766,7 @@ fun LiveMercadoLivreCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.onBackground,
                         contentColor = MaterialTheme.colorScheme.background
@@ -770,37 +778,40 @@ fun LiveMercadoLivreCard(
                     onClick = onToggleFavorite,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (isFavorite) "Remover favorito" else "Salvar promoção",
-                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    SpringAnimatedActionIcon(
+                        isActive = isFavorite,
+                        activeIcon = Icons.Filled.Favorite,
+                        inactiveIcon = Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remover favorito" else "Salvar promoção"
                     )
                 }
                 IconButton(
                     onClick = onAddToCart,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(
-                        imageVector = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
-                        contentDescription = "Adicionar ao carrinho",
-                        tint = if (isInCart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    SpringAnimatedActionIcon(
+                        isActive = isInCart,
+                        activeIcon = Icons.Filled.ShoppingCart,
+                        inactiveIcon = Icons.Filled.AddShoppingCart,
+                        contentDescription = "Adicionar ao carrinho"
                     )
                 }
                 IconButton(
                     onClick = onToggleAlert,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(
-                        imageVector = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                        contentDescription = if (hasAlert) "Remover alerta" else "Ativar alerta de preço",
-                        tint = if (hasAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    SpringAnimatedActionIcon(
+                        isActive = hasAlert,
+                        activeIcon = Icons.Filled.NotificationsActive,
+                        inactiveIcon = Icons.Outlined.NotificationsNone,
+                        contentDescription = if (hasAlert) "Remover alerta" else "Ativar alerta de preço"
                     )
                 }
                 if (isAdminUnlocked) {
                     OutlinedButton(
                         onClick = onImportToCatalog,
                         modifier = Modifier.height(48.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         contentPadding = PaddingValues(horizontal = 10.dp)
                     ) {

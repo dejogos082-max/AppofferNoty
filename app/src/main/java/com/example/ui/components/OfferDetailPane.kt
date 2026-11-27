@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -10,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.designsystem.FrostedGlassCard
 import com.example.core.designsystem.LumeLottieEmptyBadge
 import com.example.core.designsystem.LumeLottieSuccessStamp
 import com.example.core.designsystem.LumeMotionTokens
@@ -71,6 +75,7 @@ import com.example.core.designsystem.OfferDealHeatCanvas
 import com.example.core.designsystem.PriceHistoryInteractiveChart
 import com.example.core.designsystem.RiveInteractiveDealBadge
 import com.example.core.designsystem.RollingNumericText
+import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
 import com.example.core.model.RiveDealMood
@@ -80,7 +85,9 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import kotlinx.coroutines.delay
+import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OfferDetailPane(
     offer: AffiliateOffer,
@@ -106,6 +113,7 @@ fun OfferDetailPane(
         currentPrice = offer.promoPrice,
         isAllTimeLow = true
     ),
+    marketContext: OfferMarketContext? = null,
     onShareOffer: (() -> Unit)? = null
 ) {
     val clipboard = LocalClipboardManager.current
@@ -192,12 +200,23 @@ fun OfferDetailPane(
             }
         }
 
-        // Visual Spotlight Card
-        Surface(
+        // Visual Spotlight Card (Frosted Glass)
+        FrostedGlassCard(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            accentColor = platformAccentColor(offer.platformEnum()),
+            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
+                {
+                    AsyncImage(
+                        model = offer.imageUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                null
+            }
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -403,14 +422,13 @@ fun OfferDetailPane(
             }
         }
 
-        // Price Comparator & Historical Price Evolution Card
-        Surface(
+        // Price Comparator & Historical Price Evolution Card (Frosted Glass)
+        FrostedGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("price_comparator_card"),
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            accentColor = MaterialTheme.colorScheme.primary
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -435,6 +453,13 @@ fun OfferDetailPane(
                             text = "Histórico de preços",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!marketContext?.checkedDateLabel.isNullOrBlank()) {
+                        Text(
+                            text = "Conferido ${marketContext?.checkedDateLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -465,6 +490,53 @@ fun OfferDetailPane(
                         highlighted = false,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // Subtle, unbranded complementary context strip (stores, 30d category trend, hardware index)
+                AnimatedVisibility(
+                    visible = marketContext?.hasAnyVisibleContext == true,
+                    enter = expandVertically(LumeMotionTokens.defaultSpatial()) + fadeIn(LumeMotionTokens.gentleEffects()),
+                    exit = fadeOut(LumeMotionTokens.gentleEffects())
+                ) {
+                    val ctx = marketContext ?: return@AnimatedVisibility
+                    val ptBr = remember { Locale.forLanguageTag("pt-BR") }
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("market_context_pills"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val lowestAcross = ctx.lowestAcrossStores
+                        if (lowestAcross != null && lowestAcross > 0.0) {
+                            val label = if (ctx.storeCount > 1) {
+                                "Menor em ${ctx.storeCount} lojas: ${Formatters.formatBrl(lowestAcross)}"
+                            } else {
+                                "Menor preço conferido: ${Formatters.formatBrl(lowestAcross)}"
+                            }
+                            CompactContextChip(text = label, isPositive = true)
+                        } else if (ctx.storeCount > 1) {
+                            CompactContextChip(text = "${ctx.storeCount} lojas acompanhadas", isPositive = false)
+                        }
+
+                        ctx.categoryVariation30dPercent?.let { variation ->
+                            val formatted = String.format(ptBr, "%+.1f%%", variation)
+                            CompactContextChip(
+                                text = "Categoria 30d: $formatted",
+                                isPositive = variation < 0.0
+                            )
+                        }
+
+                        val compLabel = ctx.componentLabel
+                        val compIndex = ctx.componentIndexBase100
+                        if (compLabel != null && compIndex != null) {
+                            val indexFmt = String.format(ptBr, "%.1f", compIndex)
+                            CompactContextChip(
+                                text = "Índice $compLabel: $indexFmt",
+                                isPositive = compIndex < 100.0
+                            )
+                        }
+                    }
                 }
 
                 PriceHistoryInteractiveChart(
@@ -632,6 +704,44 @@ private fun PriceStatPill(
                 maxLines = 1
             )
         }
+    }
+}
+
+@Composable
+private fun CompactContextChip(
+    text: String,
+    isPositive: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (isPositive) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.80f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isPositive) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        )
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Medium
+            ).tabularNumbers(),
+            color = if (isPositive) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            maxLines = 1
+        )
     }
 }
 

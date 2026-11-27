@@ -22,7 +22,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LumeOfertas"
+rootProject.name = "FrontMK Offers"
 
 include(":app")
 include(":core:model")

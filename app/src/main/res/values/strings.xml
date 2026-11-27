@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">LumeOfertas</string>
+    <string name="app_name">FrontMK Offers</string>
     <string name="brand_tagline">Ofertas e preços em tempo real</string>
 
     <!-- Auth -->

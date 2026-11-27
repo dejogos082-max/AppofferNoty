@@ -3,30 +3,40 @@ package com.example.core.designsystem
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -59,12 +69,14 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,10 +98,8 @@ data class FloatingNavItem(
 /**
  * Full-bleed container that records live screen content into a Compose [GraphicsLayer] and
  * overlays a smart, auto-hiding rounded frosted-glass bottom navigation capsule with real-time
- * GPU backdrop blur (API 31+) and translucent glass fallback (API 24-30).
- *
- * The capsule slides completely out of view when scrolling down or when the soft keyboard (IME)
- * opens, and smoothly springs back when scrolling up, reaching top overscroll, or switching tabs.
+ * GPU backdrop blur (API 31+), a continuous spring-sliding active glass indicator pill,
+ * and expressive icon/label transitions.
  */
 @Composable
 fun FloatingBlurScaffold(
@@ -121,7 +131,7 @@ fun FloatingBlurScaffold(
 
     val hideThresholdPx = remember(density) { with(density) { 20.dp.toPx() } }
     val showThresholdPx = remember(density) { with(density) { 12.dp.toPx() } }
-    val extraSlidePx = remember(density) { with(density) { 40.dp.roundToPx() } }
+    val extraSlidePx = remember(density) { with(density) { 44.dp.roundToPx() } }
 
     val smartScrollConnection = remember(hideThresholdPx, showThresholdPx) {
         object : NestedScrollConnection {
@@ -130,7 +140,6 @@ fun FloatingBlurScaffold(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                // Upward pull at top of list (positive unconsumed delta) always reveals the menu
                 if (available.y > 4f && abs(available.y) >= abs(available.x)) {
                     if (!isBarVisible) {
                         isBarVisible = true
@@ -139,24 +148,20 @@ fun FloatingBlurScaffold(
                     return Offset.Zero
                 }
 
-                // Only react to predominantly vertical actual scroll movement
                 val dy = consumed.y
                 if (abs(dy) < 0.5f || abs(dy) < abs(consumed.x)) {
                     return Offset.Zero
                 }
 
-                // Reset accumulator whenever scroll direction reverses
                 if ((accumulatedScrollY < 0f && dy > 0f) || (accumulatedScrollY > 0f && dy < 0f)) {
                     accumulatedScrollY = 0f
                 }
                 accumulatedScrollY += dy
 
-                // Scrolling down (negative consumed.y) beyond threshold -> hide completely
                 if (accumulatedScrollY <= -hideThresholdPx && isBarVisible) {
                     isBarVisible = false
                     accumulatedScrollY = 0f
                 } else if (accumulatedScrollY >= showThresholdPx && !isBarVisible) {
-                    // Scrolling up (positive consumed.y) beyond threshold -> reveal smoothly
                     isBarVisible = true
                     accumulatedScrollY = 0f
                 }
@@ -167,14 +172,13 @@ fun FloatingBlurScaffold(
     }
 
     val snackbarBottomPadding by animateDpAsState(
-        targetValue = if (effectiveBarVisible) 92.dp else 16.dp,
+        targetValue = if (effectiveBarVisible) 96.dp else 16.dp,
         animationSpec = LumeMotionTokens.defaultSpatial(),
         label = "floating_snackbar_bottom_padding"
     )
 
     Box(modifier = modifier.fillMaxSize()) {
         // Live content layer captured continuously for real-time frosted backdrop blur
-        // and hooked into the smart nested scroll observer
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -208,16 +212,22 @@ fun FloatingBlurScaffold(
             snackbarHost()
         }
 
-        // Smart floating rounded frosted-glass navigation capsule: slides fully off-screen when hidden
+        // Smart floating frosted-glass capsule with synchronized vertical spring, scale & fade
         AnimatedVisibility(
             visible = effectiveBarVisible,
             enter = slideInVertically(
-                animationSpec = LumeMotionTokens.fastSpatial(),
+                animationSpec = LumeMotionTokens.navPillSpring(),
                 initialOffsetY = { fullHeight -> fullHeight + extraSlidePx }
+            ) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = LumeMotionTokens.navPillSpring()
             ) + fadeIn(animationSpec = LumeMotionTokens.gentleEffects()),
             exit = slideOutVertically(
                 animationSpec = LumeMotionTokens.defaultSpatial(),
                 targetOffsetY = { fullHeight -> fullHeight + extraSlidePx }
+            ) + scaleOut(
+                targetScale = 0.92f,
+                animationSpec = LumeMotionTokens.defaultSpatial()
             ) + fadeOut(animationSpec = LumeMotionTokens.gentleEffects()),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
@@ -251,10 +261,15 @@ private fun FloatingBlurBottomBar(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val pillShape = RoundedCornerShape(28.dp)
+    val haptic = LocalHapticFeedback.current
+    val pillShape = RoundedCornerShape(30.dp)
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val supportsRealtimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val blurRadiusPx = remember(density) { with(density) { 22.dp.toPx() } }
+    val blurRadiusPx = remember(density) { with(density) { 24.dp.toPx() } }
+
+    val selectedIndex = remember(items, selectedId) {
+        items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    }
 
     val glassSurfaceBase = if (isDark) {
         MaterialTheme.colorScheme.surfaceContainerHigh
@@ -262,24 +277,37 @@ private fun FloatingBlurBottomBar(
         MaterialTheme.colorScheme.surface
     }
     val tintAlpha = when {
-        supportsRealtimeBlur && isDark -> 0.56f
-        supportsRealtimeBlur && !isDark -> 0.62f
-        !supportsRealtimeBlur && isDark -> 0.88f
-        else -> 0.92f
+        supportsRealtimeBlur && isDark -> 0.48f
+        supportsRealtimeBlur && !isDark -> 0.54f
+        !supportsRealtimeBlur && isDark -> 0.86f
+        else -> 0.90f
     }
 
-    val topHighlight = Color.White.copy(alpha = if (isDark) 0.14f else 0.44f)
+    val topHighlight = Color(0xFFFFFAF5).copy(alpha = if (isDark) 0.17f else 0.54f)
     val glassGradient = Brush.verticalGradient(
         colors = listOf(
             topHighlight,
             glassSurfaceBase.copy(alpha = tintAlpha),
-            glassSurfaceBase.copy(alpha = (tintAlpha + 0.08f).coerceAtMost(0.96f))
+            glassSurfaceBase.copy(alpha = (tintAlpha + 0.09f).coerceAtMost(0.95f))
         )
     )
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.26f else 0.72f),
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+            Color(0xFFFFFBF7).copy(alpha = if (isDark) 0.32f else 0.84f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.38f else 0.48f)
+        )
+    )
+
+    val activeCapsuleBrush = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.32f else 0.20f),
+            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.18f else 0.10f)
+        )
+    )
+    val activeCapsuleBorder = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.58f else 0.42f),
+            Color.White.copy(alpha = if (isDark) 0.12f else 0.55f)
         )
     )
 
@@ -289,15 +317,15 @@ private fun FloatingBlurBottomBar(
                 onBarPositioned(coords.positionInRoot())
             }
             .shadow(
-                elevation = 16.dp,
+                elevation = 18.dp,
                 shape = pillShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.16f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.58f else 0.22f)
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.16f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.60f else 0.24f)
             )
             .clip(pillShape)
             .testTag("floating_blur_bottom_bar")
     ) {
-        // Layer 1: Live blurred projection of content scrolling behind the capsule
+        // Layer 1: Live blurred projection of scrolling screen content behind the capsule
         if (hasRecordedBackdrop && supportsRealtimeBlur) {
             Box(
                 modifier = Modifier
@@ -332,23 +360,58 @@ private fun FloatingBlurBottomBar(
                 .border(width = 1.dp, brush = borderBrush, shape = pillShape)
         )
 
-        // Layer 3: Navigation destinations with spring-animated active pill
-        Row(
+        // Layer 3: Continuous spring-sliding active indicator capsule + interactive destinations
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 7.dp)
         ) {
-            items.forEach { item ->
-                val selected = item.id == selectedId
-                FloatingNavDestinationButton(
-                    item = item,
-                    selected = selected,
-                    isDark = isDark,
-                    onClick = { onSelect(item.id) },
-                    modifier = Modifier.weight(1f)
-                )
+            val count = items.size.coerceAtLeast(1)
+            val slotSpacing = 4.dp
+            val totalSpacing = slotSpacing * (count - 1)
+            val slotWidth = ((maxWidth - totalSpacing) / count).coerceAtLeast(48.dp)
+            val targetOffsetX = (slotWidth + slotSpacing) * selectedIndex
+
+            val animatedIndicatorX by animateDpAsState(
+                targetValue = targetOffsetX,
+                animationSpec = LumeMotionTokens.navPillSpring(),
+                label = "sliding_nav_pill_x"
+            )
+
+            // Sliding frosted indicator pill gliding seamlessly between destinations
+            Box(
+                modifier = Modifier
+                    .offset(x = animatedIndicatorX)
+                    .width(slotWidth)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(activeCapsuleBrush)
+                    .border(
+                        width = 1.dp,
+                        brush = activeCapsuleBorder,
+                        shape = RoundedCornerShape(22.dp)
+                    )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(slotSpacing),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { item ->
+                    val selected = item.id == selectedId
+                    FloatingNavDestinationButton(
+                        item = item,
+                        selected = selected,
+                        onClick = {
+                            if (!selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSelect(item.id)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -358,19 +421,12 @@ private fun FloatingBlurBottomBar(
 private fun FloatingNavDestinationButton(
     item: FloatingNavItem,
     selected: Boolean,
-    isDark: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activePillColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "floating_nav_pill_${item.id}"
-    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary
@@ -381,35 +437,76 @@ private fun FloatingNavDestinationButton(
         label = "floating_nav_color_${item.id}"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1.0f,
-        animationSpec = LumeMotionTokens.fastSpatial(),
+        targetValue = when {
+            isPressed -> 0.88f
+            selected -> 1.12f
+            else -> 0.98f
+        },
+        animationSpec = LumeMotionTokens.iconPopSpring(),
         label = "floating_nav_scale_${item.id}"
+    )
+    val iconLiftDp by animateDpAsState(
+        targetValue = if (selected) (-1.5).dp else 0.dp,
+        animationSpec = LumeMotionTokens.navPillSpring(),
+        label = "floating_nav_lift_${item.id}"
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (selected) 1f else 0.78f,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "floating_nav_label_alpha_${item.id}"
+    )
+    val dotScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = LumeMotionTokens.iconPopSpring(),
+        label = "floating_nav_dot_scale_${item.id}"
     )
 
     val itemShape = RoundedCornerShape(22.dp)
-    val interactionSource = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
+            .height(50.dp)
             .minimumInteractiveComponentSize()
             .clip(itemShape)
-            .background(activePillColor, itemShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary),
                 onClick = onClick
             )
-            .padding(vertical = 7.dp, horizontal = 4.dp)
+            .padding(vertical = 5.dp, horizontal = 4.dp)
             .testTag(item.testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.Center
     ) {
         val iconModifier = Modifier
-            .size(22.dp)
+            .size(21.dp)
             .graphicsLayer {
                 scaleX = iconScale
                 scaleY = iconScale
+                translationY = iconLiftDp.toPx()
             }
+
+        val animatedIcon: @Composable () -> Unit = {
+            AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    (scaleIn(initialScale = 0.78f, animationSpec = LumeMotionTokens.iconPopSpring()) +
+                        fadeIn(LumeMotionTokens.gentleEffects()))
+                        .togetherWith(
+                            scaleOut(targetScale = 0.78f, animationSpec = LumeMotionTokens.fastSpatial()) +
+                                fadeOut(LumeMotionTokens.gentleEffects())
+                        )
+                },
+                label = "nav_icon_morph_${item.id}"
+            ) { isSelected ->
+                Icon(
+                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                    contentDescription = item.label,
+                    tint = contentColor,
+                    modifier = iconModifier
+                )
+            }
+        }
 
         if (item.badgeCount > 0) {
             BadgedBox(
@@ -425,20 +522,10 @@ private fun FloatingNavDestinationButton(
                     }
                 }
             ) {
-                Icon(
-                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                    contentDescription = item.label,
-                    tint = contentColor,
-                    modifier = iconModifier
-                )
+                animatedIcon()
             }
         } else {
-            Icon(
-                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                contentDescription = item.label,
-                tint = contentColor,
-                modifier = iconModifier
-            )
+            animatedIcon()
         }
 
         Text(
@@ -448,7 +535,22 @@ private fun FloatingNavDestinationButton(
             ),
             color = contentColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                alpha = labelAlpha
+            }
+        )
+
+        Box(
+            modifier = Modifier
+                .size(width = 12.dp, height = 2.dp)
+                .graphicsLayer {
+                    scaleX = dotScale
+                    scaleY = dotScale
+                    alpha = dotScale
+                }
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
         )
     }
 }

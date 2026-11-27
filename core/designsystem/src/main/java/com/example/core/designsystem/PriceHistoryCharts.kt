@@ -468,7 +468,7 @@ fun ShimmerOfferPlaceholder(modifier: Modifier = Modifier) {
 }
 
 /**
- * Tactile staggered spring entrance animation wrapper for smooth feed & list motion.
+ * Tactile staggered spring entrance animation wrapper for smooth feed & product card motion.
  */
 @Composable
 fun StaggeredSpringReveal(
@@ -478,21 +478,28 @@ fun StaggeredSpringReveal(
 ) {
     val visible = remember { Animatable(0f) }
     LaunchedEffect(index) {
-        val delayMs = (index.coerceAtMost(8) * 35L)
+        val delayMs = (index.coerceAtMost(7) * 32L)
         if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
         visible.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
+                dampingRatio = 0.80f,
+                stiffness = 380f
             )
         )
     }
-    val alpha by animateFloatAsState(targetValue = visible.value, label = "reveal_alpha")
+    val alpha by animateFloatAsState(
+        targetValue = visible.value,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "reveal_alpha"
+    )
+    val scale = 0.96f + (0.04f * visible.value)
     Box(
         modifier = modifier.graphicsLayer {
             this.alpha = alpha
-            translationY = (1f - visible.value) * 26f
+            scaleX = scale
+            scaleY = scale
+            translationY = (1f - visible.value) * 28f
         }
     ) {
         content()

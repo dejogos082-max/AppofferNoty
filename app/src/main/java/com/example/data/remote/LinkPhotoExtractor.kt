@@ -305,7 +305,7 @@ class LinkPhotoExtractor @Inject constructor(
         val requestBuilder = Request.Builder()
             .url(apiUrl)
             .header("Accept", "application/json")
-            .header("User-Agent", "LumeOfertasAndroid/2.0")
+            .header("User-Agent", "FrontMKOffersAndroid/2.0")
         if (token.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer $token")
         }

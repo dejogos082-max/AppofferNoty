@@ -25,7 +25,7 @@ object OfferShareHelper {
         )
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Oferta LumeOfertas: ${offer.title}")
+            putExtra(Intent.EXTRA_SUBJECT, "Oferta FrontMK Offers: ${offer.title}")
             putExtra(Intent.EXTRA_TEXT, text)
         }
         val chooser = Intent.createChooser(sendIntent, "Compartilhar oferta")

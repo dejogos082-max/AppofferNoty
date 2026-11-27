@@ -58,11 +58,11 @@ class ParseOfferDeepLinkUseCase {
         val couponLine = if (couponCode.isNotBlank()) "\nCupom: $couponCode" else ""
         val discountLine = if (discountPercent > 0) " (-$discountPercent%)" else ""
         return buildString {
-            append("🔥 Oferta LumeOfertas ($platformLabel)\n")
+            append("🔥 Oferta FrontMK Offers ($platformLabel)\n")
             append("$title\n")
             append("De $originalFormatted por $promoFormatted$discountLine")
             append(couponLine)
-            append("\n\nAbrir no LumeOfertas:\n")
+            append("\n\nAbrir no FrontMK Offers:\n")
             append(buildHttpsShareUrl(offerId))
         }
     }

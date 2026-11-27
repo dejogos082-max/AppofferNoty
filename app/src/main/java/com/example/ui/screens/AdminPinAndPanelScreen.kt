@@ -119,22 +119,37 @@ fun AdminPinGateScreen(
 
     var pin by remember { mutableStateOf("") }
 
+    val bgColor = MaterialTheme.colorScheme.background
+    val pinPosture = when {
+        bgColor == androidx.compose.ui.graphics.Color.Black ->
+            com.example.core.designsystem.AtmosphericPosture.DARK_AMOLED
+        bgColor.red * 0.299f + bgColor.green * 0.587f + bgColor.blue * 0.114f < 0.5f ->
+            com.example.core.designsystem.AtmosphericPosture.DARK_GRAPHITE
+        else -> com.example.core.designsystem.AtmosphericPosture.LIGHT
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
             .testTag("admin_pin_screen"),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-                .widthIn(max = 460.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.example.core.designsystem.LumeAtmosphericBackdrop(
+                posture = pinPosture,
+                activeTabIndex = 3
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .widthIn(max = 460.dp)
+                    .align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -271,6 +286,7 @@ fun AdminPinGateScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

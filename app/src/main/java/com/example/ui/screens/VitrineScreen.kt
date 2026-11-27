@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -51,16 +53,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
+import coil.compose.AsyncImage
+import com.example.core.designsystem.FrostedGlassCard
 import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.ShimmerOfferPlaceholder
 import com.example.core.designsystem.StaggeredSpringReveal
+import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
 import com.example.core.model.RemoteFeatureFlags
@@ -79,6 +85,7 @@ import com.example.ui.components.FlashHeroBanner
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
 import com.example.ui.components.PlatformBadge
+import com.example.ui.components.platformAccentColor
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
@@ -113,6 +120,7 @@ fun VitrineScreen(
     productAlertsByOfferId: Map<String, ProductAlert> = emptyMap(),
     inspectedPriceHistory: List<PriceHistoryPoint> = emptyList(),
     inspectedPriceStats: PriceHistoryStats = PriceHistoryStats(),
+    inspectedMarketContext: OfferMarketContext? = null,
     onInspectOffer: (AffiliateOffer?) -> Unit = {},
     onShareOffer: (AffiliateOffer) -> Unit = {},
     externalSelectedOffer: AffiliateOffer? = null,
@@ -189,7 +197,7 @@ fun VitrineScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "LumeOfertas",
+                                text = "FrontMK Offers",
                                 style = MaterialTheme.typography.displayMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.weight(1f)
@@ -354,17 +362,26 @@ fun VitrineScreen(
 
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     items(personalizedOffers, key = { "rec_${it.id}" }) { offer ->
-                                        Surface(
+                                        FrostedGlassCard(
+                                            modifier = Modifier.width(232.dp),
+                                            shape = MaterialTheme.shapes.medium,
+                                            accentColor = platformAccentColor(offer.platformEnum()),
+                                            isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                             },
-                                            modifier = Modifier.width(232.dp),
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            border = BorderStroke(
-                                                if (selectedOfferId == offer.id) 2.dp else 1.dp,
-                                                if (selectedOfferId == offer.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                            )
+                                            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
+                                                {
+                                                    AsyncImage(
+                                                        model = offer.imageUrl,
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            }
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(14.dp),
@@ -480,17 +497,26 @@ fun VitrineScreen(
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     items(flashOffers, key = { "flash_${it.id}" }) { offer ->
-                                        Surface(
+                                        FrostedGlassCard(
+                                            modifier = Modifier.width(220.dp),
+                                            shape = MaterialTheme.shapes.medium,
+                                            accentColor = platformAccentColor(offer.platformEnum()),
+                                            isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                             },
-                                            modifier = Modifier.width(220.dp),
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                if (selectedOfferId == offer.id) 2.dp else 1.dp,
-                                                if (selectedOfferId == offer.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                            )
+                                            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
+                                                {
+                                                    AsyncImage(
+                                                        model = offer.imageUrl,
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            }
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(14.dp),
@@ -673,7 +699,12 @@ fun VitrineScreen(
                 AnimatedContent(
                     targetState = selectedOffer,
                     transitionSpec = {
-                        fadeIn(LumeMotionTokens.gentleEffects()) togetherWith fadeOut(LumeMotionTokens.gentleEffects())
+                        (fadeIn(LumeMotionTokens.gentleEffects()) +
+                            scaleIn(initialScale = 0.97f, animationSpec = LumeMotionTokens.defaultSpatial()))
+                            .togetherWith(
+                                fadeOut(LumeMotionTokens.gentleEffects()) +
+                                    scaleOut(targetScale = 0.985f, animationSpec = LumeMotionTokens.fastSpatial())
+                            )
                     },
                     label = "vitrineDetailTransition"
                 ) { detailOffer ->
@@ -695,6 +726,7 @@ fun VitrineScreen(
                             activeTargetPrice = productAlertsByOfferId[detailOffer.id]?.effectiveTargetPrice(),
                             priceHistory = inspectedPriceHistory,
                             priceStats = inspectedPriceStats,
+                            marketContext = inspectedMarketContext,
                             onShareOffer = { onShareOffer(detailOffer) }
                         )
                     } else {

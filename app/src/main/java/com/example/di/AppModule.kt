@@ -84,7 +84,7 @@ object AppModule {
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
                     .header("Accept", "application/json")
-                    .header("User-Agent", "LumeOfertasAndroid/2.0")
+                    .header("User-Agent", "FrontMKOffersAndroid/2.0")
                     .build()
                 chain.proceed(req)
             }
@@ -128,4 +128,9 @@ object AppModule {
     @Singleton
     fun provideEvaluateTargetPriceAlertsUseCase(): com.example.domain.usecases.EvaluateTargetPriceAlertsUseCase =
         com.example.domain.usecases.EvaluateTargetPriceAlertsUseCase()
+
+    @Provides
+    @Singleton
+    fun provideMergePriceHistoryWithPrecedenceUseCase(): com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase =
+        com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase()
 }

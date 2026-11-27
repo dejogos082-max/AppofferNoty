@@ -44,6 +44,21 @@ object LumeMotionTokens {
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = 300f
     )
+
+    fun <T> tactilePress(): SpringSpec<T> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 680f
+    )
+
+    fun <T> navPillSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.74f,
+        stiffness = 410f
+    )
+
+    fun <T> iconPopSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.54f,
+        stiffness = 560f
+    )
 }
 
 /**

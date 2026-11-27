@@ -26,8 +26,10 @@ import com.example.core.designsystem.PerformanceTracker
 import com.example.core.model.AlertEvaluationResult
 import com.example.core.model.AppCheckStatusInfo
 import com.example.core.model.ConversionFunnelData
+import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
+import com.example.core.model.ProductMarketSnapshot
 import com.example.core.model.RemoteConfigDiagnostics
 import com.example.core.model.RemoteFeatureFlags
 import com.example.core.model.SearchSuggestion
@@ -36,12 +38,14 @@ import com.example.data.model.DefaultOfferCategories
 import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.repository.LumeFirestoreRepository
+import com.example.data.repository.MarketIntelligenceRepository
 import com.example.data.repository.MercadoLivreRepository
 import com.example.data.repository.OfflineCacheRepository
 import com.example.data.repository.OfflineCacheStats
 import com.example.domain.usecases.AnalyzePriceHistoryUseCase
 import com.example.domain.usecases.BuildSearchSuggestionsUseCase
 import com.example.domain.usecases.EvaluateTargetPriceAlertsUseCase
+import com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase
 import com.example.domain.usecases.ParseOfferDeepLinkUseCase
 import com.example.domain.usecases.RankPersonalizedFeedUseCase
 import com.example.nativeengine.MetricsNativeBridge
@@ -130,6 +134,7 @@ data class AnalyticsDashboardModel(
 class MainAppViewModel @Inject constructor(
     private val firestoreRepository: LumeFirestoreRepository,
     private val mercadoLivreRepository: MercadoLivreRepository,
+    private val marketIntelligenceRepository: MarketIntelligenceRepository,
     private val offersPagingRepository: OffersPagingRepository,
     private val offlineCacheRepository: OfflineCacheRepository,
     private val themePreferencesRepository: ThemePreferencesRepository,
@@ -137,6 +142,7 @@ class MainAppViewModel @Inject constructor(
     private val parseOfferDeepLink: ParseOfferDeepLinkUseCase,
     private val buildSearchSuggestions: BuildSearchSuggestionsUseCase,
     private val analyzePriceHistory: AnalyzePriceHistoryUseCase,
+    private val mergePriceHistoryWithPrecedence: MergePriceHistoryWithPrecedenceUseCase,
     private val rankPersonalizedFeed: RankPersonalizedFeedUseCase,
     private val evaluateTargetPriceAlerts: EvaluateTargetPriceAlertsUseCase,
     private val auth: FirebaseAuth,
@@ -186,6 +192,7 @@ class MainAppViewModel @Inject constructor(
 
     // Currently inspected offer for Price History Comparator
     private val _inspectedOffer = MutableStateFlow<AffiliateOffer?>(null)
+    private val _inspectedProductMarket = MutableStateFlow<Pair<String, ProductMarketSnapshot?>?>(null)
 
     // Paging 3 + RemoteMediator streams backed by Room SQLite
     val vitrinePagedOffers: Flow<PagingData<AffiliateOffer>> = combine(
@@ -223,6 +230,9 @@ class MainAppViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             remoteConfigRepository.fetchAndActivate()
+        }
+        viewModelScope.launch {
+            marketIntelligenceRepository.preloadMarketIndicators()
         }
         loadMercadoLivreCategories()
         searchMercadoLivreLive("ofertas tecnologia", null)
@@ -326,8 +336,9 @@ class MainAppViewModel @Inject constructor(
     val searchSuggestions: StateFlow<List<SearchSuggestion>> = combine(
         _searchFilters.map { it.query }.distinctUntilChanged(),
         searchHistory,
-        offersState
-    ) { query, recentEntities, catalogState ->
+        offersState,
+        marketIntelligenceRepository.marketIndicators
+    ) { query, recentEntities, catalogState, indicators ->
         val catalogItems = (catalogState as? UiState.Success)?.data.orEmpty().map { offer ->
             BuildSearchSuggestionsUseCase.CatalogSuggestionInput(
                 id = offer.id,
@@ -337,15 +348,19 @@ class MainAppViewModel @Inject constructor(
                 discountPercent = offer.discountPercent.toInt()
             )
         }
+        val mergedCategories = (DefaultOfferCategories + indicators.entities.categories)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
         buildSearchSuggestions.build(
             query = query,
             recentQueries = recentEntities.map { it.displayQuery },
-            categories = DefaultOfferCategories,
+            categories = mergedCategories,
             catalogItems = catalogItems
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     // Personalized Feed: user interest categories (DataStore + Firestore) ranked via C++17 engine
+    // with subtle background market-drop tie-breaker
     val selectedInterestCategories: StateFlow<Set<String>> = combine(
         userProfile,
         themePreferencesRepository.preferencesFlow.map { it.guestInterestCategories }.distinctUntilChanged()
@@ -357,11 +372,15 @@ class MainAppViewModel @Inject constructor(
     val personalizedOffers: StateFlow<List<AffiliateOffer>> = combine(
         offersState,
         selectedInterestCategories,
-        favorites
-    ) { state, interests, favs ->
+        favorites,
+        marketIntelligenceRepository.marketIndicators
+    ) { state, interests, favs, indicators ->
         val offers = (state as? UiState.Success)?.data.orEmpty()
         if (offers.isEmpty()) return@combine emptyList()
         val favCategories = favs.map { it.category }.filter { it.isNotBlank() }.toSet()
+        val boostByOfferId = offers.associate { offer ->
+            offer.id to mergePriceHistoryWithPrecedence.computeMarketDropAffinityBoost(offer.category, indicators)
+        }
         val ranked = rankPersonalizedFeed.rank(
             offers = offers.map {
                 RankPersonalizedFeedUseCase.OfferRankInput(
@@ -384,12 +403,15 @@ class MainAppViewModel @Inject constructor(
                     categoryAffinity = affinity
                 )
             }
-        )
+        ).sortedByDescending { item ->
+            item.score + ((boostByOfferId[item.offerId] ?: 0.0) * 18.0)
+        }
         val byId = offers.associateBy { it.id }
         ranked.mapNotNull { byId[it.offerId] }.take(8)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    // Real-Time & Offline Price History Comparator stream for the currently inspected offer
+    // Real-Time & Offline Price History Comparator stream for the currently inspected offer.
+    // Official app & affiliate-link prices ALWAYS prevail over silent background data.
     val inspectedPriceHistory: StateFlow<List<PriceHistoryPoint>> = _inspectedOffer
         .flatMapLatest { offer ->
             val id = offer?.id.orEmpty()
@@ -401,8 +423,9 @@ class MainAppViewModel @Inject constructor(
                             runCatching { offlineCacheRepository.mirrorPriceSnapshots(id, snaps) }
                         }
                     },
-                offlineCacheRepository.observeCachedPriceHistory(id)
-            ) { remoteSnaps, localPoints ->
+                offlineCacheRepository.observeCachedPriceHistory(id),
+                _inspectedProductMarket
+            ) { remoteSnaps, localPoints, bgEntry ->
                 val remotePoints = remoteSnaps.map { snap ->
                     PriceHistoryPoint(
                         id = snap.id,
@@ -414,22 +437,21 @@ class MainAppViewModel @Inject constructor(
                         recordedAtMillis = snap.recordedAt?.toDate()?.time ?: System.currentTimeMillis()
                     )
                 }
-                val merged = if (remotePoints.isNotEmpty()) remotePoints else localPoints
-                if (merged.isNotEmpty()) {
-                    merged.sortedBy { it.recordedAtMillis }
-                } else if (offer != null && offer.promoPrice > 0.0) {
-                    listOf(
-                        PriceHistoryPoint(
-                            id = "${id}_current",
-                            offerId = id,
-                            promoPrice = offer.promoPrice,
-                            originalPrice = offer.originalPrice.coerceAtLeast(offer.promoPrice),
-                            discountPercent = offer.discountPercent.toInt(),
-                            source = "SYNC",
-                            recordedAtMillis = offer.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-                        )
-                    )
-                } else emptyList()
+                val externalPoints = if (bgEntry?.first == id) {
+                    bgEntry.second?.dailyHistoryPoints.orEmpty()
+                } else {
+                    emptyList()
+                }
+                mergePriceHistoryWithPrecedence.mergeHistory(
+                    offerId = id,
+                    officialPromoPrice = offer?.promoPrice ?: 0.0,
+                    officialOriginalPrice = offer?.originalPrice ?: 0.0,
+                    officialDiscountPercent = offer?.discountPercent?.toInt() ?: 0,
+                    officialUpdatedAtMillis = offer?.updatedAt?.toDate()?.time ?: 0L,
+                    firestorePoints = remotePoints,
+                    roomPoints = localPoints,
+                    externalPoints = externalPoints
+                )
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -445,6 +467,22 @@ class MainAppViewModel @Inject constructor(
             calculator = { prices, cur -> MetricsNativeBridge.computePriceStats(prices, cur) }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PriceHistoryStats())
+
+    val inspectedMarketContext: StateFlow<OfferMarketContext?> = combine(
+        _inspectedOffer,
+        _inspectedProductMarket,
+        marketIntelligenceRepository.marketIndicators
+    ) { offer, bgEntry, indicators ->
+        if (offer == null) return@combine null
+        val snapshot = if (bgEntry?.first == offer.id) bgEntry.second else null
+        mergePriceHistoryWithPrecedence.resolveOfferContext(
+            offerTitle = offer.title,
+            offerCategory = offer.category,
+            officialPromoPrice = offer.promoPrice,
+            productSnapshot = snapshot,
+            indicators = indicators
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val cartItems: StateFlow<List<CartItem>> = activeUid
         .flatMapLatest { uid ->
@@ -627,7 +665,11 @@ class MainAppViewModel @Inject constructor(
 
     fun setInspectedOffer(offer: AffiliateOffer?) {
         _inspectedOffer.value = offer
-        if (offer != null && offer.id.isNotBlank() && offer.promoPrice > 0.0) {
+        if (offer == null) {
+            _inspectedProductMarket.value = null
+            return
+        }
+        if (offer.id.isNotBlank() && offer.promoPrice > 0.0) {
             viewModelScope.launch {
                 runCatching {
                     offlineCacheRepository.recordLocalBaselinePriceIfMissing(
@@ -637,6 +679,14 @@ class MainAppViewModel @Inject constructor(
                         discountPercent = offer.discountPercent.toInt()
                     )
                 }
+            }
+        }
+        // Silently fetch 90-day history & store comparison in background without blocking UI
+        val requestedId = offer.id
+        viewModelScope.launch {
+            val snapshot = marketIntelligenceRepository.getOrFetchProductSnapshot(offer)
+            if (_inspectedOffer.value?.id == requestedId) {
+                _inspectedProductMarket.value = requestedId to snapshot
             }
         }
     }

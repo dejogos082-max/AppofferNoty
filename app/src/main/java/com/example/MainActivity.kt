@@ -14,6 +14,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +55,7 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOutUser
 import com.example.core.designsystem.FloatingBlurScaffold
 import com.example.core.designsystem.FloatingNavItem
+import com.example.core.designsystem.LumeAtmosphericBackdrop
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
@@ -66,6 +71,7 @@ import com.example.ui.screens.SavedAndOrdersScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.VitrineScreen
 import com.example.ui.theme.LumeOfertasTheme
+import com.example.ui.theme.resolveAtmosphericPosture
 import com.example.util.AffiliateUrlValidator
 import com.example.util.OfferShareHelper
 import com.example.viewmodel.AdminViewModel
@@ -156,7 +162,7 @@ fun LumeOfertasRoot(
             userEmail = currentUser?.email.orEmpty(),
             userDisplayName = currentUser?.displayName?.takeIf { it.isNotBlank() }
                 ?: currentUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                ?: "Membro Lume",
+                ?: "Membro FrontMK",
             userPhotoUrl = currentUser?.photoUrl?.toString(),
             onRefreshUser = { currentUser = Firebase.auth.currentUser },
             incomingDeepLinkUri = incomingDeepLinkUri,
@@ -300,6 +306,7 @@ private fun LumeOfertasAppShell(
     val personalizedOffers by mainViewModel.personalizedOffers.collectAsStateWithLifecycle()
     val inspectedPriceHistory by mainViewModel.inspectedPriceHistory.collectAsStateWithLifecycle()
     val inspectedPriceStats by mainViewModel.inspectedPriceStats.collectAsStateWithLifecycle()
+    val inspectedMarketContext by mainViewModel.inspectedMarketContext.collectAsStateWithLifecycle()
     val deepLinkOffer by mainViewModel.deepLinkOffer.collectAsStateWithLifecycle()
     val mlCategories by mainViewModel.mlCategories.collectAsStateWithLifecycle()
     val mlLiveState by mainViewModel.mlLiveState.collectAsStateWithLifecycle()
@@ -394,6 +401,8 @@ private fun LumeOfertasAppShell(
         }
     }
 
+    val atmosphericPosture = resolveAtmosphericPosture(appPreferences.themeMode)
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -406,15 +415,44 @@ private fun LumeOfertasAppShell(
             },
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LumeAtmosphericBackdrop(
+                    posture = atmosphericPosture,
+                    activeTabIndex = activeTab.ordinal
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                ) {
                 AnimatedContent(
                     targetState = activeTab,
                     transitionSpec = {
-                        fadeIn(LumeMotionTokens.gentleEffects()) togetherWith fadeOut(LumeMotionTokens.gentleEffects())
+                        val movingRight = targetState.ordinal > initialState.ordinal
+                        val slideOffset: (Int) -> Int = { width ->
+                            val shift = (width * 0.08f).toInt().coerceAtLeast(24)
+                            if (movingRight) shift else -shift
+                        }
+                        val exitOffset: (Int) -> Int = { width ->
+                            val shift = (width * 0.06f).toInt().coerceAtLeast(18)
+                            if (movingRight) -shift else shift
+                        }
+                        (slideInHorizontally(
+                            animationSpec = LumeMotionTokens.navPillSpring(),
+                            initialOffsetX = slideOffset
+                        ) + fadeIn(LumeMotionTokens.gentleEffects()) + scaleIn(
+                            initialScale = 0.985f,
+                            animationSpec = LumeMotionTokens.defaultSpatial()
+                        )).togetherWith(
+                            slideOutHorizontally(
+                                animationSpec = LumeMotionTokens.defaultSpatial(),
+                                targetOffsetX = exitOffset
+                            ) + fadeOut(LumeMotionTokens.gentleEffects()) + scaleOut(
+                                targetScale = 0.985f,
+                                animationSpec = LumeMotionTokens.fastSpatial()
+                            )
+                        )
                     },
                     label = "mainTabTransition"
                 ) { tab ->
@@ -480,6 +518,7 @@ private fun LumeOfertasAppShell(
                             productAlertsByOfferId = productAlertsByOfferId,
                             inspectedPriceHistory = inspectedPriceHistory,
                             inspectedPriceStats = inspectedPriceStats,
+                            inspectedMarketContext = inspectedMarketContext,
                             onInspectOffer = mainViewModel::setInspectedOffer,
                             onShareOffer = { offer -> OfferShareHelper.shareOffer(context, offer) },
                             externalSelectedOffer = deepLinkOffer,
@@ -571,6 +610,7 @@ private fun LumeOfertasAppShell(
                             productAlertsByOfferId = productAlertsByOfferId,
                             inspectedPriceHistory = inspectedPriceHistory,
                             inspectedPriceStats = inspectedPriceStats,
+                            inspectedMarketContext = inspectedMarketContext,
                             onInspectOffer = mainViewModel::setInspectedOffer,
                             onShareOffer = { offer -> OfferShareHelper.shareOffer(context, offer) }
                         )
@@ -665,6 +705,7 @@ private fun LumeOfertasAppShell(
                         )
                     }
                 }
+            }
             }
         }
     }

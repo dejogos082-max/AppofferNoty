@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,6 +81,7 @@ import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.ShimmerOfferPlaceholder
 import com.example.core.designsystem.StaggeredSpringReveal
+import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
 import com.example.core.model.RemoteFeatureFlags
@@ -134,6 +138,7 @@ fun SearchScreen(
     productAlertsByOfferId: Map<String, ProductAlert> = emptyMap(),
     inspectedPriceHistory: List<PriceHistoryPoint> = emptyList(),
     inspectedPriceStats: PriceHistoryStats = PriceHistoryStats(),
+    inspectedMarketContext: OfferMarketContext? = null,
     onInspectOffer: (AffiliateOffer?) -> Unit = {},
     onShareOffer: (AffiliateOffer) -> Unit = {}
 ) {
@@ -586,20 +591,22 @@ fun SearchScreen(
                                             )
                                         }
                                     } else {
-                                        items(liveItems, key = { it.id }) { item ->
+                                        itemsIndexed(liveItems, key = { _, item -> item.id }) { idx, item ->
                                             val safeKey = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-                                            LiveMercadoLivreCard(
-                                                item = item,
-                                                isFavorite = favoriteIds.contains(safeKey),
-                                                isInCart = cartItemIds.contains(safeKey),
-                                                hasAlert = alertOfferIds.contains(safeKey),
-                                                isAdminUnlocked = isAdminUnlocked,
-                                                onOpenLink = { onOpenMercadoLivreItem(item) },
-                                                onToggleFavorite = { onToggleFavoriteMlItem(item) },
-                                                onAddToCart = { onAddToCartMlItem(item) },
-                                                onToggleAlert = { onToggleAlertMlItem(item) },
-                                                onImportToCatalog = { onImportMercadoLivreItem(item) }
-                                            )
+                                            StaggeredSpringReveal(index = idx) {
+                                                LiveMercadoLivreCard(
+                                                    item = item,
+                                                    isFavorite = favoriteIds.contains(safeKey),
+                                                    isInCart = cartItemIds.contains(safeKey),
+                                                    hasAlert = alertOfferIds.contains(safeKey),
+                                                    isAdminUnlocked = isAdminUnlocked,
+                                                    onOpenLink = { onOpenMercadoLivreItem(item) },
+                                                    onToggleFavorite = { onToggleFavoriteMlItem(item) },
+                                                    onAddToCart = { onAddToCartMlItem(item) },
+                                                    onToggleAlert = { onToggleAlertMlItem(item) },
+                                                    onImportToCatalog = { onImportMercadoLivreItem(item) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -614,7 +621,12 @@ fun SearchScreen(
                 AnimatedContent(
                     targetState = selectedOffer,
                     transitionSpec = {
-                        fadeIn(LumeMotionTokens.gentleEffects()) togetherWith fadeOut(LumeMotionTokens.gentleEffects())
+                        (fadeIn(LumeMotionTokens.gentleEffects()) +
+                            scaleIn(initialScale = 0.97f, animationSpec = LumeMotionTokens.defaultSpatial()))
+                            .togetherWith(
+                                fadeOut(LumeMotionTokens.gentleEffects()) +
+                                    scaleOut(targetScale = 0.985f, animationSpec = LumeMotionTokens.fastSpatial())
+                            )
                     },
                     label = "searchDetailTransition"
                 ) { detailOffer ->
@@ -636,6 +648,7 @@ fun SearchScreen(
                             activeTargetPrice = productAlertsByOfferId[detailOffer.id]?.effectiveTargetPrice(),
                             priceHistory = inspectedPriceHistory,
                             priceStats = inspectedPriceStats,
+                            marketContext = inspectedMarketContext,
                             onShareOffer = { onShareOffer(detailOffer) }
                         )
                     } else {
