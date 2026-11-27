@@ -101,19 +101,7 @@ fun MkRankedProductGlassCard(
         shape = MaterialTheme.shapes.medium,
         accentColor = accent,
         isSelected = ranked.rankPosition == 1,
-        onClick = onOpenOffer,
-        ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
-            {
-                AsyncImage(
-                    model = offer.imageUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        } else {
-            null
-        }
+        onClick = onOpenOffer
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

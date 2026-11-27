@@ -410,19 +410,7 @@ fun EditorialOfferCard(
         shape = MaterialTheme.shapes.medium,
         accentColor = platformAccent,
         isSelected = isSelected,
-        onClick = onSelectDetail,
-        ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
-            {
-                AsyncImage(
-                    model = offer.imageUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        } else {
-            null
-        }
+        onClick = onSelectDetail
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -701,19 +689,7 @@ fun LiveMercadoLivreCard(
             .testTag("ml_live_card_${item.id}"),
         shape = MaterialTheme.shapes.medium,
         accentColor = PlatformMercadoLivre,
-        onClick = onOpenLink,
-        ambientBackdrop = if (item.thumbnailUrl.isNotBlank()) {
-            {
-                AsyncImage(
-                    model = item.thumbnailUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        } else {
-            null
-        }
+        onClick = onOpenLink
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {

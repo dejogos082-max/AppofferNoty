@@ -204,19 +204,7 @@ fun OfferDetailPane(
         FrostedGlassCard(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            accentColor = platformAccentColor(offer.platformEnum()),
-            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
-                {
-                    AsyncImage(
-                        model = offer.imageUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            } else {
-                null
-            }
+            accentColor = platformAccentColor(offer.platformEnum())
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),

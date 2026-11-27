@@ -389,18 +389,6 @@ fun VitrineScreen(
                                             isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                            },
-                                            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
-                                                {
-                                                    AsyncImage(
-                                                        model = offer.imageUrl,
-                                                        contentDescription = null,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            } else {
-                                                null
                                             }
                                         ) {
                                             Column(
@@ -524,18 +512,6 @@ fun VitrineScreen(
                                             isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                            },
-                                            ambientBackdrop = if (offer.imageUrl.isNotBlank()) {
-                                                {
-                                                    AsyncImage(
-                                                        model = offer.imageUrl,
-                                                        contentDescription = null,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            } else {
-                                                null
                                             }
                                         ) {
                                             Column(
