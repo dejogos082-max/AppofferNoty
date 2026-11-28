@@ -1,6 +1,8 @@
 package com.example.viewmodel
 
+import android.net.Uri
 import android.util.Log
+import java.io.File
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
@@ -40,8 +42,10 @@ import com.example.data.model.OfferCategory
 import com.example.data.model.mergeOfferCategories
 import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.RemoteConfigRepository
+import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.LumeFirestoreRepository
 import com.example.data.repository.MarketIntelligenceRepository
+import com.example.data.repository.MediaFolder
 import com.example.data.repository.MercadoLivreRepository
 import com.example.data.repository.MkMemoryRepository
 import com.example.data.repository.OfflineCacheRepository
@@ -161,12 +165,16 @@ class MainAppViewModel @Inject constructor(
     private val mergePriceHistoryWithPrecedence: MergePriceHistoryWithPrecedenceUseCase,
     private val rankPersonalizedFeed: RankPersonalizedFeedUseCase,
     private val evaluateTargetPriceAlerts: EvaluateTargetPriceAlertsUseCase,
+    private val r2MediaRepository: CloudflareR2MediaRepository,
     private val auth: FirebaseAuth,
     private val workManager: WorkManager,
     private val notificationHelper: PromoNotificationHelper
 ) : ViewModel() {
 
     private val activeUid = MutableStateFlow(auth.currentUser?.uid.orEmpty())
+
+    private val _isUploadingProfilePhoto = MutableStateFlow(false)
+    val isUploadingProfilePhoto: StateFlow<Boolean> = _isUploadingProfilePhoto.asStateFlow()
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
@@ -1432,6 +1440,54 @@ class MainAppViewModel @Inject constructor(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         return firestoreError ?: error
+    }
+
+    fun uploadProfilePhoto(uri: Uri) {
+        val uid = auth.currentUser?.uid.orEmpty()
+        if (uid.isBlank()) {
+            _snackbarMessages.tryEmit("Entre na sua conta para atualizar a foto de perfil.")
+            return
+        }
+        if (_isUploadingProfilePhoto.value) return
+        viewModelScope.launch {
+            _isUploadingProfilePhoto.value = true
+            try {
+                r2MediaRepository.uploadContentUri(uri = uri, folder = MediaFolder.USER_PROFILES)
+                    .onSuccess { asset ->
+                        firestoreRepository.updateUserPhotoUrl(uid, asset.r2Uri())
+                            .onSuccess {
+                                _snackbarMessages.tryEmit(
+                                    if (asset.isSyncedToR2()) "Foto de perfil salva no Cloudflare R2!"
+                                    else "Foto de perfil atualizada e salva no cache local!"
+                                )
+                            }
+                            .onFailure { err ->
+                                _snackbarMessages.tryEmit(err.message ?: "Erro ao vincular foto de perfil.")
+                            }
+                    }
+                    .onFailure { err ->
+                        _snackbarMessages.tryEmit(err.message ?: "Não foi possível enviar a foto de perfil.")
+                    }
+            } finally {
+                _isUploadingProfilePhoto.value = false
+            }
+        }
+    }
+
+    fun saveAiProcessedMedia(file: File, sourceUrl: String = "") {
+        if (auth.currentUser == null) return
+        viewModelScope.launch {
+            r2MediaRepository.uploadFile(
+                file = file,
+                folder = MediaFolder.AI_MEDIA,
+                sourceImageUrl = sourceUrl
+            ).onSuccess { asset ->
+                _snackbarMessages.tryEmit(
+                    if (asset.isSyncedToR2()) "Mídia da IA salva no Cloudflare R2."
+                    else "Mídia da IA salva no cache local."
+                )
+            }
+        }
     }
 
     companion object {

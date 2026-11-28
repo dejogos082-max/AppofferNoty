@@ -3,10 +3,12 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -107,7 +109,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incomingDeepLinkUri.value = intent?.dataString
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT
+            )
+        )
         setContent {
             LumeOfertasRoot(
                 incomingDeepLinkUri = incomingDeepLinkUri.value,
@@ -281,6 +292,7 @@ private fun LumeOfertasAppShell(
 
     val appPreferences by themeViewModel.preferences.collectAsStateWithLifecycle()
     val userProfile by mainViewModel.userProfile.collectAsStateWithLifecycle()
+    val isUploadingProfilePhoto by mainViewModel.isUploadingProfilePhoto.collectAsStateWithLifecycle()
     val offersState by mainViewModel.offersState.collectAsStateWithLifecycle()
     val availableCategories by mainViewModel.availableCategories.collectAsStateWithLifecycle()
     val vitrinePagedOffers = mainViewModel.vitrinePagedOffers.collectAsLazyPagingItems()
@@ -361,6 +373,10 @@ private fun LumeOfertasAppShell(
             val adminAnalyticsRangeDays by adminViewModel.analyticsRangeDays.collectAsStateWithLifecycle()
             val segmentCounts by adminViewModel.segmentUserCounts.collectAsStateWithLifecycle()
             val linkPreviewState by adminViewModel.linkPreviewState.collectAsStateWithLifecycle()
+            val backgroundRemovalState by adminViewModel.backgroundRemovalState.collectAsStateWithLifecycle()
+            val isSavingOffer by adminViewModel.isSavingOffer.collectAsStateWithLifecycle()
+            val adminMediaAssets by adminViewModel.mediaAssets.collectAsStateWithLifecycle()
+            val isSyncingMedia by adminViewModel.isSyncingMedia.collectAsStateWithLifecycle()
 
             AdminDashboardScreen(
                 offersState = adminOffers,
@@ -376,13 +392,17 @@ private fun LumeOfertasAppShell(
                 offlineCacheStats = offlineCacheStats,
                 lastCacheSyncMillis = lastCacheSyncMillis,
                 linkPreviewState = linkPreviewState,
+                backgroundRemovalState = backgroundRemovalState,
+                isSavingOffer = isSavingOffer,
                 onPreviewOfferLink = adminViewModel::previewOfferLink,
                 onClearLinkPreview = adminViewModel::clearLinkPreview,
+                onProcessBackgroundRemoval = adminViewModel::processOfferBackgroundRemoval,
+                onClearBackgroundRemoval = adminViewModel::clearBackgroundRemovalState,
                 onSelectAnalyticsRangeDays = adminViewModel::setAnalyticsRangeDays,
                 onRefreshRemoteConfig = mainViewModel::refreshRemoteConfig,
                 onClearOfflineCache = mainViewModel::clearOfflineCache,
                 onTriggerWorkerSync = mainViewModel::triggerImmediateAlertSync,
-                onSaveOffer = adminViewModel::saveOffer,
+                onSaveOfferWithCutout = adminViewModel::saveOfferWithCutout,
                 onAdjustStock = adminViewModel::adjustStock,
                 onToggleOfferActive = adminViewModel::toggleOfferActive,
                 onDeleteOffer = adminViewModel::deleteOffer,
@@ -404,7 +424,13 @@ private fun LumeOfertasAppShell(
                 onDuplicateOffer = adminViewModel::duplicateOffer,
                 onToggleOfferFlash = adminViewModel::toggleOfferFlash,
                 onPauseOutOfStockOffers = adminViewModel::pauseOutOfStockOffers,
-                onAdvanceOrderStatus = adminViewModel::advanceOrderStatus
+                onAdvanceOrderStatus = adminViewModel::advanceOrderStatus,
+                mediaAssets = adminMediaAssets,
+                isSyncingMedia = isSyncingMedia,
+                isR2WorkerConfigured = adminViewModel.isR2WorkerConfigured(),
+                onUploadAdminAttachment = adminViewModel::uploadAdminAttachment,
+                onSyncPendingMedia = adminViewModel::syncPendingMediaUploads,
+                onDeleteMediaAsset = adminViewModel::deleteMediaAsset
             )
         }
         return
@@ -775,7 +801,9 @@ private fun LumeOfertasAppShell(
                             },
                             availableCategories = availableCategories,
                             selectedInterestCategories = selectedInterestCategories,
-                            onToggleInterestCategory = mainViewModel::toggleInterestCategory
+                            onToggleInterestCategory = mainViewModel::toggleInterestCategory,
+                            isUploadingProfilePhoto = isUploadingProfilePhoto,
+                            onUploadProfilePhoto = mainViewModel::uploadProfilePhoto
                         )
                     }
                 }

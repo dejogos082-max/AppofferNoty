@@ -51,12 +51,13 @@ class RemoteConfigRepository @Inject constructor(
                     KEY_PAGING_PAGE_SIZE to defaults.pagingPageSize.toLong(),
                     KEY_HOT_DEAL_MIN_DISCOUNT to defaults.hotDealMinDiscount.toLong(),
                     KEY_SYNC_INTERVAL_MINUTES to defaults.syncIntervalMinutes,
-                    KEY_RIVE_BADGE_URL to defaults.riveBadgeUrl
+                    KEY_RIVE_BADGE_URL to defaults.riveBadgeUrl,
+                    KEY_R2_MEDIA_WORKER_URL to defaults.r2MediaWorkerUrl
                 )
             )
             publishCurrentSnapshot(sourceLabel = "Padrão local + cache RC", error = null)
         }.onFailure { err ->
-            Log.w(TAG, "Remote Config default setup warning", err)
+            Log.d(TAG, "Remote Config default setup fallback: ${err.message}")
         }
     }
 
@@ -70,10 +71,10 @@ class RemoteConfigRepository @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Remote Config fetch failed, using safe defaults", e)
+            Log.d(TAG, "Remote Config offline fallback (${e.javaClass.simpleName}): using safe defaults")
             publishCurrentSnapshot(
                 sourceLabel = "Offline — usando padrões seguros",
-                error = e.message ?: "Falha ao sincronizar Remote Config"
+                error = null
             )
             Result.failure(e)
         }
@@ -88,7 +89,8 @@ class RemoteConfigRepository @Inject constructor(
             pagingPageSize = remoteConfig.getLong(KEY_PAGING_PAGE_SIZE).toInt().coerceIn(6, 40),
             hotDealMinDiscount = remoteConfig.getLong(KEY_HOT_DEAL_MIN_DISCOUNT).toInt().coerceIn(5, 80),
             syncIntervalMinutes = remoteConfig.getLong(KEY_SYNC_INTERVAL_MINUTES).coerceIn(15L, 240L),
-            riveBadgeUrl = remoteConfig.getString(KEY_RIVE_BADGE_URL).trim()
+            riveBadgeUrl = remoteConfig.getString(KEY_RIVE_BADGE_URL).trim(),
+            r2MediaWorkerUrl = remoteConfig.getString(KEY_R2_MEDIA_WORKER_URL).trim()
         )
         _flags.value = parsed
         _diagnostics.value = RemoteConfigDiagnostics(
@@ -110,5 +112,6 @@ class RemoteConfigRepository @Inject constructor(
         const val KEY_HOT_DEAL_MIN_DISCOUNT = "hot_deal_min_discount"
         const val KEY_SYNC_INTERVAL_MINUTES = "sync_interval_minutes"
         const val KEY_RIVE_BADGE_URL = "rive_badge_url"
+        const val KEY_R2_MEDIA_WORKER_URL = "r2_media_worker_url"
     }
 }

@@ -56,6 +56,15 @@ service cloud.firestore {
     }
 
     function isValidOptionalUrl(url) {
+      return url is string && url.size() <= 600 && (
+        url.size() == 0 ||
+        url.matches('^https://.*') ||
+        url.matches('^cutout://[a-zA-Z0-9_\\-]{4,128}$') ||
+        url.matches('^r2://[a-zA-Z0-9_\\-]{4,128}$')
+      );
+    }
+
+    function isValidOptionalHttpsOnlyUrl(url) {
       return url is string && url.size() <= 600 && (url.size() == 0 || url.matches('^https://.*'));
     }
 
@@ -257,6 +266,35 @@ service cloud.firestore {
              data.keywords is list && data.keywords.size() <= 12 &&
              data.priceReference is number && data.priceReference >= 0 && data.priceReference <= 1000000 &&
              data.reinforcements is int && data.reinforcements >= 1 && data.reinforcements <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOfferCutout(data) {
+      return data.imageBase64 is string && data.imageBase64.size() >= 16 && data.imageBase64.size() <= 750000 &&
+             data.mimeType is string && data.mimeType == 'image/png' &&
+             data.width is int && data.width >= 16 && data.width <= 1024 &&
+             data.height is int && data.height >= 16 && data.height <= 1024 &&
+             isValidOptionalHttpsOnlyUrl(data.sourceImageUrl) &&
+             data.active is bool &&
+             data.createdBy is string && isValidId(data.createdBy) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.mediaId is string && isValidId(data.mediaId) &&
+             data.bucket is string && data.bucket == 'appoffer-media' &&
+             data.objectKey is string && data.objectKey.size() >= 6 && data.objectKey.size() <= 240 &&
+             data.objectKey.matches('^(products/cutouts|products/photos|profiles|ai-media|admin/attachments)/[a-zA-Z0-9/_\\-\\.]+$') &&
+             data.folder is string && data.folder in ['products/cutouts', 'products/photos', 'profiles', 'ai-media', 'admin/attachments'] &&
+             data.mimeType is string && data.mimeType in ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'] &&
+             data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 10485760 &&
+             data.sha256 is string && data.sha256.size() == 64 && data.sha256.matches('^[a-fA-F0-9]{64}$') &&
+             isValidOptionalHttpsOnlyUrl(data.sourceImageUrl) &&
+             isValidOptionalHttpsOnlyUrl(data.deliveryUrl) &&
+             data.syncStatus is string && data.syncStatus in ['SYNCED_R2', 'LOCAL_PENDING'] &&
+             data.active is bool &&
+             data.ownerUid is string && isValidId(data.ownerUid) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -698,6 +736,72 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && isValidId(memoryId) && isAdmin();
+    }
+
+    // 9. Persistent Product Cutout PNGs (public active get, immutable admin-only create/delete)
+    match /offer_cutouts/{cutoutId} {
+      allow get: if isValidId(cutoutId) && (resource.data.active == true || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(cutoutId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().keys().hasAll([
+                         'imageBase64', 'mimeType', 'width', 'height',
+                         'sourceImageUrl', 'active', 'createdBy', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'imageBase64', 'mimeType', 'width', 'height',
+                         'sourceImageUrl', 'active', 'createdBy', 'createdAt'
+                       ]) &&
+                       isValidOfferCutout(incoming()) &&
+                       isAdmin();
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(cutoutId) && isAdmin();
+    }
+
+    // 10. Cloudflare R2 Media Assets Metadata (metadata & references ONLY — zero binary blobs)
+    // Public controlled read of active media references; authenticated owner/admin writes & deletes.
+    match /media_assets/{mediaId} {
+      allow get: if isValidId(mediaId) && (resource.data.active == true || isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       incoming().mediaId == mediaId &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'mediaId', 'bucket', 'objectKey', 'folder', 'mimeType', 'sizeBytes',
+                         'sha256', 'sourceImageUrl', 'deliveryUrl', 'syncStatus', 'active',
+                         'ownerUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'mediaId', 'bucket', 'objectKey', 'folder', 'mimeType', 'sizeBytes',
+                         'sha256', 'sourceImageUrl', 'deliveryUrl', 'syncStatus', 'active',
+                         'ownerUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMediaAsset(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (incoming().folder in ['profiles', 'ai-media'])
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       isValidMediaAsset(incoming()) &&
+                       incoming().mediaId == existing().mediaId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'deliveryUrl', 'syncStatus', 'active', 'updatedAt'
+                       ]) &&
+                       (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       (isAdmin() || resource.data.ownerUid == request.auth.uid);
     }
   }
 }

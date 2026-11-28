@@ -51,6 +51,16 @@ class LumeFirestoreRepository @Inject constructor(
 
     private fun currentDayBucket(): Long = (System.currentTimeMillis() / 86_400_000L).coerceIn(18000L, 50000L)
 
+    private fun sanitizeStoredOfferImageUrl(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("https://") -> trimmed.take(600)
+            CloudflareR2MediaRepository.isR2Uri(trimmed) -> trimmed.take(600)
+            OfferCutoutRepository.isCutoutUri(trimmed) -> trimmed.take(600)
+            else -> ""
+        }
+    }
+
     // --- USER PROFILE & AUTO-SEGMENTATION ---
 
     suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
@@ -144,6 +154,27 @@ class LumeFirestoreRepository @Inject constructor(
                 mapOf(
                     "interestCategories" to cleaned,
                     "favoriteCategory" to (cleaned.firstOrNull() ?: "Tecnologia").take(80),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPhotoUrl(userId: String, photoUri: String): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val safePhoto = sanitizeStoredOfferImageUrl(photoUri)
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "photoUrl" to safePhoto,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -265,7 +296,7 @@ class LumeFirestoreRepository @Inject constructor(
             } else {
                 offer.discountPercent.coerceIn(0L, 99L)
             }
-            val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+            val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
             val docRef = db.collection("offers").document()
             val payload = mapOf(
                 "title" to title,
@@ -324,7 +355,7 @@ class LumeFirestoreRepository @Inject constructor(
             } else {
                 offer.discountPercent.coerceIn(0L, 99L)
             }
-            val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+            val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
             db.collection("offers").document(offer.id).update(
                 mapOf(
                     "title" to offer.title.trim().take(160),
@@ -741,7 +772,7 @@ class LumeFirestoreRepository @Inject constructor(
                 ref.delete().await()
             } else {
                 require(AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl))
-                val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+                val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
                 ref.set(
                     mapOf(
                         "offerId" to safeOfferId,
@@ -810,7 +841,7 @@ class LumeFirestoreRepository @Inject constructor(
                 ).await()
             } else {
                 require(AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl))
-                val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+                val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
                 ref.set(
                     mapOf(
                         "offerId" to safeOfferId,
@@ -912,7 +943,7 @@ class LumeFirestoreRepository @Inject constructor(
                 ref.delete().await()
             } else {
                 require(AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl))
-                val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+                val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
                 ref.set(
                     mapOf(
                         "offerId" to safeOfferId,
@@ -956,7 +987,7 @@ class LumeFirestoreRepository @Inject constructor(
             check(uid == userId)
             require(AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl))
             val safeTarget = targetPrice.coerceIn(0.01, 1_000_000.0)
-            val safeImage = offer.imageUrl.trim().takeIf { it.startsWith("https://") }?.take(600) ?: ""
+            val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
             db.collection("users").document(uid).collection("product_alerts").document(safeOfferId)
                 .set(
                     mapOf(

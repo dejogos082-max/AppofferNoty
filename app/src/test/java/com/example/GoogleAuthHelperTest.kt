@@ -215,7 +215,10 @@ class GoogleAuthHelperTest {
     }
 
     @Test
-    fun `no credential exception returns understandable error`() = runTest {
+    fun `no credential exception returns understandable error without error-level log`() = runTest {
+        val logLevels = mutableListOf<Char>()
+        authTestLogSink = { level, _ -> logLevels.add(level) }
+
         val backend = FakeGoogleAuthBackend()
         val result = GoogleAuthCoordinator.executeSignInPipeline(
             clientId = expectedWebClientId,
@@ -225,6 +228,18 @@ class GoogleAuthHelperTest {
 
         assertTrue(result is GoogleAuthResult.Error)
         assertTrue((result as GoogleAuthResult.Error).userMessage.contains("conta Google", ignoreCase = true))
+        assertFalse(logLevels.contains('E'))
+
+        logLevels.clear()
+        val silentResult = GoogleAuthCoordinator.executeSignInPipeline(
+            clientId = expectedWebClientId,
+            requestCredential = { throw NoCredentialException("No credentials available") },
+            backend = backend,
+            isSilentAutoSignIn = true
+        )
+        assertTrue(silentResult is GoogleAuthResult.Error)
+        assertFalse(logLevels.contains('E'))
+        assertFalse(logLevels.contains('W'))
     }
 
     @Test

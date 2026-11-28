@@ -161,15 +161,10 @@ fun MkRankedProductGlassCard(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f))
+                        .background(Color.White)
                         .border(
                             width = 1.dp,
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f)
-                                )
-                            ),
+                            color = MaterialTheme.colorScheme.outlineVariant,
                             shape = RoundedCornerShape(14.dp)
                         )
                 ) {
@@ -177,9 +172,11 @@ fun MkRankedProductGlassCard(
                         imageUrl = offer.imageUrl,
                         affiliateUrl = offer.affiliateUrl,
                         contentDescription = offer.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         fallbackIconSize = 26.dp,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                     if (offer.discountPercent > 0L) {
                         DiscountStamp(

@@ -1,0 +1,20 @@
+name = "appoffer-media-worker"
+main = "src/index.js"
+compatibility_date = "2025-05-01"
+account_id = "7b6b27d12265ebd16b19f2cf1577f778"
+
+# Native private R2 bucket binding — operates directly on the private bucket
+# without enabling r2.dev public access or embedding S3/API secrets in clients.
+[[r2_buckets]]
+binding = "APPOFFER_MEDIA"
+bucket_name = "appoffer-media"
+
+[vars]
+R2_ACCOUNT_ID = "7b6b27d12265ebd16b19f2cf1577f778"
+R2_BUCKET_NAME = "appoffer-media"
+R2_ENDPOINT = "https://7b6b27d12265ebd16b19f2cf1577f778.r2.cloudflarestorage.com"
+R2_REGION = "auto"
+R2_LOCATION = "ENAM"
+R2_STORAGE_CLASS = "Standard"
+FIREBASE_PROJECT_ID = "appatualizacao-7216a"
+ADMIN_EMAIL = "dejogos082@gmail.com"

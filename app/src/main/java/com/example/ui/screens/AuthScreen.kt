@@ -75,10 +75,10 @@ fun AuthScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF131012))
+            .background(Color.White)
     ) {
         com.example.core.designsystem.LumeAtmosphericBackdrop(
-            posture = com.example.core.designsystem.AtmosphericPosture.DARK_GRAPHITE,
+            posture = com.example.core.designsystem.AtmosphericPosture.PURE_WHITE_MINIMAL,
             activeTabIndex = 0
         )
 
@@ -88,7 +88,7 @@ fun AuthScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(300.dp)
+                .height(260.dp)
                 .align(Alignment.TopCenter)
         )
 
@@ -98,10 +98,10 @@ fun AuthScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x52131012),
-                            Color(0xC2131012),
-                            Color(0xE8131012),
-                            Color(0xCC111014)
+                            Color(0x38FFFFFF),
+                            Color(0xD8FFFFFF),
+                            Color(0xFAFFFFFF),
+                            Color(0xFFFFFFFF)
                         )
                     )
                 )
@@ -121,7 +121,7 @@ fun AuthScreen(
         ) {
             val badgeBg = resolveEditorialSafeAccent(
                 primary = MaterialTheme.colorScheme.primary,
-                darkEditorial = true
+                darkEditorial = false
             )
             val badgeFg = resolveAuthContrastForeground(
                 background = badgeBg,
@@ -139,31 +139,31 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(24.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = stringResource(R.string.auth_headline),
                     style = MaterialTheme.typography.displayLarge,
-                    color = Color(0xFFF7F4EE)
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = stringResource(R.string.auth_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFC8C2B8)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Spacer(Modifier.height(6.dp))
 
                 UnifiedAuthPanel(
                     onAuthSuccess = onAuthSuccess,
-                    darkEditorial = true
+                    darkEditorial = false
                 )
 
                 Text(
                     text = stringResource(R.string.auth_footer_note),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8C857B)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

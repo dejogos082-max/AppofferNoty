@@ -15,7 +15,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class AppPreferences(
-    val themeMode: LumeThemeMode = LumeThemeMode.SYSTEM,
+    val themeMode: LumeThemeMode = LumeThemeMode.PURE_WHITE_MINIMAL,
     val accentPreset: LumeAccentPreset = LumeAccentPreset.CORAL,
     val mercadoLivreBearerToken: String = "",
     val lastNotifiedTimestampMillis: Long = 0L,
@@ -35,8 +35,7 @@ class ThemePreferencesRepository @Inject constructor(
     }
 
     val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
-        val mode = LumeThemeMode.entries.firstOrNull { it.name == prefs[Keys.THEME_MODE] }
-            ?: LumeThemeMode.SYSTEM
+        val mode = LumeThemeMode.fromStoredName(prefs[Keys.THEME_MODE])
         val accent = LumeAccentPreset.entries.firstOrNull { it.name == prefs[Keys.ACCENT_PRESET] }
             ?: LumeAccentPreset.CORAL
         AppPreferences(

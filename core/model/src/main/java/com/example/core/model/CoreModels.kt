@@ -15,7 +15,8 @@ data class RemoteFeatureFlags(
     val pagingPageSize: Int = 12,
     val hotDealMinDiscount: Int = 25,
     val syncIntervalMinutes: Long = 30L,
-    val riveBadgeUrl: String = ""
+    val riveBadgeUrl: String = "",
+    val r2MediaWorkerUrl: String = ""
 )
 
 @Serializable

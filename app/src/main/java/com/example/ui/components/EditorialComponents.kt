@@ -421,26 +421,23 @@ fun EditorialOfferCard(
                 Box(
                     modifier = Modifier
                         .size(92.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.56f))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
                         .border(
                             width = 1.dp,
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.62f),
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
-                                )
-                            ),
-                            shape = RoundedCornerShape(15.dp)
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(14.dp)
                         )
                 ) {
                     SmartOfferImage(
                         imageUrl = offer.imageUrl,
                         affiliateUrl = offer.affiliateUrl,
                         contentDescription = offer.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         fallbackIconSize = 30.dp,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                     if (offer.discountPercent > 0L) {
                         DiscountStamp(
@@ -697,13 +694,16 @@ fun LiveMercadoLivreCard(
                     modifier = Modifier
                         .size(78.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                        .background(Color.White)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                 ) {
                     AsyncImage(
                         model = item.thumbnailUrl,
                         contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                     if (item.discountPercent > 0) {
                         DiscountStamp(

@@ -85,7 +85,17 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.addAll(
+    listOf(
+      "FIREBASE_APPCHECK_DEBUG_TOKEN",
+      "CLOUDFLARE_API_TOKEN",
+      "R2_ACCOUNT_ID",
+      "R2_BUCKET_NAME",
+      "R2_ENDPOINT",
+      "R2_REGION",
+      "R2_MEDIA_WORKER_TOKEN"
+    )
+  )
 }
 
 
@@ -158,6 +168,7 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
+  implementation(libs.mlkit.subject.segmentation)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

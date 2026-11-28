@@ -1,0 +1,13 @@
+{
+  "name": "appoffer-media-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private Cloudflare R2 media gateway for FrontMK Offers (appoffer-media)",
+  "scripts": {
+    "test": "node --test test-worker.mjs",
+    "verify:r2": "node verify-r2-live.mjs",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  }
+}

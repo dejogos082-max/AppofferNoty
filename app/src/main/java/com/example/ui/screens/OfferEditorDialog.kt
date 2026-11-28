@@ -103,6 +103,8 @@ import com.example.data.model.DefaultCategorySpecs
 import com.example.data.model.OfferCategory
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.remote.LinkPreviewUiState
+import com.example.data.repository.OfferCutoutRepository
+import com.example.domain.imaging.BackgroundRemovalUiState
 import com.example.ui.components.PlatformBadge
 import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.OutfitFontFamily
@@ -110,6 +112,7 @@ import com.example.ui.theme.tabularNumbers
 import com.example.util.AffiliateUrlValidator
 import com.example.util.Formatters
 import kotlinx.coroutines.delay
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -121,10 +124,14 @@ private const val DEFAULT_PROMO_PRICE = "699.90"
 internal fun OfferEditorDialog(
     initial: AffiliateOffer,
     linkPreviewState: LinkPreviewUiState,
+    backgroundRemovalState: BackgroundRemovalUiState,
+    isSavingOffer: Boolean,
     onPreviewLink: (String, Boolean) -> Unit,
     onClearPreview: () -> Unit,
+    onProcessBackgroundRemoval: (String, Boolean) -> Unit,
+    onClearBackgroundRemoval: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (AffiliateOffer) -> Unit,
+    onConfirm: (AffiliateOffer, File?, String) -> Unit,
     availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     onQuickCreateCategory: (() -> Unit)? = null,
     onDuplicate: ((AffiliateOffer) -> Unit)? = null,
@@ -132,6 +139,9 @@ internal fun OfferEditorDialog(
 ) {
     val context = LocalContext.current
     val isNewOffer = initial.id.isBlank()
+    val initialIsCutout = remember(initial.imageUrl) {
+        OfferCutoutRepository.isCutoutUri(initial.imageUrl)
+    }
 
     var affiliateUrl by remember { mutableStateOf(initial.affiliateUrl.ifBlank { "" }) }
     var title by remember { mutableStateOf(initial.title) }
@@ -144,10 +154,28 @@ internal fun OfferEditorDialog(
     var promoPriceText by remember {
         mutableStateOf(if (initial.promoPrice > 0) formatDecimalInput(initial.promoPrice) else "")
     }
-    var selectedAutoImageUrl by remember { mutableStateOf(initial.imageUrl) }
+    var selectedAutoImageUrl by remember {
+        mutableStateOf(if (initialIsCutout) "" else initial.imageUrl)
+    }
     var manualImageUrl by remember { mutableStateOf("") }
     var showManualImageField by remember { mutableStateOf(false) }
     var autoFilledSummary by remember { mutableStateOf<String?>(null) }
+
+    // Optional background removal — ALWAYS disabled by default.
+    var autoRemoveBgEnabled by remember { mutableStateOf(false) }
+    var selectedImageChoice by remember {
+        mutableStateOf(
+            if (initialIsCutout) OfferImageSelectionChoice.CUTOUT
+            else OfferImageSelectionChoice.ORIGINAL
+        )
+    }
+    var existingCutoutFile by remember(initial.imageUrl) {
+        mutableStateOf(
+            if (initialIsCutout) OfferCutoutRepository.peekGlobalCutoutFile(initial.imageUrl) else null
+        )
+    }
+    var resolvedOriginalFromCutout by remember(initial.imageUrl) { mutableStateOf<String?>(null) }
+    var lastAutoSelectedCutoutPath by remember { mutableStateOf("") }
 
     var couponCode by remember { mutableStateOf(initial.couponCode) }
     var stockText by remember { mutableStateOf(initial.stockCount.coerceAtLeast(0L).toString()) }
@@ -162,7 +190,25 @@ internal fun OfferEditorDialog(
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
-        onDispose { onClearPreview() }
+        onDispose {
+            onClearPreview()
+            onClearBackgroundRemoval()
+        }
+    }
+
+    LaunchedEffect(initial.imageUrl, initialIsCutout) {
+        if (initialIsCutout) {
+            if (existingCutoutFile == null) {
+                existingCutoutFile = OfferCutoutRepository.resolveGlobalCutoutFile(initial.imageUrl)
+            }
+            val origUrl = OfferCutoutRepository.resolveGlobalSourceUrl(initial.imageUrl)
+            if (!origUrl.isNullOrBlank()) {
+                resolvedOriginalFromCutout = origUrl
+                if (selectedAutoImageUrl.isBlank()) {
+                    selectedAutoImageUrl = origUrl
+                }
+            }
+        }
     }
 
     LaunchedEffect(affiliateUrl) {
@@ -222,10 +268,49 @@ internal fun OfferEditorDialog(
     }
 
     val candidateImages = (linkPreviewState as? LinkPreviewUiState.Ready)?.result?.candidateImages.orEmpty()
-    val effectivePreviewUrl = manualImageUrl.trim().takeIf { it.startsWith("https://") }
+    val effectiveOriginalUrl = manualImageUrl.trim().takeIf { it.startsWith("https://") }
         ?: selectedAutoImageUrl.trim().takeIf { it.startsWith("https://") }
+        ?: resolvedOriginalFromCutout?.takeIf { it.startsWith("https://") }
         ?: candidateImages.firstOrNull()
     val isManualOverrideActive = manualImageUrl.trim().startsWith("https://")
+
+    val freshCutoutReady = (backgroundRemovalState as? BackgroundRemovalUiState.Ready)
+        ?.takeIf {
+            effectiveOriginalUrl != null &&
+                it.sourceUrl == effectiveOriginalUrl &&
+                it.previewFile.exists()
+        }
+
+    // Automatically run on-device background removal ONLY when the optional switch is enabled.
+    LaunchedEffect(autoRemoveBgEnabled, effectiveOriginalUrl) {
+        if (autoRemoveBgEnabled && !effectiveOriginalUrl.isNullOrBlank()) {
+            onProcessBackgroundRemoval(effectiveOriginalUrl, false)
+        }
+    }
+
+    // When a newly requested cutout finishes, highlight it in the comparison (without saving yet).
+    LaunchedEffect(freshCutoutReady?.previewFile?.absolutePath, autoRemoveBgEnabled) {
+        val readyFile = freshCutoutReady?.previewFile
+        if (autoRemoveBgEnabled && readyFile != null && readyFile.absolutePath != lastAutoSelectedCutoutPath) {
+            lastAutoSelectedCutoutPath = readyFile.absolutePath
+            selectedImageChoice = OfferImageSelectionChoice.CUTOUT
+        }
+    }
+
+    // If processing fails, keep the original image safely selected.
+    LaunchedEffect(backgroundRemovalState) {
+        if (backgroundRemovalState is BackgroundRemovalUiState.Error && existingCutoutFile == null) {
+            selectedImageChoice = OfferImageSelectionChoice.ORIGINAL
+        }
+    }
+
+    // Keeping existing saved cutout only if the admin hasn't switched to a different source photo.
+    val canReuseInitialCutout = initialIsCutout &&
+        !isManualOverrideActive &&
+        (resolvedOriginalFromCutout == null || selectedAutoImageUrl == resolvedOriginalFromCutout)
+    val activeSavedCutoutFile = existingCutoutFile?.takeIf { canReuseInitialCutout && it.exists() }
+    val activePreviewCutoutFile = freshCutoutReady?.previewFile ?: activeSavedCutoutFile
+    val showingCutoutInHero = selectedImageChoice == OfferImageSelectionChoice.CUTOUT && activePreviewCutoutFile != null
 
     val parsedOrig = originalPriceText.replace(",", ".").toDoubleOrNull()
     val parsedPromo = promoPriceText.replace(",", ".").toDoubleOrNull()
@@ -237,6 +322,7 @@ internal fun OfferEditorDialog(
     } else null
 
     fun submitOffer() {
+        if (isSavingOffer) return
         val orig = originalPriceText.replace(",", ".").toDoubleOrNull()
         val promo = promoPriceText.replace(",", ".").toDoubleOrNull()
         val stock = stockText.toLongOrNull() ?: 0L
@@ -257,8 +343,29 @@ internal fun OfferEditorDialog(
                     initial.flashEndsAtMillis.takeIf { it > System.currentTimeMillis() }
                         ?: (System.currentTimeMillis() + 6L * 3_600_000L)
                 } else 0L
-                val finalImage = manualClean.takeIf { it.startsWith("https://") }
-                    ?: effectivePreviewUrl.orEmpty()
+
+                val originalFinalUrl = manualClean.takeIf { it.startsWith("https://") }
+                    ?: effectiveOriginalUrl.orEmpty()
+
+                val confirmedCutoutFile: File?
+                val finalImageUrl: String
+                when {
+                    selectedImageChoice == OfferImageSelectionChoice.CUTOUT && freshCutoutReady != null -> {
+                        confirmedCutoutFile = freshCutoutReady.previewFile
+                        finalImageUrl = originalFinalUrl
+                    }
+
+                    selectedImageChoice == OfferImageSelectionChoice.CUTOUT && canReuseInitialCutout -> {
+                        confirmedCutoutFile = null
+                        finalImageUrl = initial.imageUrl
+                    }
+
+                    else -> {
+                        confirmedCutoutFile = null
+                        finalImageUrl = originalFinalUrl
+                    }
+                }
+
                 onConfirm(
                     initial.copy(
                         title = title.trim(),
@@ -268,7 +375,7 @@ internal fun OfferEditorDialog(
                         originalPrice = orig,
                         promoPrice = promo,
                         affiliateUrl = affiliateUrl.trim(),
-                        imageUrl = finalImage,
+                        imageUrl = finalImageUrl,
                         couponCode = couponCode.trim().uppercase(),
                         stockCount = stock.coerceAtLeast(0L),
                         active = isActive,
@@ -276,7 +383,9 @@ internal fun OfferEditorDialog(
                         flashEndsAtMillis = flashEnds,
                         targetSegment = targetSegment.name,
                         commissionRate = comm
-                    )
+                    ),
+                    confirmedCutoutFile,
+                    originalFinalUrl
                 )
             }
         }
@@ -378,6 +487,7 @@ internal fun OfferEditorDialog(
                         ) {
                             OutlinedButton(
                                 onClick = onDismiss,
+                                enabled = !isSavingOffer,
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("offer_editor_cancel_button"),
@@ -387,15 +497,26 @@ internal fun OfferEditorDialog(
                             }
                             Button(
                                 onClick = { submitOffer() },
+                                enabled = !isSavingOffer,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("offer_editor_save_button"),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (isNewOffer) "Publicar Produto" else "Salvar Alterações")
+                                if (isSavingOffer) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Salvando…")
+                                } else {
+                                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (isNewOffer) "Publicar Produto" else "Salvar Alterações")
+                                }
                             }
                         }
                     }
@@ -608,7 +729,7 @@ internal fun OfferEditorDialog(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (effectivePreviewUrl != null) {
+                                color = if (effectiveOriginalUrl != null || activePreviewCutoutFile != null) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
@@ -630,10 +751,55 @@ internal fun OfferEditorDialog(
                                         .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (effectivePreviewUrl != null) {
+                                    if (showingCutoutInHero && activePreviewCutoutFile != null) {
+                                        TransparencyCheckerboard(modifier = Modifier.fillMaxSize())
                                         AsyncImage(
                                             model = ImageRequest.Builder(context)
-                                                .data(effectivePreviewUrl)
+                                                .data(activePreviewCutoutFile)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = "Prévia do produto com fundo removido",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(10.dp)
+                                        )
+
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PlatformBadge(platform = platform)
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.secondary
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSecondary,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Sem fundo selecionada",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (effectiveOriginalUrl != null) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(effectiveOriginalUrl)
                                                 .crossfade(true)
                                                 .build(),
                                             contentDescription = "Prévia da foto de destaque detectada",
@@ -773,7 +939,7 @@ internal fun OfferEditorDialog(
                                             .testTag("detected_gallery_strip")
                                     ) {
                                         itemsIndexed(candidateImages) { index, photoUrl ->
-                                            val isChosen = !isManualOverrideActive && effectivePreviewUrl == photoUrl
+                                            val isChosen = !isManualOverrideActive && effectiveOriginalUrl == photoUrl
                                             Box(
                                                 modifier = Modifier
                                                     .size(58.dp)
@@ -786,6 +952,9 @@ internal fun OfferEditorDialog(
                                                     .clickable {
                                                         manualImageUrl = ""
                                                         selectedAutoImageUrl = photoUrl
+                                                        if (!autoRemoveBgEnabled) {
+                                                            selectedImageChoice = OfferImageSelectionChoice.ORIGINAL
+                                                        }
                                                     }
                                                     .testTag("detected_photo_option_$index")
                                             ) {
@@ -820,6 +989,46 @@ internal fun OfferEditorDialog(
                                         }
                                     }
                                 }
+
+                                ProductBackgroundRemovalPanel(
+                                    enabled = autoRemoveBgEnabled,
+                                    hasSourceImage = !effectiveOriginalUrl.isNullOrBlank(),
+                                    originalImageUrl = effectiveOriginalUrl,
+                                    savedCutoutFile = activeSavedCutoutFile,
+                                    removalState = backgroundRemovalState,
+                                    selectedChoice = selectedImageChoice,
+                                    onToggleEnabled = { nextEnabled ->
+                                        autoRemoveBgEnabled = nextEnabled
+                                        if (!nextEnabled) {
+                                            onClearBackgroundRemoval()
+                                            lastAutoSelectedCutoutPath = ""
+                                            selectedImageChoice = if (activeSavedCutoutFile != null) {
+                                                OfferImageSelectionChoice.CUTOUT
+                                            } else {
+                                                OfferImageSelectionChoice.ORIGINAL
+                                            }
+                                        } else if (!effectiveOriginalUrl.isNullOrBlank()) {
+                                            onProcessBackgroundRemoval(effectiveOriginalUrl, false)
+                                        }
+                                    },
+                                    onSelectChoice = { choice ->
+                                        selectedImageChoice = choice
+                                    },
+                                    onReprocess = {
+                                        val src = effectiveOriginalUrl
+                                        if (!src.isNullOrBlank()) {
+                                            autoRemoveBgEnabled = true
+                                            lastAutoSelectedCutoutPath = ""
+                                            onProcessBackgroundRemoval(src, true)
+                                        }
+                                    },
+                                    onRestoreOriginal = {
+                                        autoRemoveBgEnabled = false
+                                        onClearBackgroundRemoval()
+                                        lastAutoSelectedCutoutPath = ""
+                                        selectedImageChoice = OfferImageSelectionChoice.ORIGINAL
+                                    }
+                                )
 
                                 Row(
                                     modifier = Modifier

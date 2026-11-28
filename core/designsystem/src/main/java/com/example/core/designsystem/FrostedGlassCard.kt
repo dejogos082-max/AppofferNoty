@@ -16,7 +16,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,146 +28,68 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /**
- * Clean crystal-clear frosted glass ("Vidro Cristalino") card surface engineered for smooth
- * 60/120fps scrolling over dynamic atmospheric backdrops without dark shadow-plate artifacts
- * or blurred rectangular image boxes behind the translucent glass.
+ * Clean Pure-White Studio card surface engineered to harmonize seamlessly with white-background
+ * product photos across all three white themes (Branco Puro, Branco + Cor, Gelo Claro).
  *
- * Optical Layers:
- * 1. Crystal-clear translucent vertical veil preserving WCAG AA readability in Light, Dark, and AMOLED.
- * 2. Subtle top Fresnel glaze + diagonal crystalline light refraction sweep that responds on press.
- * 3. Crisp dual beveled Fresnel glass rim (outer directional highlight + soft inner hairline).
- * 4. Tactile spring press scale + Material ripple.
+ * Zero dark shadow plates, zero beige translucency, and crisp hairline borders with
+ * smooth tactile press feedback.
  */
 @Composable
 fun FrostedGlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
+    @Suppress("UNUSED_PARAMETER") accentColor: Color = MaterialTheme.colorScheme.primary,
     isSelected: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") blurRadius: Dp = 32.dp,
+    @Suppress("UNUSED_PARAMETER") blurRadius: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") ambientBackdrop: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.98f else 1f,
+        targetValue = if (isPressed && onClick != null) 0.985f else 1f,
         animationSpec = LumeMotionTokens.tactilePress(),
-        label = "frosted_card_press_scale"
-    )
-    val sheenBoost by animateFloatAsState(
-        targetValue = when {
-            isPressed && onClick != null -> 1.4f
-            isSelected -> 1.22f
-            else -> 1f
-        },
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "frosted_card_sheen_boost"
+        label = "white_card_press_scale"
     )
     val borderWidth by animateDpAsState(
         targetValue = if (isSelected) 1.5.dp else 1.dp,
         animationSpec = LumeMotionTokens.fastSpatial(),
-        label = "frosted_card_border_width"
+        label = "white_card_border_width"
     )
 
     val primaryColor = MaterialTheme.colorScheme.primary
-
-    val topLeftBorderColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> primaryColor.copy(alpha = 0.92f)
-            isDark -> Color.White.copy(alpha = 0.28f)
-            else -> Color.White.copy(alpha = 0.92f)
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            primaryColor.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.outline
         },
         animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "frosted_card_top_left_border"
-    )
-    val midBorderColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> primaryColor.copy(alpha = 0.42f)
-            isDark -> Color.White.copy(alpha = 0.11f)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.44f)
-        },
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "frosted_card_mid_border"
-    )
-    val bottomRightBorderColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> primaryColor.copy(alpha = 0.58f)
-            isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.34f)
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
-        },
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "frosted_card_bottom_right_border"
+        label = "white_card_border_color"
     )
 
-    val glassBase = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val topVeilAlpha = when {
-        isSelected && isDark -> 0.20f
-        isSelected && !isDark -> 0.30f
-        isDark -> 0.17f
-        else -> 0.26f
-    }
-    val midVeilAlpha = when {
-        isSelected && isDark -> 0.24f
-        isSelected && !isDark -> 0.34f
-        isDark -> 0.21f
-        else -> 0.30f
-    }
-    val bottomVeilAlpha = when {
-        isSelected && isDark -> 0.28f
-        isSelected && !isDark -> 0.38f
-        isDark -> 0.25f
-        else -> 0.34f
-    }
-
-    val glassVeilBrush = Brush.verticalGradient(
-        0f to (if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.38f)),
-        0.24f to glassBase.copy(alpha = topVeilAlpha),
-        0.66f to glassBase.copy(alpha = midVeilAlpha),
-        1f to glassBase.copy(alpha = bottomVeilAlpha)
-    )
     val selectionTintBrush = if (isSelected) {
         Brush.linearGradient(
             colors = listOf(
-                primaryColor.copy(alpha = if (isDark) 0.14f else 0.09f),
-                accentColor.copy(alpha = if (isDark) 0.04f else 0.025f),
+                primaryColor.copy(alpha = 0.055f),
                 Color.Transparent
             )
         )
     } else {
         null
     }
-    val outerBevelBrush = Brush.linearGradient(
-        colors = listOf(topLeftBorderColor, midBorderColor, bottomRightBorderColor)
-    )
-    val innerRimBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.14f else 0.54f),
-            Color.Transparent,
-            if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
-        )
-    )
 
     Box(
         modifier = modifier
@@ -177,6 +98,7 @@ fun FrostedGlassCard(
                 scaleY = pressScale
             }
             .clip(shape)
+            .background(Color.White)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -189,14 +111,6 @@ fun FrostedGlassCard(
                 }
             )
     ) {
-        // Layer 1: Crystal-clear frosted glass veil (no dark shadow plate or blurred photo box behind)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(glassVeilBrush)
-        )
-
-        // Optional selection chromatic wash
         if (selectionTintBrush != null) {
             Box(
                 modifier = Modifier
@@ -205,52 +119,13 @@ fun FrostedGlassCard(
             )
         }
 
-        // Layer 2: Top Fresnel glaze + subtle diagonal crystalline reflection sweep
+        // Crisp hairline border separating pure white cards cleanly on both pure white & ice white canvases
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .drawBehind {
-                    val topSheenAlpha = ((if (isDark) 0.10f else 0.42f) * sheenBoost).coerceAtMost(0.58f)
-                    val sweepAlpha = ((if (isDark) 0.07f else 0.24f) * sheenBoost).coerceAtMost(0.38f)
-                    val sheenHeight = (size.height * 0.26f).coerceAtMost(46.dp.toPx())
-
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = topSheenAlpha),
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = sheenHeight
-                        )
-                    )
-
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.20f to Color.White.copy(alpha = sweepAlpha),
-                                0.38f to Color.White.copy(alpha = sweepAlpha * 0.22f),
-                                0.58f to Color.Transparent,
-                                1.0f to Color.Transparent
-                            ),
-                            start = Offset(0f, 0f),
-                            end = Offset(size.width * 0.90f, size.height * 0.78f)
-                        )
-                    )
-                }
+                .border(width = borderWidth, color = borderColor, shape = shape)
         )
 
-        // Layer 3: Dual beveled Fresnel glass rim (outer directional bevel + recessed inner hairline)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .border(width = borderWidth, brush = outerBevelBrush, shape = shape)
-                .padding(1.25.dp)
-                .border(width = 0.75.dp, brush = innerRimBrush, shape = shape)
-        )
-
-        // Foreground card content
         content()
     }
 }

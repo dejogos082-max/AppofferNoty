@@ -225,7 +225,8 @@ internal object GoogleAuthCoordinator {
     suspend fun executeSignInPipeline(
         clientId: String?,
         requestCredential: suspend () -> CredentialEnvelope,
-        backend: GoogleAuthBackend
+        backend: GoogleAuthBackend,
+        isSilentAutoSignIn: Boolean = false
     ): GoogleAuthResult {
         // 1. Short-circuit if Firebase already has an active authenticated session
         backend.currentUser()?.let { existing ->
@@ -249,12 +250,16 @@ internal object GoogleAuthCoordinator {
 
         // 3. Open Credential Manager and receive credential
         val credential: CredentialEnvelope = try {
-            safeLog('I', "iniciando Credential Manager")
+            safeLog(if (isSilentAutoSignIn) 'D' else 'I', "iniciando Credential Manager")
             requestCredential()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return classifyAuthException(stage = "credential_manager", throwable = e)
+            return classifyAuthException(
+                stage = "credential_manager",
+                throwable = e,
+                isSilentAutoSignIn = isSilentAutoSignIn
+            )
         }
 
         safeLog('I', "credencial recebida (tipo=${credential.type})")
@@ -318,7 +323,11 @@ internal object GoogleAuthCoordinator {
         return idToken
     }
 
-    internal fun classifyAuthException(stage: String, throwable: Throwable): GoogleAuthResult {
+    internal fun classifyAuthException(
+        stage: String,
+        throwable: Throwable,
+        isSilentAutoSignIn: Boolean = false
+    ): GoogleAuthResult {
         val errorClass = throwable.javaClass.simpleName
         val safeMsg = sanitizeErrorMessage(throwable.message)
         val lowerMsg = safeMsg.lowercase(Locale.US)
@@ -339,7 +348,7 @@ internal object GoogleAuthCoordinator {
                     lowerMsg.contains("cannot find")
 
             if (isConfigurationOrReauthFailure) {
-                safeLog('E', "falha no estágio [$stage] ($errorClass): $safeMsg")
+                safeLog(if (isSilentAutoSignIn) 'D' else 'E', "falha no estágio [$stage] ($errorClass): $safeMsg")
                 return GoogleAuthResult.Error(
                     userMessage = "O Google recusou a autenticação deste APK (possível incompatibilidade de SHA-1/SHA-256 ou cliente OAuth no Firebase Console). Detalhe: $safeMsg",
                     stage = stage,
@@ -347,13 +356,22 @@ internal object GoogleAuthCoordinator {
                 )
             }
 
-            safeLog('W', "fluxo cancelado pelo usuário no estágio [$stage] ($errorClass): $safeMsg")
+            safeLog(if (isSilentAutoSignIn) 'D' else 'W', "fluxo cancelado pelo usuário no estágio [$stage] ($errorClass): $safeMsg")
             return GoogleAuthResult.Cancelled(
                 userMessage = "Seleção de conta Google cancelada. Toque em Entrar com Google para tentar novamente."
             )
         }
 
-        safeLog('E', "falha no estágio [$stage] ($errorClass): $safeMsg")
+        val logLevel = when {
+            isSilentAutoSignIn && (
+                throwable is NoCredentialException ||
+                    throwable is GetCredentialUnsupportedException ||
+                    throwable is GetCredentialProviderConfigurationException
+                ) -> 'D'
+            throwable is NoCredentialException -> 'W'
+            else -> 'E'
+        }
+        safeLog(logLevel, "falha no estágio [$stage] ($errorClass): $safeMsg")
 
         val userMessage = when (throwable) {
             is NoCredentialException -> {
@@ -513,7 +531,8 @@ fun attemptAutoSignIn(
                     credentialManager.getCredential(activityContext, request).credential
                 )
             },
-            backend = backend
+            backend = backend,
+            isSilentAutoSignIn = true
         )
         withContext(Dispatchers.Main.immediate) {
             when (result) {

@@ -7,6 +7,8 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.core.model.AppCheckStatusInfo
 import com.example.data.remote.LinkPhotoExtractor
+import com.example.data.repository.CloudflareR2MediaRepository
+import com.example.data.repository.OfferCutoutRepository
 import com.example.worker.DealsSyncWorker
 import com.example.worker.PromoNotificationHelper
 import com.google.firebase.Firebase
@@ -32,6 +34,12 @@ class LumeOfertasApp : Application(), Configuration.Provider {
     @Inject
     lateinit var linkPhotoExtractor: LinkPhotoExtractor
 
+    @Inject
+    lateinit var cloudflareR2MediaRepository: CloudflareR2MediaRepository
+
+    @Inject
+    lateinit var offerCutoutRepository: OfferCutoutRepository
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -40,6 +48,8 @@ class LumeOfertasApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         LinkPhotoExtractor.attachGlobal(linkPhotoExtractor)
+        CloudflareR2MediaRepository.attachGlobal(cloudflareR2MediaRepository)
+        OfferCutoutRepository.attachGlobal(offerCutoutRepository)
         initFirebaseAppCheck()
         notificationHelper.ensureChannels()
         DealsSyncWorker.schedulePeriodic(WorkManager.getInstance(this))
@@ -69,7 +79,7 @@ class LumeOfertasApp : Application(), Configuration.Provider {
                 )
             }
         }.onFailure { err ->
-            Log.w(TAG, "Firebase App Check initialization warning", err)
+            Log.d(TAG, "Firebase App Check fallback (${err.javaClass.simpleName})")
             _appCheckStatus.value = AppCheckStatusInfo(
                 providerName = "Fallback seguro (${err.javaClass.simpleName})",
                 isDebugProvider = BuildConfig.DEBUG,

@@ -499,15 +499,18 @@ private fun AdminOfferProductCard(
                     modifier = Modifier
                         .size(72.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(Color.White)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                 ) {
                     SmartOfferImage(
                         imageUrl = offer.imageUrl,
                         affiliateUrl = offer.affiliateUrl,
                         contentDescription = offer.title,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         fallbackIconSize = 24.dp,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                     if (offer.discountPercent > 0L) {
                         DiscountStamp(

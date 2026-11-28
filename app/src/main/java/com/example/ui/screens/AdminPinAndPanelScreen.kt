@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,11 +40,14 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -62,8 +69,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -104,7 +111,10 @@ import com.example.data.model.TrackedOrder
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.remote.LinkPreviewUiState
+import com.example.data.repository.MediaAssetRecord
 import com.example.data.repository.OfflineCacheStats
+import com.example.domain.imaging.BackgroundRemovalUiState
+import java.io.File
 import com.example.ui.components.CategoryPerformanceChart
 import com.example.ui.components.DailyPerformanceChart
 import com.example.ui.components.PlatformBadge
@@ -147,7 +157,7 @@ fun AdminPinGateScreen(
     onSubmitPin: (String) -> Unit,
     onClearError: () -> Unit,
     onBack: () -> Unit,
-    themeMode: LumeThemeMode = LumeThemeMode.SYSTEM,
+    themeMode: LumeThemeMode = LumeThemeMode.PURE_WHITE_MINIMAL,
     accentPreset: LumeAccentPreset = LumeAccentPreset.CORAL
 ) {
     BackHandler(onBack = onBack)
@@ -337,13 +347,17 @@ fun AdminDashboardScreen(
     offlineCacheStats: OfflineCacheStats,
     lastCacheSyncMillis: Long?,
     linkPreviewState: LinkPreviewUiState,
+    backgroundRemovalState: BackgroundRemovalUiState = BackgroundRemovalUiState.Idle,
+    isSavingOffer: Boolean = false,
     onPreviewOfferLink: (String, Boolean) -> Unit,
     onClearLinkPreview: () -> Unit,
+    onProcessBackgroundRemoval: (String, Boolean) -> Unit = { _, _ -> },
+    onClearBackgroundRemoval: () -> Unit = {},
     onSelectAnalyticsRangeDays: (Int) -> Unit,
     onRefreshRemoteConfig: () -> Unit,
     onClearOfflineCache: () -> Unit,
     onTriggerWorkerSync: () -> Unit,
-    onSaveOffer: (AffiliateOffer) -> Unit,
+    onSaveOfferWithCutout: (AffiliateOffer, File?, String, () -> Unit) -> Unit,
     onAdjustStock: (String, Long) -> Unit,
     onToggleOfferActive: (String, Boolean) -> Unit,
     onDeleteOffer: (String) -> Unit,
@@ -354,7 +368,7 @@ fun AdminDashboardScreen(
     onSaveMercadoLivreToken: (String) -> Unit,
     onLockAdmin: () -> Unit,
     onBack: () -> Unit,
-    themeMode: LumeThemeMode = LumeThemeMode.SYSTEM,
+    themeMode: LumeThemeMode = LumeThemeMode.PURE_WHITE_MINIMAL,
     accentPreset: LumeAccentPreset = LumeAccentPreset.CORAL,
     categories: List<OfferCategory> = emptyList(),
     availableCategories: List<OfferCategory> = DefaultCategorySpecs,
@@ -365,7 +379,13 @@ fun AdminDashboardScreen(
     onDuplicateOffer: (AffiliateOffer) -> Unit = {},
     onToggleOfferFlash: (AffiliateOffer) -> Unit = {},
     onPauseOutOfStockOffers: (List<AffiliateOffer>) -> Unit = {},
-    onAdvanceOrderStatus: (TrackedOrder) -> Unit = {}
+    onAdvanceOrderStatus: (TrackedOrder) -> Unit = {},
+    mediaAssets: List<MediaAssetRecord> = emptyList(),
+    isSyncingMedia: Boolean = false,
+    isR2WorkerConfigured: Boolean = false,
+    onUploadAdminAttachment: (Uri) -> Unit = {},
+    onSyncPendingMedia: () -> Unit = {},
+    onDeleteMediaAsset: (MediaAssetRecord) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -481,10 +501,10 @@ fun AdminDashboardScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                ScrollableTabRow(
+                PrimaryScrollableTabRow(
                     selectedTabIndex = selectedTab,
                     edgePadding = 12.dp,
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.56f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                 ) {
                     AdminTabs.forEachIndexed { idx, spec ->
                         Tab(
@@ -589,6 +609,12 @@ fun AdminDashboardScreen(
                         offlineCacheStats = offlineCacheStats,
                         lastCacheSyncMillis = lastCacheSyncMillis,
                         mercadoLivreToken = mercadoLivreToken,
+                        mediaAssets = mediaAssets,
+                        isSyncingMedia = isSyncingMedia,
+                        isR2WorkerConfigured = isR2WorkerConfigured,
+                        onUploadAdminAttachment = onUploadAdminAttachment,
+                        onSyncPendingMedia = onSyncPendingMedia,
+                        onDeleteMediaAsset = onDeleteMediaAsset,
                         onRefreshRemoteConfig = onRefreshRemoteConfig,
                         onClearOfflineCache = onClearOfflineCache,
                         onTriggerWorkerSync = onTriggerWorkerSync,
@@ -603,12 +629,21 @@ fun AdminDashboardScreen(
         OfferEditorDialog(
             initial = editingOffer!!,
             linkPreviewState = linkPreviewState,
+            backgroundRemovalState = backgroundRemovalState,
+            isSavingOffer = isSavingOffer,
             onPreviewLink = onPreviewOfferLink,
             onClearPreview = onClearLinkPreview,
-            onDismiss = { showOfferDialog = false },
-            onConfirm = { updated ->
-                onSaveOffer(updated)
-                showOfferDialog = false
+            onProcessBackgroundRemoval = onProcessBackgroundRemoval,
+            onClearBackgroundRemoval = onClearBackgroundRemoval,
+            onDismiss = {
+                if (!isSavingOffer) {
+                    showOfferDialog = false
+                }
+            },
+            onConfirm = { updated, confirmedCutoutFile, cutoutSourceUrl ->
+                onSaveOfferWithCutout(updated, confirmedCutoutFile, cutoutSourceUrl) {
+                    showOfferDialog = false
+                }
             },
             availableCategories = availableCategories,
             onQuickCreateCategory = { openNewCategoryDialog() },
@@ -949,6 +984,12 @@ private fun AdminSystemDiagnosticsTab(
     offlineCacheStats: OfflineCacheStats,
     lastCacheSyncMillis: Long?,
     mercadoLivreToken: String,
+    mediaAssets: List<MediaAssetRecord>,
+    isSyncingMedia: Boolean,
+    isR2WorkerConfigured: Boolean,
+    onUploadAdminAttachment: (Uri) -> Unit,
+    onSyncPendingMedia: () -> Unit,
+    onDeleteMediaAsset: (MediaAssetRecord) -> Unit,
     onRefreshRemoteConfig: () -> Unit,
     onClearOfflineCache: () -> Unit,
     onTriggerWorkerSync: () -> Unit,
@@ -958,6 +999,20 @@ private fun AdminSystemDiagnosticsTab(
     val syncFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("pt-BR")) }
     val flags = remoteConfigDiagnostics.flags
     val lastSyncText = lastCacheSyncMillis?.let { syncFormatter.format(Date(it)) } ?: "Aguardando sincronização"
+    val syncedR2Count = remember(mediaAssets) { mediaAssets.count { it.isSyncedToR2() } }
+    val pendingR2Count = remember(mediaAssets) { mediaAssets.count { !it.isSyncedToR2() } }
+
+    val imageAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onUploadAdminAttachment(uri)
+    }
+
+    val pdfAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onUploadAdminAttachment(uri)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -966,6 +1021,187 @@ private fun AdminSystemDiagnosticsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            FrostedGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_r2_storage_card"),
+                shape = MaterialTheme.shapes.large,
+                accentColor = MaterialTheme.colorScheme.primary
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.CloudUpload, null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cloudflare R2 • appoffer-media", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Bucket Privado (ENAM) • Leitura aberta / Escrita autenticada",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isR2WorkerConfigured) {
+                                    "Gateway Worker R2: Conectado"
+                                } else {
+                                    "Gateway Worker R2: Aguardando URL (R2_MEDIA_WORKER_URL / Remote Config)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isR2WorkerConfigured) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            Text(
+                                text = "${mediaAssets.size} mídia(s) registrada(s) • $syncedR2Count no R2 • $pendingR2Count em cache local",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                imageAttachmentLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isSyncingMedia,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_upload_image_r2_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Image, null, Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Enviar Imagem")
+                        }
+                        OutlinedButton(
+                            onClick = { pdfAttachmentLauncher.launch(arrayOf("application/pdf")) },
+                            enabled = !isSyncingMedia,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_upload_pdf_r2_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Description, null, Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Enviar PDF")
+                        }
+                    }
+
+                    Button(
+                        onClick = onSyncPendingMedia,
+                        enabled = !isSyncingMedia,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_sync_r2_button"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isSyncingMedia) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text("Sincronizando R2…")
+                        } else {
+                            Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Sincronizar Pendentes com Cloudflare R2")
+                        }
+                    }
+
+                    if (mediaAssets.isNotEmpty()) {
+                        Text(
+                            text = "Arquivos recentes (${mediaAssets.take(8).size} de ${mediaAssets.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            mediaAssets.take(8).forEach { asset ->
+                                val sizeKb = (asset.sizeBytes / 1024L).coerceAtLeast(1L)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${asset.folderEnum().label} • ${asset.mediaId.take(18)}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${asset.mimeType} • ${sizeKb} KB • ${if (asset.isSyncedToR2()) "Sincronizado R2" else "Cache Local"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (asset.isSyncedToR2()) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteMediaAsset(asset) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("delete_media_${asset.mediaId}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = "Remover mídia",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             FrostedGlassCard(
                 modifier = Modifier

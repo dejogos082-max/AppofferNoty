@@ -50,6 +50,7 @@ lottieCompose = "6.7.1"
 riveAndroid = "9.13.10"
 startupRuntime = "1.2.0"
 composeAdaptive = "1.0.0"
+mlkitSubjectSegmentation = "16.0.0-beta1"
 
 
 [libraries]
@@ -125,6 +126,7 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottieCompose" }
 rive-android = { group = "app.rive", name = "rive-android", version.ref = "riveAndroid" }
 androidx-startup-runtime = { group = "androidx.startup", name = "startup-runtime", version.ref = "startupRuntime" }
+mlkit-subject-segmentation = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
 
 
 [plugins]

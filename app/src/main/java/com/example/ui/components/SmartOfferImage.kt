@@ -8,9 +8,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -28,10 +30,16 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.remote.LinkPhotoExtractor
+import com.example.data.repository.CloudflareR2MediaRepository
+import com.example.data.repository.OfferCutoutRepository
+import java.io.File
 
 /**
- * Displays an offer's featured photo, automatically resolving it from [affiliateUrl]
- * whenever [imageUrl] is blank or fails to load — so offers never require a manual image URL.
+ * Displays an offer's featured photo, seamlessly supporting:
+ * 1. Private Cloudflare R2 media stored under `r2://<mediaId>` (with local cache & public controlled delivery),
+ * 2. Legacy transparent PNG cutouts stored under `cutout://<id>`,
+ * 3. Explicit `https://` image URLs, and
+ * 4. Automatic photo resolution from [affiliateUrl] whenever [imageUrl] is blank or fails to load.
  */
 @Composable
 fun SmartOfferImage(
@@ -39,20 +47,41 @@ fun SmartOfferImage(
     affiliateUrl: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
+    contentScale: ContentScale = ContentScale.Fit,
     fallbackIconSize: Dp = 30.dp
 ) {
     val context = LocalContext.current
-    val initialExplicit = remember(imageUrl) {
-        imageUrl.trim().takeIf { it.startsWith("https://") }
+    val trimmedImage = remember(imageUrl) { imageUrl.trim() }
+    val isManagedMedia = remember(trimmedImage) { OfferCutoutRepository.isCutoutUri(trimmedImage) }
+    val initialExplicit = remember(trimmedImage) {
+        trimmedImage.takeIf { it.startsWith("https://") }
     }
-    var explicitFailed by remember(imageUrl, affiliateUrl) { mutableStateOf(false) }
+
+    var mediaFile by remember(trimmedImage) {
+        mutableStateOf<File?>(
+            if (isManagedMedia) OfferCutoutRepository.peekGlobalCutoutFile(trimmedImage) else null
+        )
+    }
+    var mediaResolveDone by remember(trimmedImage) {
+        mutableStateOf(!isManagedMedia || mediaFile != null)
+    }
+    var explicitFailed by remember(trimmedImage, affiliateUrl) { mutableStateOf(false) }
     var resolvedFromLink by remember(affiliateUrl) {
         mutableStateOf(LinkPhotoExtractor.peekGlobalPhoto(affiliateUrl))
     }
-    var isResolving by remember(affiliateUrl) { mutableStateOf(false) }
+    var isResolving by remember(trimmedImage, affiliateUrl) { mutableStateOf(false) }
 
-    val needsLinkResolution = (initialExplicit == null || explicitFailed) &&
+    LaunchedEffect(trimmedImage, isManagedMedia) {
+        if (isManagedMedia && mediaFile == null) {
+            isResolving = true
+            mediaFile = OfferCutoutRepository.resolveGlobalCutoutFile(trimmedImage)
+            mediaResolveDone = true
+            isResolving = false
+        }
+    }
+
+    val mediaMissing = isManagedMedia && mediaResolveDone && mediaFile == null
+    val needsLinkResolution = ((!isManagedMedia && (initialExplicit == null || explicitFailed)) || mediaMissing) &&
         resolvedFromLink == null &&
         affiliateUrl.startsWith("https://")
 
@@ -64,56 +93,138 @@ fun SmartOfferImage(
         }
     }
 
+    val localModel = mediaFile?.takeIf { it.exists() && it.length() > 0L }
     val effectiveUrl = when {
+        localModel != null -> null
         initialExplicit != null && !explicitFailed -> initialExplicit
         resolvedFromLink != null -> resolvedFromLink
         else -> null
     }
 
-    if (effectiveUrl != null) {
+    when {
+        localModel != null -> {
+            Box(
+                modifier = modifier,
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(localModel)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                )
+            }
+        }
+
+        effectiveUrl != null -> {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(effectiveUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                onError = {
+                    if (effectiveUrl == initialExplicit && !explicitFailed) {
+                        explicitFailed = true
+                    }
+                },
+                modifier = modifier
+            )
+        }
+
+        isResolving || (isManagedMedia && !mediaResolveDone) -> {
+            val pulse = rememberInfiniteTransition(label = "smart_img_shimmer")
+            val alpha by pulse.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 0.58f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 750),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "smart_img_alpha"
+            )
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.LocalOffer,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
+                    modifier = Modifier.size(fallbackIconSize)
+                )
+            }
+        }
+
+        else -> {
+            Box(
+                modifier = modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.LocalOffer,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(fallbackIconSize)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Displays a user profile avatar stored either in private Cloudflare R2 (`r2://<mediaId>`)
+ * or as a standard Google/HTTPS photo URL.
+ */
+@Composable
+fun SmartProfileAvatarImage(
+    photoUri: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    fallbackIconSize: Dp = 30.dp
+) {
+    val context = LocalContext.current
+    val trimmed = remember(photoUri) { photoUri?.trim().orEmpty() }
+    val isR2 = remember(trimmed) { CloudflareR2MediaRepository.isR2Uri(trimmed) }
+
+    var r2File by remember(trimmed) {
+        mutableStateOf<File?>(
+            if (isR2) CloudflareR2MediaRepository.peekGlobalMediaFile(trimmed) else null
+        )
+    }
+
+    LaunchedEffect(trimmed, isR2) {
+        if (isR2 && r2File == null) {
+            r2File = CloudflareR2MediaRepository.resolveGlobalMediaFile(trimmed)
+        }
+    }
+
+    val model: Any? = when {
+        isR2 -> r2File?.takeIf { it.exists() && it.length() > 0L }
+        trimmed.startsWith("https://") -> trimmed
+        else -> null
+    }
+
+    if (model != null) {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(effectiveUrl)
+                .data(model)
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,
-            contentScale = contentScale,
-            onError = {
-                if (effectiveUrl == initialExplicit && !explicitFailed) {
-                    explicitFailed = true
-                }
-            },
+            contentScale = ContentScale.Crop,
             modifier = modifier
         )
-    } else if (isResolving) {
-        val pulse = rememberInfiniteTransition(label = "smart_img_shimmer")
-        val alpha by pulse.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 0.58f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "smart_img_alpha"
-        )
-        Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.25f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.LocalOffer,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
-                modifier = Modifier.size(fallbackIconSize)
-            )
-        }
     } else {
-        Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = Icons.Filled.LocalOffer,
+                imageVector = Icons.Filled.Person,
                 contentDescription = contentDescription,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(fallbackIconSize)

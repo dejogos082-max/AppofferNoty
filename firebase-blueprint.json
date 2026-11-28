@@ -310,6 +310,51 @@
         "userId", "memoryType", "title", "content", "category",
         "keywords", "priceReference", "reinforcements", "createdAt", "updatedAt"
       ]
+    },
+    "OfferCutout": {
+      "title": "OfferCutout",
+      "description": "Imagem PNG com transparência real gerada localmente após remoção opcional de fundo no painel administrativo (legado).",
+      "type": "object",
+      "properties": {
+        "imageBase64": { "type": "string", "description": "Conteúdo PNG com canal alfa codificado em Base64." },
+        "mimeType": { "type": "string", "enum": ["image/png"], "description": "Tipo MIME fixo da imagem transparente." },
+        "width": { "type": "integer", "description": "Largura final em pixels do PNG recortado." },
+        "height": { "type": "integer", "description": "Altura final em pixels do PNG recortado." },
+        "sourceImageUrl": { "type": "string", "description": "URL HTTPS original da foto usada como base para permitir restauração." },
+        "active": { "type": "boolean", "description": "Define se o recorte está disponível para exibição no catálogo." },
+        "createdBy": { "type": "string", "description": "UID do administrador que confirmou o recorte." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp de criação." }
+      },
+      "required": [
+        "imageBase64", "mimeType", "width", "height", "sourceImageUrl",
+        "active", "createdBy", "createdAt"
+      ]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Referência e metadados de arquivo armazenado no bucket privado Cloudflare R2 (appoffer-media). Nunca armazena bytes binários no Firestore.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "description": "Identificador único da mídia referenciado via r2://<mediaId>." },
+        "bucket": { "type": "string", "enum": ["appoffer-media"], "description": "Nome do bucket privado Cloudflare R2." },
+        "objectKey": { "type": "string", "description": "Chave/caminho virtual no R2 (ex.: products/cutouts/cut_xxx.png)." },
+        "folder": { "type": "string", "enum": ["products/cutouts", "products/photos", "profiles", "ai-media", "admin/attachments"], "description": "Pasta virtual de organização da mídia." },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"], "description": "Tipo MIME validado por assinatura binária." },
+        "sizeBytes": { "type": "integer", "description": "Tamanho do arquivo em bytes." },
+        "sha256": { "type": "string", "description": "Hash SHA-256 de integridade do arquivo." },
+        "sourceImageUrl": { "type": "string", "description": "URL HTTPS original opcional (usada para restaurar foto original em recortes)." },
+        "deliveryUrl": { "type": "string", "description": "URL controlada de entrega via Cloudflare Worker (ou vazio enquanto pendente de sincronia)." },
+        "syncStatus": { "type": "string", "enum": ["SYNCED_R2", "LOCAL_PENDING"], "description": "Estado de sincronização com o bucket privado Cloudflare R2." },
+        "active": { "type": "boolean", "description": "Indica se a mídia está ativa para entrega controlada." },
+        "ownerUid": { "type": "string", "description": "UID do usuário autenticado proprietário ou administrador." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp de criação." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp de atualização." }
+      },
+      "required": [
+        "mediaId", "bucket", "objectKey", "folder", "mimeType", "sizeBytes",
+        "sha256", "sourceImageUrl", "deliveryUrl", "syncStatus", "active",
+        "ownerUid", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -368,6 +413,14 @@
     "/mk_global_memory/{memoryId}": {
       "schema": { "$ref": "#/entities/MkGlobalMemory" },
       "description": "Memória coletiva em tempo real da MK Intelligence compartilhada entre todos os usuários."
+    },
+    "/offer_cutouts/{cutoutId}": {
+      "schema": { "$ref": "#/entities/OfferCutout" },
+      "description": "Recortes PNG legados com transparência."
+    },
+    "/media_assets/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Metadados e referências dos arquivos hospedados no bucket privado Cloudflare R2 (appoffer-media)."
     }
   }
 }

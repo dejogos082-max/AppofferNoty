@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,10 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,15 +44,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.core.designsystem.FrostedGlassCard
 import com.example.data.local.AppPreferences
 import com.example.data.model.DefaultCategorySpecs
 import com.example.data.model.OfferCategory
 import com.example.data.model.UserProfile
+import com.example.ui.components.SmartProfileAvatarImage
 import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.LumeAccentPreset
 import com.example.ui.theme.LumeThemeMode
@@ -74,11 +78,22 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
     availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     selectedInterestCategories: Set<String> = emptySet(),
-    onToggleInterestCategory: (String) -> Unit = {}
+    onToggleInterestCategory: (String) -> Unit = {},
+    isUploadingProfilePhoto: Boolean = false,
+    onUploadProfilePhoto: (Uri) -> Unit = {}
 ) {
     val flashEnabled = userProfile?.flashAlertsEnabled ?: true
     val orderEnabled = userProfile?.orderAlertsEnabled ?: true
     val promoEnabled = userProfile?.promoAlertsEnabled ?: true
+    val effectivePhotoUri = userProfile?.photoUrl?.takeIf { it.isNotBlank() } ?: userPhotoUrl
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadProfilePhoto(uri)
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -116,25 +131,58 @@ fun ProfileScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .size(64.dp)
+                                .testTag("profile_avatar_picker_button")
+                                .clickable(enabled = !isUploadingProfilePhoto) {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (!userPhotoUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = userPhotoUrl,
-                                    contentDescription = "Foto de perfil",
-                                    contentScale = ContentScale.Crop,
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SmartProfileAvatarImage(
+                                    photoUri = effectivePhotoUri,
+                                    contentDescription = "Alterar foto de perfil",
                                     modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                                if (isUploadingProfilePhoto) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.White.copy(alpha = 0.72f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(1.5.dp, Color.White)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = "Escolher foto de perfil",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -207,7 +255,7 @@ fun ProfileScreen(
             }
         }
 
-        // Customizable Night Mode & Expanded Accent Colors (harmonizes atmospheric backdrop)
+        // Exclusive White Studio Theme Finishes (3 selectable options)
         item {
             FrostedGlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -218,7 +266,15 @@ fun ProfileScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Aparência", style = MaterialTheme.typography.titleMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Tema Branco", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = appPreferences.themeMode.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -233,21 +289,22 @@ fun ProfileScreen(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Cor de destaque e atmosfera", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "Harmoniza botões, vidro e halos do fundo",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    if (appPreferences.themeMode.supportsAccentCustomization) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Cor de destaque", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Personaliza botões, abas e detalhes mantendo o fundo branco limpo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.testTag("accent_preset_grid")
-                    ) {
-                        LumeAccentPreset.entries.forEach { preset ->
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("accent_preset_grid")
+                        ) {
+                            LumeAccentPreset.entries.forEach { preset ->
                             val swatch = accentPreviewColor(preset)
                             val isWhitePreset = preset == LumeAccentPreset.WHITE
                             val selected = appPreferences.accentPreset == preset
@@ -314,6 +371,13 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                        }
+                    } else {
+                        Text(
+                            text = "Modo monocromático neutro ativo. Selecione \"Branco + Cor\" ou \"Gelo Claro\" para personalizar a cor de destaque.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

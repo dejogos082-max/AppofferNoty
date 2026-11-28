@@ -66,7 +66,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -263,7 +262,6 @@ private fun FloatingBlurBottomBar(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(30.dp)
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val supportsRealtimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val blurRadiusPx = remember(density) { with(density) { 24.dp.toPx() } }
 
@@ -271,43 +269,34 @@ private fun FloatingBlurBottomBar(
         items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     }
 
-    val glassSurfaceBase = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val tintAlpha = when {
-        supportsRealtimeBlur && isDark -> 0.48f
-        supportsRealtimeBlur && !isDark -> 0.54f
-        !supportsRealtimeBlur && isDark -> 0.86f
-        else -> 0.90f
-    }
+    val glassSurfaceBase = Color.White
+    val tintAlpha = if (supportsRealtimeBlur) 0.86f else 0.96f
 
-    val topHighlight = Color(0xFFFFFAF5).copy(alpha = if (isDark) 0.17f else 0.54f)
+    val topHighlight = Color.White.copy(alpha = 0.94f)
     val glassGradient = Brush.verticalGradient(
         colors = listOf(
             topHighlight,
             glassSurfaceBase.copy(alpha = tintAlpha),
-            glassSurfaceBase.copy(alpha = (tintAlpha + 0.09f).coerceAtMost(0.95f))
+            glassSurfaceBase.copy(alpha = (tintAlpha + 0.08f).coerceAtMost(0.98f))
         )
     )
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFFFFBF7).copy(alpha = if (isDark) 0.32f else 0.84f),
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.38f else 0.48f)
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.92f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
         )
     )
 
     val activeCapsuleBrush = Brush.verticalGradient(
         colors = listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.32f else 0.20f),
-            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.18f else 0.10f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         )
     )
     val activeCapsuleBorder = Brush.verticalGradient(
         colors = listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.58f else 0.42f),
-            Color.White.copy(alpha = if (isDark) 0.12f else 0.55f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         )
     )
 
@@ -317,10 +306,10 @@ private fun FloatingBlurBottomBar(
                 onBarPositioned(coords.positionInRoot())
             }
             .shadow(
-                elevation = 18.dp,
+                elevation = 12.dp,
                 shape = pillShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.16f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.60f else 0.24f)
+                ambientColor = Color(0xFF0F172A).copy(alpha = 0.08f),
+                spotColor = Color(0xFF0F172A).copy(alpha = 0.12f)
             )
             .clip(pillShape)
             .testTag("floating_blur_bottom_bar")

@@ -21,10 +21,18 @@ fun handleFirestoreError(
     operationType: OperationType,
     path: String?
 ): String {
+    if (exception is CancellationException) {
+        return ""
+    }
+
     val causes = generateSequence(exception) { it.cause }
     val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
+
+    if (rootError is CancellationException) {
+        return ""
+    }
 
     val currentUser = try {
         FirebaseAuth.getInstance().currentUser
@@ -47,14 +55,23 @@ fun handleFirestoreError(
         put("providerInfo", JSONArray(providerInfoList))
     }
 
+    val sanitizedError = (rootError.message ?: rootError.toString())
+        .replace(Regex("Bearer\\s+[A-Za-z0-9._\\-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
+
     val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
+        put("error", sanitizedError)
         put("operationType", operationType.value)
         put("path", path)
         put("authInfo", authInfoJson)
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    val isOfflineOrTransient = (rootError as? FirebaseFirestoreException)?.code ==
+        FirebaseFirestoreException.Code.UNAVAILABLE
+    if (isOfflineOrTransient) {
+        Log.d("FirestoreError", "Firestore offline fallback (${operationType.value} $path)")
+    } else {
+        Log.w("FirestoreError", "Firestore Error: $jsonString")
+    }
     return jsonString
 }

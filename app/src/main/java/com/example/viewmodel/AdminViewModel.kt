@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,9 +19,16 @@ import com.example.data.model.UserProfile
 import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.remote.LinkPreviewUiState
+import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.LumeFirestoreRepository
+import com.example.data.repository.MediaAssetRecord
+import com.example.data.repository.MediaFolder
+import com.example.data.repository.OfferCutoutRepository
+import com.example.domain.imaging.BackgroundRemovalUiState
+import com.example.domain.imaging.LocalBackgroundRemover
 import com.example.util.AffiliateUrlValidator
 import com.example.worker.PromoNotificationHelper
+import java.io.File
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -49,6 +57,9 @@ class AdminViewModel @Inject constructor(
     private val firestoreRepository: LumeFirestoreRepository,
     private val offersPagingRepository: OffersPagingRepository,
     private val linkPhotoExtractor: LinkPhotoExtractor,
+    private val localBackgroundRemover: LocalBackgroundRemover,
+    private val offerCutoutRepository: OfferCutoutRepository,
+    private val r2MediaRepository: CloudflareR2MediaRepository,
     private val auth: FirebaseAuth,
     private val notificationHelper: PromoNotificationHelper
 ) : ViewModel() {
@@ -71,6 +82,18 @@ class AdminViewModel @Inject constructor(
     private val _linkPreviewState = MutableStateFlow<LinkPreviewUiState>(LinkPreviewUiState.Idle)
     val linkPreviewState: StateFlow<LinkPreviewUiState> = _linkPreviewState.asStateFlow()
     private var linkPreviewJob: Job? = null
+
+    private val _backgroundRemovalState = MutableStateFlow<BackgroundRemovalUiState>(BackgroundRemovalUiState.Idle)
+    val backgroundRemovalState: StateFlow<BackgroundRemovalUiState> = _backgroundRemovalState.asStateFlow()
+    private var backgroundRemovalJob: Job? = null
+
+    private val _isSavingOffer = MutableStateFlow(false)
+    val isSavingOffer: StateFlow<Boolean> = _isSavingOffer.asStateFlow()
+
+    private val _isSyncingMedia = MutableStateFlow(false)
+    val isSyncingMedia: StateFlow<Boolean> = _isSyncingMedia.asStateFlow()
+
+    fun isR2WorkerConfigured(): Boolean = r2MediaRepository.activeWorkerBaseUrl() != null
 
     fun setAnalyticsRangeDays(days: Int) {
         _analyticsRangeDays.value = days
@@ -113,6 +136,59 @@ class AdminViewModel @Inject constructor(
     fun clearLinkPreview() {
         linkPreviewJob?.cancel()
         _linkPreviewState.value = LinkPreviewUiState.Idle
+    }
+
+    fun processOfferBackgroundRemoval(imageUrl: String, forceReprocess: Boolean = false) {
+        val trimmed = imageUrl.trim()
+        if (!AffiliateUrlValidator.isSafeHttpsUrl(trimmed)) {
+            backgroundRemovalJob?.cancel()
+            _backgroundRemovalState.value = BackgroundRemovalUiState.Idle
+            return
+        }
+
+        // Prevent duplicate work when already processing or already ready for this exact image.
+        val current = _backgroundRemovalState.value
+        if (!forceReprocess) {
+            if (current is BackgroundRemovalUiState.Processing && current.sourceUrl == trimmed) return
+            if (current is BackgroundRemovalUiState.Ready &&
+                current.sourceUrl == trimmed &&
+                current.previewFile.exists()
+            ) return
+        }
+
+        backgroundRemovalJob?.cancel()
+        backgroundRemovalJob = viewModelScope.launch {
+            _backgroundRemovalState.value = BackgroundRemovalUiState.Processing(
+                sourceUrl = trimmed,
+                progress = 0.10f,
+                stepLabel = "Iniciando recorte no aparelho…"
+            )
+            val outcome = localBackgroundRemover.removeBackgroundFromUrl(
+                imageUrl = trimmed,
+                forceReprocess = forceReprocess,
+                onProgress = { progress, label ->
+                    _backgroundRemovalState.value = BackgroundRemovalUiState.Processing(
+                        sourceUrl = trimmed,
+                        progress = progress,
+                        stepLabel = label
+                    )
+                }
+            )
+            outcome.onSuccess { ready ->
+                _backgroundRemovalState.value = ready
+            }.onFailure { err ->
+                _backgroundRemovalState.value = BackgroundRemovalUiState.Error(
+                    sourceUrl = trimmed,
+                    message = err.message
+                        ?: "Não foi possível remover o fundo desta imagem. Você pode continuar usando a imagem original."
+                )
+            }
+        }
+    }
+
+    fun clearBackgroundRemovalState() {
+        backgroundRemovalJob?.cancel()
+        _backgroundRemovalState.value = BackgroundRemovalUiState.Idle
     }
 
     private val adminActiveUid: StateFlow<String> = _isAdminUnlocked.map { unlocked ->
@@ -222,6 +298,17 @@ class AdminViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val mediaAssets: StateFlow<List<MediaAssetRecord>> = adminActiveUid
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList())
+            else r2MediaRepository.observeAllMediaAssetsAdmin(uid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val globalAnalytics: StateFlow<AnalyticsDashboardModel> = combine(
         adminActiveUid.flatMapLatest { uid ->
             if (uid.isBlank()) flowOf(emptyList<AnalyticsEvent>())
@@ -246,37 +333,90 @@ class AdminViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     fun saveOffer(offer: AffiliateOffer) {
-        viewModelScope.launch {
-            val resolvedOffer = if (
-                offer.imageUrl.isBlank() && AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl)
-            ) {
-                val extracted = runCatching { linkPhotoExtractor.extract(offer.affiliateUrl) }.getOrNull()
-                if (!extracted?.featuredImageUrl.isNullOrBlank()) {
-                    offer.copy(imageUrl = extracted!!.featuredImageUrl!!)
-                } else {
-                    offer
-                }
-            } else {
-                offer
-            }
+        saveOfferWithCutout(
+            offer = offer,
+            confirmedCutoutFile = null,
+            cutoutSourceUrl = "",
+            onCompleted = {}
+        )
+    }
 
-            val result = if (resolvedOffer.id.isBlank()) {
-                firestoreRepository.createOfferAdmin(resolvedOffer).map { Unit }
-            } else {
-                firestoreRepository.updateOfferAdmin(resolvedOffer)
-            }
-            result.onSuccess {
-                _adminFeedback.tryEmit(if (resolvedOffer.id.isBlank()) "Oferta publicada no catálogo!" else "Oferta atualizada!")
-                if (resolvedOffer.flashDeal && resolvedOffer.active) {
-                    notificationHelper.showNotification(
-                        channelId = PromoNotificationHelper.CHANNEL_FLASH_DEALS,
-                        notificationId = 4001,
-                        title = "Oferta Relâmpago Publicada!",
-                        body = "${resolvedOffer.title} (${resolvedOffer.discountPercent}% OFF) • ${resolvedOffer.platformEnum().displayName}"
+    /**
+     * Saves a new or edited product. Only persists the transparent PNG cutout to cloud
+     * and local storage when the admin explicitly confirmed using the cutout image.
+     */
+    fun saveOfferWithCutout(
+        offer: AffiliateOffer,
+        confirmedCutoutFile: File?,
+        cutoutSourceUrl: String,
+        onCompleted: () -> Unit
+    ) {
+        if (_isSavingOffer.value) return
+        viewModelScope.launch {
+            _isSavingOffer.value = true
+            try {
+                var offerToPersist = offer
+                if (confirmedCutoutFile != null) {
+                    val savedCutout = offerCutoutRepository.saveConfirmedCutout(
+                        previewPngFile = confirmedCutoutFile,
+                        sourceImageUrl = cutoutSourceUrl
                     )
+                    val cutoutUri = savedCutout.getOrElse { err ->
+                        _adminFeedback.tryEmit(
+                            err.message ?: "Não foi possível salvar a imagem sem fundo. Tente novamente ou use a original."
+                        )
+                        return@launch
+                    }
+                    offerToPersist = offer.copy(imageUrl = cutoutUri)
                 }
-            }.onFailure { err ->
-                _adminFeedback.tryEmit(err.message ?: "Erro ao salvar oferta")
+
+                val resolvedOffer = if (
+                    offerToPersist.imageUrl.isBlank() &&
+                    AffiliateUrlValidator.isSafeHttpsUrl(offerToPersist.affiliateUrl)
+                ) {
+                    val extracted = runCatching { linkPhotoExtractor.extract(offerToPersist.affiliateUrl) }.getOrNull()
+                    val extractedImage = extracted?.featuredImageUrl
+                    if (!extractedImage.isNullOrBlank()) {
+                        offerToPersist.copy(imageUrl = extractedImage)
+                    } else {
+                        offerToPersist
+                    }
+                } else {
+                    offerToPersist
+                }
+
+                val result = if (resolvedOffer.id.isBlank()) {
+                    firestoreRepository.createOfferAdmin(resolvedOffer).map { Unit }
+                } else {
+                    firestoreRepository.updateOfferAdmin(resolvedOffer)
+                }
+                result.onSuccess {
+                    _adminFeedback.tryEmit(
+                        when {
+                            confirmedCutoutFile != null && resolvedOffer.id.isBlank() ->
+                                "Produto publicado com imagem sem fundo!"
+                            confirmedCutoutFile != null ->
+                                "Produto atualizado com imagem sem fundo!"
+                            resolvedOffer.id.isBlank() ->
+                                "Oferta publicada no catálogo!"
+                            else ->
+                                "Oferta atualizada!"
+                        }
+                    )
+                    if (resolvedOffer.flashDeal && resolvedOffer.active) {
+                        notificationHelper.showNotification(
+                            channelId = PromoNotificationHelper.CHANNEL_FLASH_DEALS,
+                            notificationId = 4001,
+                            title = "Oferta Relâmpago Publicada!",
+                            body = "${resolvedOffer.title} (${resolvedOffer.discountPercent}% OFF) • ${resolvedOffer.platformEnum().displayName}"
+                        )
+                    }
+                    onCompleted()
+                }.onFailure { err ->
+                    _adminFeedback.tryEmit(err.message ?: "Erro ao salvar oferta")
+                }
+            } finally {
+                _isSavingOffer.value = false
             }
         }
     }
@@ -503,6 +643,56 @@ class AdminViewModel @Inject constructor(
             firestoreRepository.deleteCategoryAdmin(categoryId)
                 .onSuccess { _adminFeedback.tryEmit("Categoria removida da nuvem") }
                 .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao excluir categoria") }
+        }
+    }
+
+    fun uploadAdminAttachment(uri: Uri) {
+        if (_isSyncingMedia.value) return
+        viewModelScope.launch {
+            _isSyncingMedia.value = true
+            try {
+                r2MediaRepository.uploadContentUri(uri = uri, folder = MediaFolder.ADMIN_ATTACHMENTS)
+                    .onSuccess { asset ->
+                        _adminFeedback.tryEmit(
+                            if (asset.isSyncedToR2()) "Anexo enviado para o bucket privado appoffer-media (R2)!"
+                            else "Anexo salvo no cache local e aguardando sincronia com o Worker R2."
+                        )
+                    }
+                    .onFailure { err ->
+                        _adminFeedback.tryEmit(err.message ?: "Erro ao enviar anexo administrativo.")
+                    }
+            } finally {
+                _isSyncingMedia.value = false
+            }
+        }
+    }
+
+    fun syncPendingMediaUploads() {
+        if (_isSyncingMedia.value) return
+        viewModelScope.launch {
+            _isSyncingMedia.value = true
+            try {
+                r2MediaRepository.syncPendingUploads()
+                    .onSuccess { count ->
+                        _adminFeedback.tryEmit(
+                            if (count > 0) "$count arquivo(s) sincronizado(s) com Cloudflare R2!"
+                            else "Todos os arquivos locais já estão sincronizados."
+                        )
+                    }
+                    .onFailure { err ->
+                        _adminFeedback.tryEmit(err.message ?: "Não foi possível sincronizar pendentes com o R2.")
+                    }
+            } finally {
+                _isSyncingMedia.value = false
+            }
+        }
+    }
+
+    fun deleteMediaAsset(asset: MediaAssetRecord) {
+        viewModelScope.launch {
+            r2MediaRepository.deleteMediaAsset(asset)
+                .onSuccess { _adminFeedback.tryEmit("Arquivo removido do registro e do cache.") }
+                .onFailure { err -> _adminFeedback.tryEmit(err.message ?: "Erro ao remover arquivo.") }
         }
     }
 

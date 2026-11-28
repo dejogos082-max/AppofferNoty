@@ -170,7 +170,7 @@ class OffersRemoteMediator(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "RemoteMediator Firestore fetch unavailable; serving Room offline cache", e)
+            Log.d(TAG, "RemoteMediator serving Room offline cache (${e.javaClass.simpleName})")
             val hasLocalCache = database.cachedOfferDao().countNow() > 0
             onOfflineModeChanged(true)
             if (hasLocalCache) {

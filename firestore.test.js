@@ -754,5 +754,245 @@ test("MK Intelligence collective cloud memory (mk_global_memory) and personal me
   );
 });
 
+test("Offer cutouts collection (/offer_cutouts) and cutout:// URIs in offers, favorites, cart, and alerts", async () => {
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  const validCutout = {
+    imageBase64: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAE0lEQVR42mP8z8BQz0BAwMDAwAAABhAA/W6x6AAAAABJRU5ErkJggg==",
+    mimeType: "image/png",
+    width: 512,
+    height: 512,
+    sourceImageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+    active: true,
+    createdBy: ADMIN_UID,
+    createdAt: pastDate(1500),
+  };
+
+  // Non-admin and guest cannot create cutouts
+  await assertFails(
+    aliceDb.collection("offer_cutouts").doc("cut_alice_01").set({ ...validCutout, createdBy: ALICE_UID })
+  );
+  await assertFails(
+    guestDb.collection("offer_cutouts").doc("cut_guest_01").set(validCutout)
+  );
+
+  // Admin creates valid transparent PNG cutout
+  await assertSucceeds(
+    adminDb.collection("offer_cutouts").doc("cut_test_1234").set(validCutout)
+  );
+
+  // Invalid mimeType, non-https sourceImageUrl, or invalid dimensions rejected even for admin
+  await assertFails(
+    adminDb.collection("offer_cutouts").doc("cut_bad_mime").set({
+      ...validCutout,
+      mimeType: "image/jpeg",
+    })
+  );
+  await assertFails(
+    adminDb.collection("offer_cutouts").doc("cut_bad_src").set({
+      ...validCutout,
+      sourceImageUrl: "http://insecure.example.com/img.png",
+    })
+  );
+  await assertFails(
+    adminDb.collection("offer_cutouts").doc("cut_bad_dim").set({
+      ...validCutout,
+      width: 2048,
+    })
+  );
+
+  // Guests and signed-in users can read active cutouts by ID, but cannot list all cutouts
+  await assertSucceeds(guestDb.collection("offer_cutouts").doc("cut_test_1234").get());
+  await assertSucceeds(aliceDb.collection("offer_cutouts").doc("cut_test_1234").get());
+  await assertFails(guestDb.collection("offer_cutouts").get());
+  await assertFails(aliceDb.collection("offer_cutouts").get());
+  await assertSucceeds(adminDb.collection("offer_cutouts").get());
+
+  // Cutouts are immutable (update denied even for admin)
+  await assertFails(
+    adminDb.collection("offer_cutouts").doc("cut_test_1234").update({
+      active: false,
+    })
+  );
+
+  // Admin can save an offer using persistent cutout:// URI, and reject blob:/javascript:/traversal URIs
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_cutout_ok").set(
+      validOfferPayload(ADMIN_UID, { imageUrl: "cutout://cut_test_1234" })
+    )
+  );
+  await assertFails(
+    adminDb.collection("offers").doc("offer_blob_bad").set(
+      validOfferPayload(ADMIN_UID, { imageUrl: "blob:https://example.com/12345" })
+    )
+  );
+  await assertFails(
+    adminDb.collection("offers").doc("offer_traversal_bad").set(
+      validOfferPayload(ADMIN_UID, { imageUrl: "cutout://../secret" })
+    )
+  );
+
+  // Users can favorite, add to cart, and create alerts for offers with cutout:// imageUrl
+  const now = pastDate(1000);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favorites").doc("offer_cutout_ok").set({
+      offerId: "offer_cutout_ok",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      promoPrice: 849.9,
+      originalPrice: 1299.9,
+      discountPercent: 35,
+      imageUrl: "cutout://cut_test_1234",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      savedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("cart").doc("offer_cutout_ok").set({
+      offerId: "offer_cutout_ok",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      promoPrice: 849.9,
+      originalPrice: 1299.9,
+      discountPercent: 35,
+      quantity: 1,
+      imageUrl: "cutout://cut_test_1234",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      addedAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("product_alerts").doc("offer_cutout_ok").set({
+      offerId: "offer_cutout_ok",
+      title: "Fone ANC Studio Pro",
+      platform: "MERCADO_LIVRE",
+      category: "Áudio",
+      watchedPrice: 849.9,
+      originalPrice: 1299.9,
+      notifyPriceDrop: true,
+      notifyFlashDeal: true,
+      notifyLowStock: true,
+      imageUrl: "cutout://cut_test_1234",
+      affiliateUrl: "https://mercadolivre.com.br/sec/lume123",
+      createdAt: now,
+    })
+  );
+
+  // Non-admin cannot delete cutout; admin can delete cutout
+  await assertFails(aliceDb.collection("offer_cutouts").doc("cut_test_1234").delete());
+  await assertSucceeds(adminDb.collection("offer_cutouts").doc("cut_test_1234").delete());
+});
+
+test("Cloudflare R2 /media_assets metadata-only rules and r2:// URIs", async () => {
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  const validHash = "a".repeat(64);
+  const now = pastDate(1000);
+
+  const productAsset = {
+    mediaId: "cut_r2_1001",
+    bucket: "appoffer-media",
+    objectKey: "products/cutouts/cut_r2_1001.png",
+    folder: "products/cutouts",
+    mimeType: "image/png",
+    sizeBytes: 42100,
+    sha256: validHash,
+    sourceImageUrl: "https://http2.mlstatic.com/D_NQ_NP_123456.jpg",
+    deliveryUrl: "https://media.example.workers.dev/media/object/products/cutouts/cut_r2_1001.png",
+    syncStatus: "SYNCED_R2",
+    active: true,
+    ownerUid: ADMIN_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Guest cannot create media asset metadata
+  await assertFails(guestDb.collection("media_assets").doc("cut_r2_1001").set(productAsset));
+
+  // Regular user cannot create product/admin media asset
+  await assertFails(
+    aliceDb.collection("media_assets").doc("cut_r2_1001").set({
+      ...productAsset,
+      ownerUid: ALICE_UID,
+    })
+  );
+
+  // Admin can create product cutout metadata (zero binary fields allowed)
+  await assertSucceeds(adminDb.collection("media_assets").doc("cut_r2_1001").set(productAsset));
+
+  // Extra binary field (e.g., imageBase64) must be strictly rejected
+  await assertFails(
+    adminDb.collection("media_assets").doc("cut_r2_bad_bin").set({
+      ...productAsset,
+      mediaId: "cut_r2_bad_bin",
+      imageBase64: "iVBORw0KGgoAAAANSUhEUg==",
+    })
+  );
+
+  // Guest can get active media asset metadata without login
+  await assertSucceeds(guestDb.collection("media_assets").doc("cut_r2_1001").get());
+
+  // Offer can reference r2://<mediaId>
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_r2_ok").set(
+      validOfferPayload(ADMIN_UID, { imageUrl: "r2://cut_r2_1001" })
+    )
+  );
+
+  // Regular user can create & delete own profile media asset, Bob cannot delete Alice's
+  const aliceProfileAsset = {
+    mediaId: "prf_alice_01",
+    bucket: "appoffer-media",
+    objectKey: `profiles/${ALICE_UID}/prf_alice_01.jpg`,
+    folder: "profiles",
+    mimeType: "image/jpeg",
+    sizeBytes: 28500,
+    sha256: validHash,
+    sourceImageUrl: "",
+    deliveryUrl: "",
+    syncStatus: "LOCAL_PENDING",
+    active: true,
+    ownerUid: ALICE_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertSucceeds(aliceDb.collection("media_assets").doc("prf_alice_01").set(aliceProfileAsset));
+  await assertFails(bobDb.collection("media_assets").doc("prf_alice_01").delete());
+  await assertSucceeds(
+    aliceDb.collection("media_assets").doc("prf_alice_01").update({
+      syncStatus: "SYNCED_R2",
+      deliveryUrl: `https://media.example.workers.dev/media/object/profiles/${ALICE_UID}/prf_alice_01.jpg`,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("media_assets").doc("prf_alice_01").delete());
+  await assertSucceeds(adminDb.collection("media_assets").doc("cut_r2_1001").delete());
+});
+
+
 
 

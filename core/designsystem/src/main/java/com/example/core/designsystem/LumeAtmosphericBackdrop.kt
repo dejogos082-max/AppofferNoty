@@ -14,17 +14,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 /**
- * Calibrated visual posture for [LumeAtmosphericBackdrop].
+ * Calibrated white-studio visual postures for [LumeAtmosphericBackdrop].
+ * All postures stay bright and clean so white-background product photos blend naturally.
  */
 enum class AtmosphericPosture {
-    LIGHT,
-    DARK_GRAPHITE,
-    DARK_AMOLED
+    PURE_WHITE_MINIMAL,
+    PURE_WHITE_ACCENT,
+    ICE_WHITE_ELEVATED
 }
 
 /**
- * Complete chromatic recipe for the full-bleed atmospheric backdrop, dynamically paired
- * with the active accent color preset and Light / Dark Graphite / AMOLED posture.
+ * Chromatic recipe for the full-bleed white backdrop paired with the active white posture
+ * and accent color preset.
  */
 data class AtmosphericPalette(
     val baseTop: Color,
@@ -38,54 +39,50 @@ data class AtmosphericPalette(
 )
 
 /**
- * Default warm Coral & Amber palette fallback when no explicit [AtmosphericPalette] is supplied.
+ * Default crisp white palette fallback when no explicit [AtmosphericPalette] is supplied.
  */
 @Composable
 fun defaultWarmAtmosphericPalette(posture: AtmosphericPosture): AtmosphericPalette {
     val accentPrimary = MaterialTheme.colorScheme.primary
     return when (posture) {
-        AtmosphericPosture.LIGHT -> AtmosphericPalette(
-            baseTop = Color(0xFFFBF5EE),
-            baseMid = Color(0xFFF5EAE0),
-            baseBottom = Color(0xFFEFE2D5),
-            primaryHaloCore = accentPrimary.copy(alpha = 0.21f),
-            primaryHaloMid = accentPrimary.copy(alpha = 0.07f),
-            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.19f),
-            secondaryHaloMid = Color(0xFFF2B05E).copy(alpha = 0.06f),
-            bottomMistCore = Color(0xFFF39C7B).copy(alpha = 0.18f)
+        AtmosphericPosture.PURE_WHITE_MINIMAL -> AtmosphericPalette(
+            baseTop = Color(0xFFFFFFFF),
+            baseMid = Color(0xFFFFFFFF),
+            baseBottom = Color(0xFFFFFFFF),
+            primaryHaloCore = Color.Transparent,
+            primaryHaloMid = Color.Transparent,
+            secondaryHaloCore = Color.Transparent,
+            secondaryHaloMid = Color.Transparent,
+            bottomMistCore = Color.Transparent
         )
 
-        AtmosphericPosture.DARK_GRAPHITE -> AtmosphericPalette(
-            baseTop = Color(0xFF131012),
-            baseMid = Color(0xFF181316),
-            baseBottom = Color(0xFF111014),
-            primaryHaloCore = accentPrimary.copy(alpha = 0.25f),
-            primaryHaloMid = accentPrimary.copy(alpha = 0.08f),
-            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.16f),
-            secondaryHaloMid = Color(0xFFD97706).copy(alpha = 0.045f),
-            bottomMistCore = Color(0xFFE06A4B).copy(alpha = 0.17f)
+        AtmosphericPosture.PURE_WHITE_ACCENT -> AtmosphericPalette(
+            baseTop = Color(0xFFFFFFFF),
+            baseMid = Color(0xFFFFFFFF),
+            baseBottom = Color(0xFFFFFFFF),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.065f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.018f),
+            secondaryHaloCore = Color.Transparent,
+            secondaryHaloMid = Color.Transparent,
+            bottomMistCore = accentPrimary.copy(alpha = 0.035f)
         )
 
-        AtmosphericPosture.DARK_AMOLED -> AtmosphericPalette(
-            baseTop = Color(0xFF000000),
-            baseMid = Color(0xFF000000),
-            baseBottom = Color(0xFF000000),
-            primaryHaloCore = accentPrimary.copy(alpha = 0.16f),
-            primaryHaloMid = accentPrimary.copy(alpha = 0.04f),
-            secondaryHaloCore = Color(0xFFF5A623).copy(alpha = 0.10f),
-            secondaryHaloMid = Color(0xFFD97706).copy(alpha = 0.025f),
-            bottomMistCore = accentPrimary.copy(alpha = 0.13f)
+        AtmosphericPosture.ICE_WHITE_ELEVATED -> AtmosphericPalette(
+            baseTop = Color(0xFFF6F8FB),
+            baseMid = Color(0xFFF3F6FA),
+            baseBottom = Color(0xFFEFF3F8),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.055f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.015f),
+            secondaryHaloCore = Color(0xFFFFFFFF).copy(alpha = 0.55f),
+            secondaryHaloMid = Color(0xFFFFFFFF).copy(alpha = 0.18f),
+            bottomMistCore = Color(0xFFE6ECF5).copy(alpha = 0.35f)
         )
     }
 }
 
 /**
- * GPU-drawn multi-layer atmospheric backdrop tailored for sculpted frosted-glass cards
- * and the live-blurred floating bottom bar.
- *
- * Adapts smoothly to both [AtmosphericPosture] (Light, Dark Graphite, Pure AMOLED) and
- * the active [AtmosphericPalette] derived from the user's chosen accent color, shifting halo
- * focal geometry gently on tab navigation with zero infinite GPU loops.
+ * Lightweight GPU-drawn white studio backdrop optimized for pure white product photography
+ * and crisp white cards with zero dark/beige artifacts.
  */
 @Composable
 fun LumeAtmosphericBackdrop(
@@ -137,51 +134,32 @@ fun LumeAtmosphericBackdrop(
         label = "backdrop_bottom_mist"
     )
 
-    // Subtle event-driven focal shift across top-level tabs (0..3)
-    val tabSlot = activeTabIndex.coerceIn(0, 3)
-    val isAmoled = posture == AtmosphericPosture.DARK_AMOLED
-
+    val tabSlot = activeTabIndex.coerceIn(0, 4)
     val targetPrimaryX = when (tabSlot) {
         0 -> 0.86f
-        1 -> 0.22f
+        1 -> 0.24f
         2 -> 0.78f
         else -> 0.50f
     }
-    val targetPrimaryY = if (isAmoled) {
-        0.03f
-    } else {
-        when (tabSlot) {
-            0 -> 0.10f
-            1 -> 0.12f
-            2 -> 0.14f
-            else -> 0.09f
-        }
+    val targetPrimaryY = when (tabSlot) {
+        0 -> 0.06f
+        1 -> 0.08f
+        2 -> 0.07f
+        else -> 0.05f
     }
-
-    val targetSecondaryX = if (isAmoled) {
-        if (tabSlot % 2 == 0) 0.04f else 0.96f
-    } else {
-        when (tabSlot) {
-            0 -> 0.11f
-            1 -> 0.88f
-            2 -> 0.16f
-            else -> 0.18f
-        }
+    val targetSecondaryX = when (tabSlot) {
+        0 -> 0.14f
+        1 -> 0.86f
+        2 -> 0.18f
+        else -> 0.22f
     }
-    val targetSecondaryY = when (tabSlot) {
-        0 -> 0.44f
-        1 -> 0.40f
-        2 -> 0.56f
-        else -> 0.48f
-    }
-
+    val targetSecondaryY = 0.44f
     val targetBottomX = when (tabSlot) {
-        0 -> 0.74f
-        1 -> 0.28f
-        2 -> 0.62f
-        else -> 0.80f
+        0 -> 0.72f
+        1 -> 0.30f
+        2 -> 0.60f
+        else -> 0.78f
     }
-    val targetBottomY = if (isAmoled) 0.97f else 0.91f
 
     val primaryX by animateFloatAsState(
         targetValue = targetPrimaryX,
@@ -198,25 +176,11 @@ fun LumeAtmosphericBackdrop(
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_secondary_x"
     )
-    val secondaryY by animateFloatAsState(
-        targetValue = targetSecondaryY,
-        animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_secondary_y"
-    )
     val bottomX by animateFloatAsState(
         targetValue = targetBottomX,
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_bottom_x"
     )
-    val bottomY by animateFloatAsState(
-        targetValue = targetBottomY,
-        animationSpec = LumeMotionTokens.slowSpatial(),
-        label = "backdrop_bottom_y"
-    )
-
-    val primaryRadiusScale = if (isAmoled) 0.44f else 0.66f
-    val secondaryRadiusScale = if (isAmoled) 0.36f else 0.60f
-    val bottomRadiusScale = if (isAmoled) 0.40f else 0.58f
 
     Box(
         modifier = modifier
@@ -224,7 +188,6 @@ fun LumeAtmosphericBackdrop(
             .drawBehind {
                 val maxDim = size.maxDimension.coerceAtLeast(1f)
 
-                // Layer 1: Accent-matched multi-stop canvas gradient
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to baseTop,
@@ -233,50 +196,53 @@ fun LumeAtmosphericBackdrop(
                     )
                 )
 
-                // Layer 2: Upper primary diffused halo
-                val primaryCenter = Offset(size.width * primaryX, size.height * primaryY)
-                val primaryRadius = maxDim * primaryRadiusScale
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to primaryCore,
-                        0.48f to primaryMid,
-                        1f to Color.Transparent,
-                        center = primaryCenter,
-                        radius = primaryRadius
-                    ),
-                    radius = primaryRadius,
-                    center = primaryCenter
-                )
+                if (primaryCore.alpha > 0.002f) {
+                    val primaryCenter = Offset(size.width * primaryX, size.height * primaryY)
+                    val primaryRadius = maxDim * 0.52f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to primaryCore,
+                            0.48f to primaryMid,
+                            1f to Color.Transparent,
+                            center = primaryCenter,
+                            radius = primaryRadius
+                        ),
+                        radius = primaryRadius,
+                        center = primaryCenter
+                    )
+                }
 
-                // Layer 3: Mid-lateral complementary halo
-                val secondaryCenter = Offset(size.width * secondaryX, size.height * secondaryY)
-                val secondaryRadius = maxDim * secondaryRadiusScale
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to secondaryCore,
-                        0.46f to secondaryMid,
-                        1f to Color.Transparent,
-                        center = secondaryCenter,
-                        radius = secondaryRadius
-                    ),
-                    radius = secondaryRadius,
-                    center = secondaryCenter
-                )
+                if (secondaryCore.alpha > 0.002f) {
+                    val secondaryCenter = Offset(size.width * secondaryX, size.height * targetSecondaryY)
+                    val secondaryRadius = maxDim * 0.46f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to secondaryCore,
+                            0.46f to secondaryMid,
+                            1f to Color.Transparent,
+                            center = secondaryCenter,
+                            radius = secondaryRadius
+                        ),
+                        radius = secondaryRadius,
+                        center = secondaryCenter
+                    )
+                }
 
-                // Layer 4: Lower atmospheric mist feeding the live-blurred bottom bar
-                val bottomCenter = Offset(size.width * bottomX, size.height * bottomY)
-                val bottomRadius = maxDim * bottomRadiusScale
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to bottomMistCore,
-                        0.55f to bottomMistCore.copy(alpha = bottomMistCore.alpha * 0.28f),
-                        1f to Color.Transparent,
-                        center = bottomCenter,
-                        radius = bottomRadius
-                    ),
-                    radius = bottomRadius,
-                    center = bottomCenter
-                )
+                if (bottomMistCore.alpha > 0.002f) {
+                    val bottomCenter = Offset(size.width * bottomX, size.height * 0.94f)
+                    val bottomRadius = maxDim * 0.44f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to bottomMistCore,
+                            0.55f to bottomMistCore.copy(alpha = bottomMistCore.alpha * 0.25f),
+                            1f to Color.Transparent,
+                            center = bottomCenter,
+                            radius = bottomRadius
+                        ),
+                        radius = bottomRadius,
+                        center = bottomCenter
+                    )
+                }
             }
     )
 }
