@@ -59,7 +59,13 @@ import com.example.domain.intelligence.MkIntelligenceIntentParser
 import com.example.domain.intelligence.MkIntelligenceUiState
 import com.example.domain.intelligence.MkIntentPriority
 import com.example.domain.intelligence.MkKnowledgePackTier
+import com.example.domain.intelligence.MkLocalModelId
+import com.example.domain.intelligence.MkLocalModelManager
+import com.example.domain.intelligence.MkLocalToolOrchestrator
+import com.example.domain.intelligence.MkPerformanceProfile
+import com.example.domain.intelligence.MkReasoningDisplayMode
 import com.example.domain.intelligence.MkSourceMode
+import com.example.domain.intelligence.MkThinkingStep
 import com.example.domain.usecases.AnalyzePriceHistoryUseCase
 import com.example.domain.usecases.BuildSearchSuggestionsUseCase
 import com.example.domain.usecases.EvaluateTargetPriceAlertsUseCase
@@ -157,6 +163,8 @@ class MainAppViewModel @Inject constructor(
     private val offersPagingRepository: OffersPagingRepository,
     private val offlineCacheRepository: OfflineCacheRepository,
     private val mkMemoryRepository: MkMemoryRepository,
+    private val mkLocalModelManager: MkLocalModelManager,
+    private val mkLocalToolOrchestrator: MkLocalToolOrchestrator,
     private val themePreferencesRepository: ThemePreferencesRepository,
     private val remoteConfigRepository: RemoteConfigRepository,
     private val parseOfferDeepLink: ParseOfferDeepLinkUseCase,
@@ -297,6 +305,18 @@ class MainAppViewModel @Inject constructor(
         viewModelScope.launch {
             mkMemoryRepository.knowledgePackStatus.collect { packStatus ->
                 _mkIntelligenceState.update { it.copy(knowledgePackStatus = packStatus) }
+            }
+        }
+        viewModelScope.launch {
+            mkLocalModelManager.status.collect { modelStatus ->
+                _mkIntelligenceState.update {
+                    it.copy(
+                        localModelStatus = modelStatus.copy(
+                            exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
+                        ),
+                        isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
+                    )
+                }
             }
         }
         loadMercadoLivreCategories()
@@ -1107,10 +1127,102 @@ class MainAppViewModel @Inject constructor(
         _snackbarMessages.tryEmit("Verificação de ofertas relâmpago e pedidos agendada via WorkManager")
     }
 
-    // --- MK Intelligence Deep Thinking, Quick Chips & Unlimited Memory Actions ---
+    // --- MK Intelligence Deep Thinking, Local LiteRT-LM Model & Unlimited Memory Actions ---
+
+    private var activeMkGenerationJob: kotlinx.coroutines.Job? = null
 
     fun selectMkSourceMode(mode: MkSourceMode) {
         _mkIntelligenceState.update { it.copy(sourceMode = mode) }
+    }
+
+    fun selectMkReasoningDisplayMode(mode: MkReasoningDisplayMode) {
+        _mkIntelligenceState.update { it.copy(reasoningDisplayMode = mode) }
+    }
+
+    fun selectMkLocalModel(model: MkLocalModelId) {
+        mkLocalModelManager.selectModel(model)
+    }
+
+    fun downloadMkLocalModel(model: MkLocalModelId) {
+        mkLocalModelManager.downloadModel(model)
+    }
+
+    fun cancelMkLocalModelDownload() {
+        mkLocalModelManager.cancelModelDownload()
+    }
+
+    fun deleteMkLocalModel(model: MkLocalModelId) {
+        mkLocalModelManager.deleteInstalledModel(model)
+    }
+
+    fun selectMkPerformanceProfile(profile: MkPerformanceProfile) {
+        mkLocalModelManager.selectPerformanceProfile(profile)
+    }
+
+    fun releaseMkLocalModelMemory() {
+        mkLocalModelManager.releaseMemory()
+        _snackbarMessages.tryEmit("Memória RAM do modelo local liberada.")
+    }
+
+    fun cancelMkActiveGeneration() {
+        mkLocalModelManager.cancelActiveGeneration()
+        activeMkGenerationJob?.cancel()
+        activeMkGenerationJob = null
+        _mkIntelligenceState.update { state ->
+            val updatedMessages = state.messages.map { msg ->
+                if (msg.isStreaming) {
+                    msg.copy(
+                        text = if (msg.text.isBlank()) "Geração interrompida pelo usuário." else "${msg.text} [geração interrompida]",
+                        isStreaming = false
+                    )
+                } else {
+                    msg
+                }
+            }
+            state.copy(
+                messages = updatedMessages,
+                isAnalyzing = false,
+                isStreamingResponse = false,
+                currentThinkingLabel = "",
+                activeThinkingSteps = emptyList(),
+                activeExecutedTools = emptyList()
+            )
+        }
+    }
+
+    fun submitMkMessageFeedback(messageId: String, isPositive: Boolean) {
+        val currentMessages = _mkIntelligenceState.value.messages
+        val targetIndex = currentMessages.indexOfFirst { it.id == messageId }
+        if (targetIndex < 0) return
+        val targetMsg = currentMessages[targetIndex]
+        val previousUserPrompt = currentMessages.take(targetIndex).lastOrNull { it.isUser }?.text.orEmpty()
+        val relatedCategory = targetMsg.recommendations.firstOrNull()?.offer?.category.orEmpty()
+
+        mkMemoryRepository.recordResponseFeedback(
+            userPrompt = previousUserPrompt,
+            assistantResponse = targetMsg.text,
+            isPositive = isPositive,
+            relatedCategory = relatedCategory
+        )
+
+        val feedbackCode = if (isPositive) 1 else -1
+        _mkIntelligenceState.update { state ->
+            state.copy(
+                messages = state.messages.map { msg ->
+                    if (msg.id == messageId) msg.copy(userFeedback = feedbackCode) else msg
+                },
+                localModelStatus = state.localModelStatus.copy(
+                    exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
+                )
+            )
+        }
+        _snackbarMessages.tryEmit(
+            if (isPositive) {
+                "Feedback registrado! A MK reforçou esse conhecimento na memória local."
+            } else {
+                "Feedback registrado! Envie no chat como prefere para a MK corrigir na memória."
+            }
+        )
     }
 
     fun toggleMkQuickFilterChip(chipId: String) {
@@ -1132,9 +1244,21 @@ class MainAppViewModel @Inject constructor(
 
     fun teachMkPreference(instruction: String) {
         viewModelScope.launch {
-            mkMemoryRepository.teachCustomPreference(instruction)
-                .onSuccess {
-                    _snackbarMessages.tryEmit("Preferência salva na memória da MK Intelligence.")
+            mkMemoryRepository.teachOrCorrectWithContradictionCheck(
+                rawInstruction = instruction,
+                isExplicitCorrection = false
+            )
+                .onSuccess { (_, conflictNote) ->
+                    _mkIntelligenceState.update { s ->
+                        s.copy(
+                            localModelStatus = s.localModelStatus.copy(
+                                exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
+                            )
+                        )
+                    }
+                    _snackbarMessages.tryEmit(
+                        conflictNote ?: "Conhecimento salvo na memória local da MK Intelligence."
+                    )
                 }
                 .onFailure { err ->
                     _snackbarMessages.tryEmit(err.message ?: "Não foi possível salvar a preferência.")
@@ -1185,9 +1309,12 @@ class MainAppViewModel @Inject constructor(
     }
 
     fun resetMkConversation() {
+        cancelMkActiveGeneration()
+        mkLocalModelManager.resetConversationSession()
         _mkIntelligenceState.update { current ->
             createInitialMkState().copy(
                 sourceMode = current.sourceMode,
+                reasoningDisplayMode = current.reasoningDisplayMode,
                 telemetry = MetricsNativeBridge.getTelemetrySnapshot(),
                 topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(
                     MetricsNativeBridge.getTelemetrySnapshot().topCategoryHash
@@ -1195,7 +1322,9 @@ class MainAppViewModel @Inject constructor(
                 globalMemories = current.globalMemories,
                 personalMemories = current.personalMemories,
                 totalMemoryCount = current.totalMemoryCount,
-                knowledgePackStatus = current.knowledgePackStatus
+                knowledgePackStatus = current.knowledgePackStatus,
+                localModelStatus = current.localModelStatus,
+                isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
             )
         }
     }
@@ -1220,12 +1349,23 @@ class MainAppViewModel @Inject constructor(
         val clean = rawQuery.trim()
         if (clean.isBlank()) return
 
+        activeMkGenerationJob?.cancel()
+
         val now = System.currentTimeMillis()
         val userMessage = MkChatMessage(
             id = "u_${now}_${clean.hashCode()}",
             isUser = true,
             text = clean,
             timestampMillis = now
+        )
+        val streamingAiId = "ai_${now + 1}_${clean.hashCode()}"
+        val placeholderAiMessage = MkChatMessage(
+            id = streamingAiId,
+            isUser = false,
+            text = "",
+            timestampMillis = now + 1,
+            isStreaming = true,
+            modelBackendLabel = _mkIntelligenceState.value.localModelStatus.activeBackend
         )
 
         val currentSourceMode = _mkIntelligenceState.value.sourceMode
@@ -1235,17 +1375,21 @@ class MainAppViewModel @Inject constructor(
             currentSourceMode
         }
 
+        val previousHistory = _mkIntelligenceState.value.messages
         _mkIntelligenceState.update { state ->
             state.copy(
                 sourceMode = effectiveSourceMode,
-                messages = state.messages + userMessage,
+                messages = state.messages + userMessage + placeholderAiMessage,
                 isAnalyzing = true,
-                currentThinkingLabel = "Entendendo o que você procura…",
-                activeThinkingSteps = emptyList()
+                isStreamingResponse = true,
+                currentThinkingLabel = "Interpretando sua mensagem no dispositivo…",
+                activeThinkingSteps = emptyList(),
+                activeExecutedTools = emptyList(),
+                isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
             )
         }
 
-        viewModelScope.launch {
+        activeMkGenerationJob = viewModelScope.launch {
             val categoryNames = availableCategories.value.map { it.name }
             val preParsed = MkIntelligenceIntentParser.parse(
                 rawQuery = clean,
@@ -1253,7 +1397,6 @@ class MainAppViewModel @Inject constructor(
                 previousIntent = _mkIntelligenceState.value.lastParsedIntent
             )
 
-            // Capture AI query event into native engine silently
             recordNativeEvent(
                 type = NativeInteractionEventType.AI_QUERY,
                 category = preParsed.detectedCategory.orEmpty(),
@@ -1265,8 +1408,9 @@ class MainAppViewModel @Inject constructor(
                 ?.takeIf { it.isNotEmpty() }
                 ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
 
+            val isOfflineNow = mkLocalModelManager.isDeviceCurrentlyOffline()
             val liveMlItems: List<LiveMercadoLivreItem> =
-                if (effectiveSourceMode == MkSourceMode.ALL_SOURCES || effectiveSourceMode == MkSourceMode.CATALOG_PLUS_ML) {
+                if (!isOfflineNow && (effectiveSourceMode == MkSourceMode.ALL_SOURCES || effectiveSourceMode == MkSourceMode.CATALOG_PLUS_ML)) {
                     val mlQuery = MkIntelligenceEngine.buildMercadoLivreSearchTerm(preParsed)
                     mercadoLivreRepository.searchOffers(query = mlQuery, categoryId = null)
                         .getOrElse {
@@ -1276,62 +1420,106 @@ class MainAppViewModel @Inject constructor(
                     emptyList()
                 }
 
-            val favCats = favorites.value.map { it.category }.filter { it.isNotBlank() }.toSet()
+            val favAsOffers = favorites.value.map { fav ->
+                AffiliateOffer(
+                    id = fav.offerId,
+                    title = fav.title,
+                    platform = fav.platform,
+                    category = fav.category,
+                    promoPrice = fav.promoPrice,
+                    originalPrice = fav.originalPrice,
+                    discountPercent = fav.discountPercent,
+                    imageUrl = fav.imageUrl,
+                    affiliateUrl = fav.affiliateUrl
+                )
+            }
+
             val currentState = _mkIntelligenceState.value
-            val batch = MkIntelligenceEngine.recommendWithThinking(
+            val outcome = mkLocalToolOrchestrator.orchestrateTurn(
                 rawQuery = clean,
                 catalogOffers = catalogOffers,
                 liveMercadoLivreItems = liveMlItems,
                 sourceMode = effectiveSourceMode,
-                favoriteCategories = favCats,
+                favoriteOffers = favAsOffers,
                 interestCategories = selectedInterestCategories.value,
-                availableCategoryNames = categoryNames,
+                availableCategories = availableCategories.value,
+                userProfile = userProfile.value,
+                previousMessages = previousHistory,
                 previousIntent = currentState.lastParsedIntent,
                 globalMemories = currentState.globalMemories,
                 personalMemories = currentState.personalMemories,
-                localVectorPackPath = mkMemoryRepository.activeKnowledgePackPathOrNull(),
-                maxResults = 5,
-                onThinkingUpdate = { label, steps ->
+                onThinkingUpdate = { label, steps, tools ->
                     _mkIntelligenceState.update { s ->
                         s.copy(
                             currentThinkingLabel = label,
-                            activeThinkingSteps = steps
+                            activeThinkingSteps = steps,
+                            activeExecutedTools = tools
+                        )
+                    }
+                },
+                onPartialTokenStream = { partialText ->
+                    _mkIntelligenceState.update { s ->
+                        s.copy(
+                            messages = s.messages.map { msg ->
+                                if (msg.id == streamingAiId) {
+                                    msg.copy(
+                                        text = partialText,
+                                        isStreaming = true,
+                                        executedTools = s.activeExecutedTools,
+                                        thinkingSteps = s.activeThinkingSteps
+                                    )
+                                } else {
+                                    msg
+                                }
+                            }
                         )
                     }
                 }
             )
 
-            // Continuously learn from every query & top verified recommendation (local + real-time cloud)
-            mkMemoryRepository.recordLearningFromSearch(
-                intent = batch.parsedIntent,
-                topOffer = batch.rankedProducts.firstOrNull()?.offer
-            )
+            // Continuously learn from verified offer recommendations (local Room + optional Firebase sync)
+            if (outcome.recommendations.isNotEmpty()) {
+                mkMemoryRepository.recordLearningFromSearch(
+                    intent = outcome.parsedIntent,
+                    topOffer = outcome.recommendations.firstOrNull()?.offer
+                )
+            }
 
             val snapshot = MetricsNativeBridge.getTelemetrySnapshot()
-            val aiMessage = MkChatMessage(
-                id = "ai_${System.currentTimeMillis()}_${clean.hashCode()}",
+            val finalAiMessage = MkChatMessage(
+                id = streamingAiId,
                 isUser = false,
-                text = batch.assistantSummary,
-                intentSummary = batch.intentSummaryLine,
-                recommendations = batch.rankedProducts,
-                followUpPrompts = batch.followUpPrompts,
-                thinkingSteps = batch.thinkingSteps,
-                thinkingDurationMillis = batch.thinkingDurationMillis,
-                memoryHighlightsCount = batch.memoryHighlightsCount,
-                usedLiveMercadoLivre = batch.usedLiveMercadoLivre,
-                computeTimeMicros = batch.computeTimeMicros,
-                usedNativeCxx = batch.usedNativeCxx
+                text = outcome.finalResponseText,
+                intentSummary = outcome.intentSummaryLine,
+                recommendations = outcome.recommendations,
+                followUpPrompts = outcome.followUpPrompts,
+                thinkingSteps = outcome.thinkingSteps,
+                executedTools = outcome.executedTools,
+                thinkingDurationMillis = outcome.thinkingDurationMillis,
+                memoryHighlightsCount = outcome.memoryHighlightsCount,
+                usedLiveMercadoLivre = outcome.usedLiveMercadoLivre,
+                computeTimeMicros = outcome.computeTimeMicros,
+                usedNativeCxx = outcome.usedNativeCxx,
+                isStreaming = false,
+                modelBackendLabel = outcome.modelBackendLabel,
+                tokensPerSecond = outcome.tokensPerSecond,
+                contradictionResolvedNote = outcome.contradictionResolvedNote
             )
 
             _mkIntelligenceState.update { state ->
                 state.copy(
-                    messages = state.messages + aiMessage,
+                    messages = state.messages.map { msg ->
+                        if (msg.id == streamingAiId) finalAiMessage else msg
+                    },
                     isAnalyzing = false,
+                    isStreamingResponse = false,
                     currentThinkingLabel = "",
                     activeThinkingSteps = emptyList(),
+                    activeExecutedTools = emptyList(),
                     telemetry = snapshot,
                     topLearnedCategoryName = MetricsNativeBridge.resolveCategoryName(snapshot.topCategoryHash),
-                    lastParsedIntent = batch.parsedIntent
+                    lastParsedIntent = outcome.parsedIntent,
+                    isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
                 )
             }
         }
@@ -1367,15 +1555,21 @@ class MainAppViewModel @Inject constructor(
                 MkChatMessage(
                     id = "mk_welcome",
                     isUser = false,
-                    text = "Olá! Sou a MK Intelligence. Me conte o que você procura ou toque em um filtro rápido acima — eu penso em cada detalhe para encontrar as melhores ofertas para você.",
+                    text = buildString {
+                        appendLine("Olá! Sou a **MK Intelligence**, sua inteligência local e autônoma aqui no FrontMK Offers.")
+                        appendLine("• Busca e comparativo: encontro as melhores promoções reais e comparo produtos lado a lado.")
+                        appendLine("• Memória inteligente: aprendo com suas preferências e funciono direto no seu aparelho, mesmo sem internet.")
+                        append("O que você está procurando economizar ou comparar hoje?")
+                    },
                     intentSummary = null,
                     followUpPrompts = listOf(
                         "Quero o melhor notebook com a melhor promoção",
                         "Celular custo-benefício até R$ 2.000",
-                        "Maior desconto em fones agora",
-                        "Ofertas relâmpago imperdíveis hoje"
+                        "Estou procurando algo para presentear alguém.",
+                        "Me ensine algo sobre tecnologia."
                     ),
-                    usedNativeCxx = MetricsNativeBridge.isNativeCxxActive
+                    usedNativeCxx = MetricsNativeBridge.isNativeCxxActive,
+                    modelBackendLabel = "Motor Neural Local • Pronto Offline"
                 )
             ),
             telemetry = snap,

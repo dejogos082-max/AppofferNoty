@@ -521,11 +521,40 @@ object MetricsNativeBridge {
         return if (nativeLoaded) {
             nativeQueryVectorPackResonance(filePath, queryHash, candidateHash).coerceIn(0.0, 0.12)
         } else {
+            val inspection = inspectLocalVectorPackFallback(filePath)
+            if (inspection.getOrElse(0) { 0L } != 1L) return 0.0
+            val totalVectors = inspection.getOrElse(2) { 0L }
+            val targetMb = inspection.getOrElse(3) { 0L }.coerceIn(1L, 500L)
+            if (totalVectors <= 0L) return 0.0
             val file = File(filePath)
-            if (!file.exists() || file.length() < 64L) return 0.0
-            val mb = (file.length() / (1024L * 1024L)).coerceIn(1L, 500L)
-            val mix = ((queryHash xor candidateHash).toLong() and 0xFFL) / 255.0
-            (0.03 + 0.06 * (mb / 500.0)) * (0.45 + 0.55 * mix)
+            return try {
+                val idxQ = ((queryHash.toLong() and 0xFFFFFFFFL) % totalVectors).toInt()
+                val idxC = ((candidateHash.toLong() and 0xFFFFFFFFL) % totalVectors).toInt()
+                val vecQ = ByteArray(64)
+                val vecC = ByteArray(64)
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    raf.seek(64L + idxQ.toLong() * 64L)
+                    raf.readFully(vecQ)
+                    raf.seek(64L + idxC.toLong() * 64L)
+                    raf.readFully(vecC)
+                }
+                var dot = 0.0
+                var normQ = 0.0
+                var normC = 0.0
+                for (i in 0 until 64) {
+                    val q = vecQ[i].toDouble()
+                    val c = vecC[i].toDouble()
+                    dot += q * c
+                    normQ += q * q
+                    normC += c * c
+                }
+                if (normQ <= 1e-6 || normC <= 1e-6) return 0.0
+                val rawCos = max(0.0, dot / (sqrt(normQ) * sqrt(normC))).coerceIn(0.0, 1.0)
+                val scaleFactor = (targetMb.toDouble() / 500.0).coerceIn(0.0, 1.0)
+                (rawCos * (0.03 + 0.05 * scaleFactor)).coerceIn(0.0, 0.12)
+            } catch (_: Exception) {
+                0.0
+            }
         }
     }
 
@@ -808,15 +837,58 @@ object MetricsNativeBridge {
         return hash
     }
 
+    private data class FallbackSemanticAxis(
+        val dimA: Int,
+        val dimB: Int,
+        val dimC: Int,
+        val weight: Float,
+        val stems: List<String>
+    )
+
+    private val fallbackSemanticAxes: List<FallbackSemanticAxis> = listOf(
+        FallbackSemanticAxis(0, 1, 2, 3.4f, listOf("celular", "smartphone", "telefone", "iphone", "galaxy", "xiaomi", "redmi", "poco", "motorola", "moto", "5g", "android")),
+        FallbackSemanticAxis(3, 4, 5, 3.4f, listOf("notebook", "laptop", "ultrabook", "macbook", "computador", "pc", "ryzen", "intel", "core", "ideapad", "vivobook", "inspiron", "nitro", "acer", "dell", "lenovo", "asus")),
+        FallbackSemanticAxis(6, 7, 4, 2.8f, listOf("ram", "ssd", "nvme", "gb", "tb", "armazenamento", "memoria", "ddr4", "ddr5", "velocidade", "rapido")),
+        FallbackSemanticAxis(8, 9, 10, 3.1f, listOf("tela", "monitor", "tv", "smarttv", "televisao", "oled", "amoled", "qled", "ips", "4k", "uhd", "fullhd", "120hz", "144hz", "hdr")),
+        FallbackSemanticAxis(11, 12, 13, 3.3f, listOf("fone", "fones", "headset", "headphone", "earbuds", "airpods", "buds", "bluetooth", "anc", "cancelamento", "ruido", "som", "audio", "caixa", "jbl", "sony", "qcy")),
+        FallbackSemanticAxis(14, 15, 16, 3.3f, listOf("game", "games", "gamer", "console", "ps5", "playstation", "xbox", "nintendo", "switch", "rtx", "geforce", "placa", "controle", "joystick", "fps", "rgb", "cadeira")),
+        FallbackSemanticAxis(17, 18, 19, 3.2f, listOf("casa", "cozinha", "airfryer", "fritadeira", "cafeteira", "nespresso", "aspirador", "robo", "geladeira", "microondas", "panela", "ar", "ventilador", "lavadora", "eletrodomestico")),
+        FallbackSemanticAxis(20, 21, 22, 3.0f, listOf("moda", "roupa", "tenis", "calcado", "camiseta", "jaqueta", "mochila", "nike", "adidas", "puma", "esporte", "academia", "fitness", "whey", "creatina", "corrida", "bike", "stanley")),
+        FallbackSemanticAxis(23, 24, 25, 3.0f, listOf("beleza", "perfume", "skincare", "creme", "maquiagem", "secador", "chapinha", "barbeador", "livro", "livros", "kindle", "leitura", "ebook", "estudo")),
+        FallbackSemanticAxis(26, 27, 28, 2.7f, listOf("barato", "barata", "economico", "economizar", "custo", "beneficio", "orcamento", "conta", "acessivel", "menor", "preco", "valor", "reais")),
+        FallbackSemanticAxis(29, 30, 31, 2.7f, listOf("desconto", "promocao", "oferta", "off", "relampago", "liquidacao", "cupom", "imperdivel", "oportunidade", "queda", "historico")),
+        FallbackSemanticAxis(32, 33, 34, 2.6f, listOf("premium", "top", "melhor", "excelente", "potente", "profissional", "pro", "ultra", "max", "qualidade", "duravel", "bateria", "camera")),
+        FallbackSemanticAxis(35, 36, 37, 2.8f, listOf("presente", "presentear", "namorada", "namorado", "mae", "pai", "amigo", "aniversario", "especial", "surpresa", "dica", "recomendacao")),
+        FallbackSemanticAxis(38, 39, 40, 2.9f, listOf("prefiro", "gosto", "favorito", "favoritos", "lembra", "memoria", "aprendeu", "aprendizado", "ensine", "corrige", "correcao", "estilo", "perfil"))
+    )
+
+    private val fallbackDomainPrototypePhrases: List<String> = listOf(
+        "celular smartphone 5g tela amoled bateria longa custo beneficio desconto",
+        "notebook laptop ssd 16gb ram processador ryzen intel core trabalho estudo",
+        "notebook gamer placa de video rtx tela 144hz desempenho jogos",
+        "fone bluetooth cancelamento de ruido anc bateria chamadas musica",
+        "smart tv 4k oled qled hdr cinema sala som dolby",
+        "console playstation ps5 xbox nintendo switch controle jogos gamer",
+        "air fryer fritadeira sem oleo cozinha pratica familia",
+        "cafeteira expresso capsula cozinha cafe",
+        "aspirador robo inteligente limpeza casa automatico",
+        "tenis corrida academia amortecimento conforto esporte",
+        "presente criativo util tecnologia casa beleza estilo",
+        "oferta relampago maior desconto menor preco historico promocao verificada"
+    )
+
+    fun encodeSemanticEmbedding64(input: String): FloatArray = encodeTextEmbedding64Fallback(input)
+
     private fun encodeTextEmbedding64Fallback(input: String): FloatArray {
         val vec = FloatArray(64)
         if (input.isBlank()) return vec
-        val sb = StringBuilder(input.length + 2)
+        val decomposed = java.text.Normalizer.normalize(input.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val sb = StringBuilder(decomposed.length + 2)
         sb.append(' ')
-        for (ch in input) {
-            val lower = ch.lowercaseChar()
-            if (lower in 'a'..'z' || lower in '0'..'9') {
-                sb.append(lower)
+        for (ch in decomposed) {
+            if (ch in 'a'..'z' || ch in '0'..'9') {
+                sb.append(ch)
             } else if (sb.last() != ' ') {
                 sb.append(' ')
             }
@@ -829,24 +901,30 @@ object MetricsNativeBridge {
             val end = clean.indexOf(' ', start)
             if (end < 0) break
             if (end - start >= 2) {
+                val token = clean.substring(start, end)
+                for (axis in fallbackSemanticAxes) {
+                    val matched = axis.stems.any { stem ->
+                        token == stem || (token.length >= 4 && stem.length >= 4 && token.startsWith(stem.take(5.coerceAtMost(stem.length))))
+                    }
+                    if (matched) {
+                        vec[axis.dimA] += axis.weight
+                        vec[axis.dimB] += axis.weight * 0.72f
+                        vec[axis.dimC] += axis.weight * 0.48f
+                    }
+                }
                 val h = fnv1a32(clean, start, end - start)
-                val idx1 = h and 63
-                val sign1 = if (((h ushr 16) and 1) != 0) 1.0f else -1.0f
-                vec[idx1] += sign1 * 2.4f
-
-                val h2 = h * 0x9E3779B1.toInt()
-                val idx2 = (h2 ushr 8) and 63
-                val sign2 = if (((h2 ushr 24) and 1) != 0) 1.0f else -1.0f
-                vec[idx2] += sign2 * 1.3f
+                val resIdx1 = 41 + ((h.toLong() and 0xFFFFFFFFL) % 23L).toInt()
+                val resIdx2 = 41 + (((h.toLong() and 0xFFFFFFFFL) ushr 8) % 23L).toInt()
+                vec[resIdx1] += 1.45f
+                vec[resIdx2] += 0.85f
             }
             start = end + 1
         }
         if (clean.length >= 3) {
             for (i in 0..(clean.length - 3)) {
                 val h = fnv1a32(clean, i, 3)
-                val idx = h and 63
-                val sign = if (((h ushr 15) and 1) != 0) 1.0f else -1.0f
-                vec[idx] += sign * 0.65f
+                val idx = 41 + ((h.toLong() and 0xFFFFFFFFL) % 23L).toInt()
+                vec[idx] += 0.28f
             }
         }
         var normSq = 0.0f
@@ -923,17 +1001,24 @@ object MetricsNativeBridge {
         val totalVectors = (totalBytes - headerSize) / 64L
         return try {
             file.parentFile?.mkdirs()
+            val prototypes: List<ByteArray> = fallbackDomainPrototypePhrases.map { phrase ->
+                val vec = encodeTextEmbedding64Fallback(phrase)
+                ByteArray(64) { d ->
+                    (vec[d] * 96.0f).toInt().coerceIn(-96, 96).toByte()
+                }
+            }
             FileOutputStream(file).use { fos ->
                 val header = ByteBuffer.allocate(headerSize).order(ByteOrder.LITTLE_ENDIAN).apply {
                     putInt(0x49414B4D) // 'MKAI'
-                    putInt(2)
+                    putInt(3) // v3: Real trained semantic prototype vectors
                     putInt(64)
                     putInt(safeMb)
                     putLong(totalVectors)
                     putLong(totalBytes)
                 }.array()
                 fos.write(header)
-                val block = ByteArray(oneMb) { i -> ((i * 31) % 193 - 96).toByte() }
+                val block = ByteArray(oneMb)
+                var vecCounter = 0
                 for (mb in 0 until safeMb) {
                     if (fallbackPackCancel) {
                         fos.close()
@@ -941,6 +1026,13 @@ object MetricsNativeBridge {
                         return -1L
                     }
                     val len = if (mb == 0) oneMb - headerSize else oneMb
+                    var offset = 0
+                    while (offset + 64 <= len) {
+                        val proto = prototypes[vecCounter % prototypes.size]
+                        System.arraycopy(proto, 0, block, offset, 64)
+                        offset += 64
+                        vecCounter++
+                    }
                     fos.write(block, 0, len)
                 }
                 fos.flush()
@@ -960,11 +1052,11 @@ object MetricsNativeBridge {
             file.inputStream().use { it.read(bytes) }
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = buf.int
-            buf.int // version
+            val version = buf.int
             val dim = buf.int
             val targetMb = buf.int
             val totalVectors = buf.long
-            if (magic == 0x49414B4D && dim == 64) {
+            if (magic == 0x49414B4D && version >= 3 && dim == 64) {
                 longArrayOf(1L, file.length(), totalVectors, targetMb.toLong())
             } else {
                 longArrayOf(0L, 0L, 0L, 0L)

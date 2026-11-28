@@ -620,7 +620,16 @@ private fun LumeOfertasAppShell(
                             },
                             onToggleAlert = { offer ->
                                 openTargetPriceAlertSheet(offer)
-                            }
+                            },
+                            onCancelGeneration = mainViewModel::cancelMkActiveGeneration,
+                            onSelectReasoningDisplayMode = mainViewModel::selectMkReasoningDisplayMode,
+                            onSubmitMessageFeedback = mainViewModel::submitMkMessageFeedback,
+                            onSelectLocalModel = mainViewModel::selectMkLocalModel,
+                            onDownloadLocalModel = mainViewModel::downloadMkLocalModel,
+                            onCancelModelDownload = mainViewModel::cancelMkLocalModelDownload,
+                            onDeleteLocalModel = mainViewModel::deleteMkLocalModel,
+                            onSelectPerformanceProfile = mainViewModel::selectMkPerformanceProfile,
+                            onReleaseModelMemory = mainViewModel::releaseMkLocalModelMemory
                         )
 
                         MainTab.SEARCH -> SearchScreen(

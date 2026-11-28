@@ -24,11 +24,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +66,9 @@ import com.example.core.designsystem.FrostedGlassCard
 import com.example.domain.intelligence.MkGlobalMemoryItem
 import com.example.domain.intelligence.MkKnowledgePackStatus
 import com.example.domain.intelligence.MkKnowledgePackTier
+import com.example.domain.intelligence.MkLocalModelId
+import com.example.domain.intelligence.MkLocalModelRuntimeStatus
+import com.example.domain.intelligence.MkPerformanceProfile
 import com.example.domain.intelligence.MkPersonalMemoryItem
 import com.example.ui.components.resolveAuthContrastForeground
 import com.example.util.Formatters
@@ -69,13 +77,12 @@ import kotlin.math.roundToInt
 private enum class MkMemoryTab(val label: String, val icon: ImageVector) {
     COLLECTIVE("Tempo Real", Icons.Filled.Public),
     PERSONAL("Meu Perfil", Icons.Filled.Person),
-    CAPACITY("Conhecimento", Icons.Filled.Storage)
+    CAPACITY("Semântica", Icons.Filled.Storage),
+    MODEL("Modelo IA", Icons.Filled.Memory)
 }
 
 /**
- * Clean, user-friendly Memory & Knowledge Capacity viewer for MK Intelligence.
- * Contains zero technical jargon — focused entirely on what MK Intelligence learned,
- * teaching custom preferences, and choosing knowledge capacity up to 500 MB.
+ * Clean, user-friendly Memory, Semantic Knowledge & Local Generative Model manager for MK Intelligence.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,10 +91,17 @@ fun MkMemoryViewerSheet(
     personalMemories: List<MkPersonalMemoryItem>,
     totalMemoryCount: Int,
     knowledgePackStatus: MkKnowledgePackStatus,
+    localModelStatus: MkLocalModelRuntimeStatus = MkLocalModelRuntimeStatus(),
     onTeachPreference: (String) -> Unit,
     onDeletePersonalMemory: (String) -> Unit,
     onSelectKnowledgePackTier: (MkKnowledgePackTier) -> Unit,
     onClearKnowledgePack: () -> Unit,
+    onSelectLocalModel: (MkLocalModelId) -> Unit = {},
+    onDownloadLocalModel: (MkLocalModelId) -> Unit = {},
+    onCancelModelDownload: () -> Unit = {},
+    onDeleteLocalModel: (MkLocalModelId) -> Unit = {},
+    onSelectPerformanceProfile: (MkPerformanceProfile) -> Unit = {},
+    onReleaseModelMemory: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -618,6 +632,377 @@ fun MkMemoryViewerSheet(
                                         text = "Liberar espaço no aparelho",
                                         style = MaterialTheme.typography.labelLarge
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    MkMemoryTab.MODEL -> {
+                        item {
+                            FrostedGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                accentColor = MaterialTheme.colorScheme.primary
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Cérebro Local • LiteRT-LM (100% Offline)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                        ) {
+                                            Text(
+                                                text = "Modo Avião Pronto",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = resolveAuthContrastForeground(
+                                                    MaterialTheme.colorScheme.primaryContainer,
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                ),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Toda geração acontece no seu aparelho sem enviar conversas para servidores externos. O motor composicional C++17 já está ativo offline e você pode baixar modelos INT4 abertos (.litertlm) com aceleração GPU/CPU.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Backend: ${localModelStatus.activeBackend}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Velocidade: ${String.format("%.1f", localModelStatus.lastTokensPerSecond)} tok/s",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "RAM App: ${localModelStatus.processAllocatedRamMb} MB (Livre: ${localModelStatus.availableDeviceRamMb} MB)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Térmico: ${localModelStatus.thermalStatusLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Dataset LoRA Local: ${localModelStatus.exportedLoraExamplesCount} exemplos (.jsonl)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedButton(
+                                            onClick = onReleaseModelMemory,
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("mk_release_ram_button"),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Speed,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "Liberar RAM",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+
+                                    if (!localModelStatus.errorMessage.isNullOrBlank()) {
+                                        Text(
+                                            text = localModelStatus.errorMessage,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Performance Profile Selector
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Perfil de Desempenho Android",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MkPerformanceProfile.entries.forEach { profile ->
+                                        val selected = localModelStatus.performanceProfile == profile
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) primaryBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (selected) primaryBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onSelectPerformanceProfile(profile) }
+                                                .testTag("mk_perf_profile_${profile.name.lowercase()}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = profile.label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = if (selected) primaryFg else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${profile.contextWindowTokens} ctx",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) primaryFg.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Open INT4 LiteRT-LM Model Catalog
+                        items(MkLocalModelId.entries, key = { it.name }) { modelId ->
+                            val isSelected = localModelStatus.selectedModel == modelId
+                            val isThisDownloading = localModelStatus.isDownloading && localModelStatus.selectedModel == modelId
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectLocalModel(modelId) }
+                                    .testTag("mk_local_model_${modelId.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = modelId.displayName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (modelId.recommended) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = primaryBg
+                                                    ) {
+                                                        Text(
+                                                            text = "Recomendado",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = primaryFg,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = "${modelId.family} • ${modelId.quantization} • ~${modelId.estimatedSizeMb} MB • Mín. ${modelId.minRamGb} GB RAM",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+
+                                        if (isSelected && localModelStatus.sha256Verified) {
+                                            Icon(
+                                                imageVector = Icons.Filled.VerifiedUser,
+                                                contentDescription = "SHA-256 Verificado",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = modelId.strengthsPtBr,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    if (isThisDownloading) {
+                                        val pct = (localModelStatus.downloadProgress * 100f).roundToInt()
+                                        LinearProgressIndicator(
+                                            progress = { localModelStatus.downloadProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(CircleShape),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Baixando pacote .litertlm… $pct%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            OutlinedButton(
+                                                onClick = onCancelModelDownload,
+                                                modifier = Modifier.height(32.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Cancel,
+                                                    contentDescription = "Cancelar download",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Cancelar", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (isSelected && localModelStatus.isModelDownloaded) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (localModelStatus.isEngineInitialized) {
+                                                                "Carregado na ${localModelStatus.activeBackend}"
+                                                            } else {
+                                                                "Instalado (${localModelStatus.installedSizeMb.roundToInt()} MB)"
+                                                            },
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onDeleteLocalModel(modelId) },
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .testTag("mk_delete_model_${modelId.name.lowercase()}"),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.DeleteOutline,
+                                                        contentDescription = "Excluir modelo",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Button(
+                                                    onClick = { onDownloadLocalModel(modelId) },
+                                                    enabled = !localModelStatus.isDownloading,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .testTag("mk_download_model_${modelId.name.lowercase()}"),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = primaryBg,
+                                                        contentColor = primaryFg
+                                                    )
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CloudDownload,
+                                                        contentDescription = null,
+                                                        tint = primaryFg,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = if (isSelected) "Baixar Modelo Opcional (.litertlm)" else "Selecionar / Baixar",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = primaryFg
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

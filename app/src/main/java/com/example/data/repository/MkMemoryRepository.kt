@@ -507,6 +507,191 @@ class MkMemoryRepository @Inject constructor(
         }
     }
 
+    /**
+     * Real semantic memory retrieval using on-device 64-dim trained semantic embeddings
+     * (never pseudo-random hashes). Returns memories ranked by cosine similarity + confidence + reinforcements.
+     */
+    suspend fun searchSemanticMemories(
+        query: String,
+        limit: Int = 8
+    ): List<MkPersonalMemoryItem> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        val pool = runCatching { mkMemoryDao.getTopMemories(limit = 160) }.getOrDefault(emptyList())
+        if (pool.isEmpty()) return@withContext emptyList()
+        if (clean.isBlank()) {
+            return@withContext pool.take(limit).map { it.toPersonalMemoryItem() }
+        }
+        pool.map { entity ->
+            val candidateText = "${entity.title} ${entity.content} ${entity.category} ${entity.keywordsCsv.replace(',', ' ')}"
+            val cosine = MetricsNativeBridge.computeSemanticCosine(clean, candidateText)
+            val trustBonus = when (entity.memoryType) {
+                "TAUGHT_FACT" -> 0.24
+                "PREFERENCE" -> 0.16
+                "CATEGORY_AFFINITY" -> 0.10
+                else -> 0.06
+            }
+            val confWeight = (entity.confidenceScore / 100.0).coerceIn(0.1, 1.0) * 0.15
+            val reinfBonus = (kotlin.math.ln(1.0 + entity.reinforcements.toDouble()) * 0.04).coerceAtMost(0.15)
+            val totalScore = cosine * 0.65 + trustBonus + confWeight + reinfBonus
+            entity to totalScore
+        }
+            .filter { (entity, score) ->
+                score >= 0.22 || entity.memoryType == "TAUGHT_FACT"
+            }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { it.first.toPersonalMemoryItem() }
+    }
+
+    /**
+     * Progressive learning with contradiction detection.
+     * Detects when a newly taught fact or user correction conflicts with an earlier memory
+     * in the same category/topic (e.g., updated budget ceiling or changed preferred brand),
+     * resolves the contradiction by superseding the outdated memory, and records the learning event.
+     */
+    suspend fun teachOrCorrectWithContradictionCheck(
+        rawInstruction: String,
+        isExplicitCorrection: Boolean = false
+    ): Result<Pair<MkPersonalMemoryItem, String?>> = withContext(Dispatchers.IO) {
+        val clean = rawInstruction.trim()
+        if (clean.length < 3) {
+            return@withContext Result.failure(IllegalArgumentException("Escreva um ensinamento ou correção um pouco mais completo."))
+        }
+        try {
+            val parsed = MkIntelligenceIntentParser.parse(clean)
+            val existingMemories = runCatching { mkMemoryDao.getTopMemories(120) }.getOrDefault(emptyList())
+                .filter { it.scope == SCOPE_TAUGHT_RULE || it.scope == SCOPE_LOCAL_PERSONAL }
+
+            var contradictionNote: String? = null
+            val normCat = parsed.detectedCategory?.let { MkIntelligenceIntentParser.normalizeText(it) }.orEmpty()
+
+            // Detect contradictory memories on the same category or overlapping core keywords
+            for (old in existingMemories) {
+                if (old.memoryType != "TAUGHT_FACT" && old.memoryType != "PREFERENCE") continue
+                val oldCat = MkIntelligenceIntentParser.normalizeText(old.category)
+                val oldKeywords = old.keywordsCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+                val sameCategory = normCat.isNotBlank() && oldCat == normCat
+                val keywordOverlap = parsed.coreKeywords.any { it.lowercase() in oldKeywords }
+                val semanticOverlap = MetricsNativeBridge.computeSemanticCosine(clean, "${old.title} ${old.content}") >= 0.56
+
+                if (sameCategory || keywordOverlap || semanticOverlap) {
+                    val budgetConflict = parsed.maxBudget > 0.0 && old.priceReference > 0.0 &&
+                        kotlin.math.abs(parsed.maxBudget - old.priceReference) >= 150.0
+                    val brandConflict = !parsed.detectedBrand.isNullOrBlank() &&
+                        oldKeywords.any { it in setOf("samsung", "apple", "xiaomi", "motorola", "dell", "lenovo", "acer", "asus", "sony", "lg", "jbl") && it != parsed.detectedBrand }
+
+                    if (budgetConflict || brandConflict || isExplicitCorrection) {
+                        contradictionNote = buildString {
+                            append("Atualizei meu conhecimento substituindo o registro anterior (\"")
+                            append(old.content.take(70))
+                            append("\") pela sua nova orientação.")
+                        }
+                        runCatching { mkMemoryDao.deleteById(old.id) }
+                        val uid = auth.currentUser?.uid
+                        if (!uid.isNullOrBlank()) {
+                            runCatching {
+                                db.collection("users").document(uid)
+                                    .collection("mk_memories").document(old.id).delete().await()
+                            }
+                        }
+                        break
+                    }
+                }
+            }
+
+            val taughtResult = teachCustomPreference(clean)
+            taughtResult.map { savedItem ->
+                if (isExplicitCorrection || contradictionNote != null) {
+                    appendLoraFineTuningExample(
+                        instruction = "Aplicar preferência ou correção do usuário em ${savedItem.category.ifBlank { "compras" }}",
+                        contextSummary = contradictionNote ?: "Ensinamento direto do usuário",
+                        response = savedItem.content
+                    )
+                }
+                savedItem to contradictionNote
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to run contradiction check learning", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Reinforces or down-weights memories based on user feedback (+1 useful / -1 needs correction)
+     * and exports verified positive interactions to the local LoRA JSONL fine-tuning dataset.
+     */
+    fun recordResponseFeedback(
+        userPrompt: String,
+        assistantResponse: String,
+        isPositive: Boolean,
+        relatedCategory: String = ""
+    ) {
+        scope.launch {
+            try {
+                val topMatches = searchSemanticMemories(userPrompt, limit = 3)
+                for (mem in topMatches) {
+                    val entity = mkMemoryDao.getById(mem.id) ?: continue
+                    val deltaReinf = if (isPositive) 1 else 0
+                    val deltaConf = if (isPositive) 3.5 else -12.0
+                    val updatedConf = (entity.confidenceScore + deltaConf).coerceIn(15.0, 99.5)
+                    mkMemoryDao.upsert(
+                        entity.copy(
+                            reinforcements = (entity.reinforcements + deltaReinf).coerceAtLeast(1),
+                            confidenceScore = updatedConf,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+                if (isPositive && userPrompt.length >= 4 && assistantResponse.length >= 12) {
+                    appendLoraFineTuningExample(
+                        instruction = userPrompt,
+                        contextSummary = "Categoria: ${relatedCategory.ifBlank { "Geral" }}",
+                        response = assistantResponse
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to record response feedback", e)
+            }
+        }
+    }
+
+    /**
+     * Separates persistent memory / RAG from future model weight fine-tuning:
+     * appends verified conversational pairs to a local JSONL dataset (`mk_lora_dataset.jsonl`)
+     * ready for future LoRA fine-tuning without claiming that the local model weights were retrained in-place.
+     */
+    private fun appendLoraFineTuningExample(
+        instruction: String,
+        contextSummary: String,
+        response: String
+    ) {
+        runCatching {
+            val loraFile = File(this.context.filesDir, "mk_lora_dataset.jsonl")
+            fun esc(s: String): String = s
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "")
+                .take(600)
+            val jsonLine = """{"instruction":"${esc(instruction)}","context":"${esc(contextSummary)}","response":"${esc(response)}","timestamp":${System.currentTimeMillis()}}""" + "\n"
+            loraFile.appendText(jsonLine)
+        }
+    }
+
+    fun getExportedLoraExamplesCount(): Int {
+        return runCatching {
+            val loraFile = File(context.filesDir, "mk_lora_dataset.jsonl")
+            if (!loraFile.exists()) 0 else loraFile.readLines().count { it.isNotBlank() }
+        }.getOrDefault(0)
+    }
+
+    fun getLoraDatasetFilePath(): String = File(context.filesDir, "mk_lora_dataset.jsonl").absolutePath
+
+
     private suspend fun reinforceCloudCollectiveMemory(
         docId: String,
         topicKey: String,

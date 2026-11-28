@@ -39,10 +39,17 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,9 +73,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.FrostedGlassCard
 import com.example.data.model.AffiliateOffer
@@ -76,7 +88,13 @@ import com.example.domain.intelligence.MkChatMessage
 import com.example.domain.intelligence.MkGuidedFilterState
 import com.example.domain.intelligence.MkIntelligenceUiState
 import com.example.domain.intelligence.MkKnowledgePackTier
+import com.example.domain.intelligence.MkLocalModelId
+import com.example.domain.intelligence.MkPerformanceProfile
+import com.example.domain.intelligence.MkReasoningDisplayMode
+import com.example.domain.intelligence.MkResponseVisualBlock
+import com.example.domain.intelligence.MkRichResponseFormatter
 import com.example.domain.intelligence.MkSourceMode
+import com.example.domain.intelligence.MkStyledTextSegment
 import com.example.ui.components.resolveAuthContrastForeground
 
 private enum class MkDisplayTab(val label: String) {
@@ -107,6 +125,15 @@ fun MkIntelligenceScreen(
     onToggleFavorite: (AffiliateOffer) -> Unit,
     onAddToCart: (AffiliateOffer) -> Unit,
     onToggleAlert: (AffiliateOffer) -> Unit,
+    onCancelGeneration: () -> Unit = {},
+    onSelectReasoningDisplayMode: (MkReasoningDisplayMode) -> Unit = {},
+    onSubmitMessageFeedback: (String, Boolean) -> Unit = { _, _ -> },
+    onSelectLocalModel: (MkLocalModelId) -> Unit = {},
+    onDownloadLocalModel: (MkLocalModelId) -> Unit = {},
+    onCancelModelDownload: () -> Unit = {},
+    onDeleteLocalModel: (MkLocalModelId) -> Unit = {},
+    onSelectPerformanceProfile: (MkPerformanceProfile) -> Unit = {},
+    onReleaseModelMemory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -144,10 +171,17 @@ fun MkIntelligenceScreen(
             personalMemories = state.personalMemories,
             totalMemoryCount = state.totalMemoryCount,
             knowledgePackStatus = state.knowledgePackStatus,
+            localModelStatus = state.localModelStatus,
             onTeachPreference = onTeachPreference,
             onDeletePersonalMemory = onDeletePersonalMemory,
             onSelectKnowledgePackTier = onSelectKnowledgePackTier,
             onClearKnowledgePack = onClearKnowledgePack,
+            onSelectLocalModel = onSelectLocalModel,
+            onDownloadLocalModel = onDownloadLocalModel,
+            onCancelModelDownload = onCancelModelDownload,
+            onDeleteLocalModel = onDeleteLocalModel,
+            onSelectPerformanceProfile = onSelectPerformanceProfile,
+            onReleaseModelMemory = onReleaseModelMemory,
             onDismiss = { showMemorySheet = false }
         )
     }
@@ -263,6 +297,111 @@ fun MkIntelligenceScreen(
                             contentDescription = "Nova conversa",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // 1B. Local Model, Offline Status & Reasoning Display Selector Bar
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("mk_local_status_row")
+            ) {
+                item(key = "offline_badge") {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("mk_offline_ready_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OfflineBolt,
+                                contentDescription = "100% Local e Offline",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "100% Local • Offline",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                item(key = "loaded_model_badge") {
+                    val modelStatus = state.localModelStatus
+                    val speedSuffix = if (modelStatus.lastTokensPerSecond > 0.0) {
+                        " • ${String.format("%.0f", modelStatus.lastTokensPerSecond)} tok/s"
+                    } else ""
+                    val ramSuffix = if (modelStatus.processAllocatedRamMb > 0L) {
+                        " • ${modelStatus.processAllocatedRamMb} MB"
+                    } else ""
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showMemorySheet = true }
+                            .testTag("mk_loaded_model_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Memory,
+                                contentDescription = "Modelo carregado",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${modelStatus.activeBackend}$speedSuffix$ramSuffix",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                item(key = "reasoning_display_mode_chip") {
+                    val modes = MkReasoningDisplayMode.entries
+                    val nextMode = modes[(modes.indexOf(state.reasoningDisplayMode) + 1) % modes.size]
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSelectReasoningDisplayMode(nextMode) }
+                            .testTag("mk_reasoning_display_mode_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Visibility,
+                                contentDescription = "Modo de visualização do pensamento",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = state.reasoningDisplayMode.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -391,6 +530,7 @@ fun MkIntelligenceScreen(
                 items(state.messages, key = { it.id }) { msg ->
                     MkChatBubbleItem(
                         message = msg,
+                        reasoningDisplayMode = state.reasoningDisplayMode,
                         favoriteIds = favoriteIds,
                         cartItemIds = cartItemIds,
                         alertOfferIds = alertOfferIds,
@@ -401,16 +541,32 @@ fun MkIntelligenceScreen(
                         onOpenRecommendation = onOpenRecommendation,
                         onToggleFavorite = onToggleFavorite,
                         onAddToCart = onAddToCart,
-                        onToggleAlert = onToggleAlert
+                        onToggleAlert = onToggleAlert,
+                        onSubmitFeedback = onSubmitMessageFeedback
                     )
                 }
 
                 if (state.isAnalyzing) {
                     item(key = "mk_analyzing_indicator") {
-                        MkGeminiThinkingLiveCard(
-                            currentLabel = state.currentThinkingLabel,
-                            liveSteps = state.activeThinkingSteps
-                        )
+                        if (state.reasoningDisplayMode == MkReasoningDisplayMode.DISCRETE_TYPING) {
+                            MkDiscreteTypingIndicator(
+                                currentLabel = state.currentThinkingLabel,
+                                backendLabel = state.localModelStatus.activeBackend
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.activeExecutedTools.isNotEmpty() &&
+                                    (state.reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
+                                        state.reasoningDisplayMode == MkReasoningDisplayMode.TOOL_CHIPS_ONLY)
+                                ) {
+                                    MkExecutedToolsChipsRow(tools = state.activeExecutedTools)
+                                }
+                                MkGeminiThinkingLiveCard(
+                                    currentLabel = state.currentThinkingLabel,
+                                    liveSteps = state.activeThinkingSteps
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -462,30 +618,50 @@ fun MkIntelligenceScreen(
                             .testTag("mk_prompt_input")
                     )
 
-                    Surface(
-                        onClick = { sendCurrentPrompt() },
-                        enabled = inputText.isNotBlank() && !state.isAnalyzing,
-                        shape = CircleShape,
-                        color = if (inputText.isNotBlank() && !state.isAnalyzing) {
-                            primaryBg
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("mk_send_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Enviar pergunta",
-                                tint = if (inputText.isNotBlank() && !state.isAnalyzing) {
-                                    primaryFg
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
+                    if (state.isAnalyzing || state.isStreamingResponse) {
+                        Surface(
+                            onClick = onCancelGeneration,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("mk_cancel_generation_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cancelar geração",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = { sendCurrentPrompt() },
+                            enabled = inputText.isNotBlank(),
+                            shape = CircleShape,
+                            color = if (inputText.isNotBlank()) {
+                                primaryBg
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("mk_send_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Enviar pergunta",
+                                    tint = if (inputText.isNotBlank()) {
+                                        primaryFg
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -498,6 +674,7 @@ fun MkIntelligenceScreen(
 @Composable
 private fun MkChatBubbleItem(
     message: MkChatMessage,
+    reasoningDisplayMode: MkReasoningDisplayMode,
     favoriteIds: Set<String>,
     cartItemIds: Set<String>,
     alertOfferIds: Set<String>,
@@ -505,7 +682,8 @@ private fun MkChatBubbleItem(
     onOpenRecommendation: (AffiliateOffer, Boolean) -> Unit,
     onToggleFavorite: (AffiliateOffer) -> Unit,
     onAddToCart: (AffiliateOffer) -> Unit,
-    onToggleAlert: (AffiliateOffer) -> Unit
+    onToggleAlert: (AffiliateOffer) -> Unit,
+    onSubmitFeedback: (String, Boolean) -> Unit
 ) {
     val primaryBg = MaterialTheme.colorScheme.primary
     val primaryFg = resolveAuthContrastForeground(primaryBg, MaterialTheme.colorScheme.onPrimary)
@@ -553,24 +731,56 @@ private fun MkChatBubbleItem(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "MK Intelligence",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "MK Intelligence",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        if (!message.modelBackendUsed.isNullOrBlank()) {
+                            Text(
+                                text = buildString {
+                                    append(message.modelBackendUsed)
+                                    if (message.tokensPerSecond > 0.0) {
+                                        append(" • ${String.format("%.0f", message.tokensPerSecond)} tok/s")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    // Collapsible "Pensamento 💭" panel for this response
-                    if (message.thinkingSteps.isNotEmpty()) {
+                    // Visible chips for each real tool consulted (when enabled by display mode)
+                    val showToolChips = message.executedTools.isNotEmpty() &&
+                        (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
+                            reasoningDisplayMode == MkReasoningDisplayMode.TOOL_CHIPS_ONLY)
+                    if (showToolChips) {
+                        MkExecutedToolsChipsRow(tools = message.executedTools)
+                    }
+
+                    // Collapsible "Pensamento 💭" panel for this response (when enabled by display mode)
+                    val showThinkingPanel = message.thinkingSteps.isNotEmpty() &&
+                        (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
+                            reasoningDisplayMode == MkReasoningDisplayMode.THINKING_PANEL_ONLY)
+                    if (showThinkingPanel) {
                         MkCollapsibleThinkingPanel(
                             steps = message.thinkingSteps,
                             durationMillis = message.thinkingDurationMillis,
@@ -578,23 +788,97 @@ private fun MkChatBubbleItem(
                         )
                     }
 
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    if (!message.intentSummary.isNullOrBlank()) {
+                    if (!message.contradictionResolvedNote.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                         ) {
                             Text(
-                                text = message.intentSummary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = "Memória atualizada: ${message.contradictionResolvedNote}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
+                        }
+                    }
+
+                    MkStructuredResponseContent(
+                        rawText = message.text,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mk_response_structured_body")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!message.intentSummary.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                                modifier = Modifier.weight(1f, fill = false)
+                            ) {
+                                Text(
+                                    text = message.intentSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(4.dp))
+                        }
+
+                        if (!message.isStreaming && message.id != "mk_welcome") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onSubmitFeedback(message.id, true) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("mk_feedback_up_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (message.userFeedbackRating == 1) {
+                                            Icons.Filled.ThumbUp
+                                        } else {
+                                            Icons.Filled.ThumbUpOffAlt
+                                        },
+                                        contentDescription = "Resposta útil",
+                                        tint = if (message.userFeedbackRating == 1) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onSubmitFeedback(message.id, false) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("mk_feedback_down_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ThumbDownOffAlt,
+                                        contentDescription = "Corrigir resposta",
+                                        tint = if (message.userFeedbackRating == -1) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -652,3 +936,143 @@ private fun MkChatBubbleItem(
         }
     }
 }
+
+/**
+ * Renders an MK Intelligence response organized into clean visual blocks:
+ * 1. Direct summary at the top
+ * 2. Short, scannable bullet points with real visual bold titles and highlights
+ * 3. Final follow-up question
+ * Guaranteed to never display raw Markdown asterisks (`******`, `**`, `*`) or technical function names.
+ */
+@Composable
+private fun MkStructuredResponseContent(
+    rawText: String,
+    modifier: Modifier = Modifier
+) {
+    val blocks = remember(rawText) {
+        MkRichResponseFormatter.parseBlocks(rawText)
+    }
+
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val primary = MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is MkResponseVisualBlock.SummaryParagraph -> {
+                    Text(
+                        text = remember(block.segments, onSurface) {
+                            buildStyledAnnotatedString(
+                                segments = block.segments,
+                                boldColor = onSurface
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = onSurface
+                    )
+                }
+
+                is MkResponseVisualBlock.BulletItem -> {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            width = 0.7.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(primary)
+                            )
+
+                            Text(
+                                text = remember(block.boldTitle, block.bodySegments, onSurface, primary) {
+                                    buildAnnotatedString {
+                                        if (!block.boldTitle.isNullOrBlank()) {
+                                            withStyle(
+                                                SpanStyle(
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = onSurface
+                                                )
+                                            ) {
+                                                append(block.boldTitle)
+                                                append(": ")
+                                            }
+                                        }
+                                        block.bodySegments.forEach { seg ->
+                                            if (seg.isBold) {
+                                                withStyle(
+                                                    SpanStyle(
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = onSurface
+                                                    )
+                                                ) {
+                                                    append(seg.text)
+                                                }
+                                            } else {
+                                                append(seg.text)
+                                            }
+                                        }
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = onSurface.copy(alpha = 0.92f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                is MkResponseVisualBlock.ClosingQuestion -> {
+                    Text(
+                        text = remember(block.segments, primary) {
+                            buildStyledAnnotatedString(
+                                segments = block.segments,
+                                boldColor = primary
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = onSurface,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun buildStyledAnnotatedString(
+    segments: List<MkStyledTextSegment>,
+    boldColor: Color
+): AnnotatedString = buildAnnotatedString {
+    segments.forEach { seg ->
+        if (seg.isBold) {
+            withStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.Bold,
+                    color = boldColor
+                )
+            ) {
+                append(seg.text)
+            }
+        } else {
+            append(seg.text)
+        }
+    }
+}
+

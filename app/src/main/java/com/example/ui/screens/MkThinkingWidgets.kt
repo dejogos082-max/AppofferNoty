@@ -70,8 +70,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import com.example.core.designsystem.FrostedGlassCard
 import com.example.domain.intelligence.MkDefaultQuickFilterChips
+import com.example.domain.intelligence.MkExecutedToolCall
+import com.example.domain.intelligence.MkLocalToolType
 import com.example.domain.intelligence.MkQuickFilterChip
 import com.example.domain.intelligence.MkThinkingStep
 import com.example.ui.components.resolveAuthContrastForeground
@@ -485,3 +494,109 @@ private fun iconForQuickChip(chip: MkQuickFilterChip): ImageVector = when (chip.
     "HOME" -> Icons.Filled.Home
     else -> Icons.Filled.AutoAwesome
 }
+
+/**
+ * Discrete real-time typing / generation indicator showing active local engine without bulky steps.
+ */
+@Composable
+fun MkDiscreteTypingIndicator(
+    currentLabel: String,
+    backendLabel: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("mk_discrete_typing_indicator"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MkGeminiSpinningHalo(size = 24.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = currentLabel.ifBlank { "Gerando resposta localmente no dispositivo…" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Inferência local • $backendLabel • 100% Offline",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Visible horizontal rail of chips showing each real on-device tool consulted during response formulation.
+ */
+@Composable
+fun MkExecutedToolsChipsRow(
+    tools: List<MkExecutedToolCall>,
+    modifier: Modifier = Modifier
+) {
+    if (tools.isEmpty()) return
+
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("mk_executed_tools_chips_row"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(vertical = 2.dp)
+    ) {
+        items(tools, key = { "${it.tool.id}_${it.summaryResult.hashCode()}" }) { call ->
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                border = BorderStroke(
+                    width = 0.8.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.testTag("mk_tool_chip_${call.tool.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = iconForTool(call.tool),
+                        contentDescription = call.tool.displayLabel,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "${call.tool.id} (${call.durationMs}ms)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun iconForTool(tool: MkLocalToolType): ImageVector = when (tool) {
+    MkLocalToolType.PESQUISAR_OFERTAS -> Icons.Filled.Search
+    MkLocalToolType.COMPARAR_PRODUTOS -> Icons.Filled.CompareArrows
+    MkLocalToolType.CONSULTAR_PRECO -> Icons.Filled.AttachMoney
+    MkLocalToolType.CONSULTAR_HISTORICO -> Icons.Filled.History
+    MkLocalToolType.CONSULTAR_MEMORIA -> Icons.Filled.Memory
+    MkLocalToolType.ENSINAR_MK -> Icons.Filled.School
+    MkLocalToolType.CONSULTAR_PREFERENCIAS -> Icons.Filled.Psychology
+}
+
