@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "online.cysmk.buildmonitor"
     compileSdk = 36
-    defaultConfig { applicationId = "online.cysmk.buildmonitor"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0" }
+    defaultConfig { applicationId = "online.cysmk.buildmonitor"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1" }
 
     // Keep Java and Kotlin bytecode targets aligned for the CI build.
     compileOptions {
