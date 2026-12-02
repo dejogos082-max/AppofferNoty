@@ -9,6 +9,12 @@ on:
       - "BuildMonitor/**"
       - ".github/workflows/build-monitor.yml"
   workflow_dispatch:
+    inputs:
+      sign_release:
+        description: "Assinar APK de release com o keystore protegido"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +30,9 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      HAS_RELEASE_KEY: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' && secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' && secrets.MK_RELEASE_KEY_ALIAS != '' && secrets.MK_RELEASE_KEY_PASSWORD != '' }}
-      HAS_ANY_RELEASE_SECRET: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' || secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' || secrets.MK_RELEASE_KEY_ALIAS != '' || secrets.MK_RELEASE_KEY_PASSWORD != '' }}
+      SIGN_RELEASE_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_release == true }}
+      HAS_RELEASE_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_release == true && secrets.MK_RELEASE_KEYSTORE_BASE64 != '' && secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' && secrets.MK_RELEASE_KEY_ALIAS != '' && secrets.MK_RELEASE_KEY_PASSWORD != '' }}
+      HAS_ANY_RELEASE_SECRET: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_release == true && (secrets.MK_RELEASE_KEYSTORE_BASE64 != '' || secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' || secrets.MK_RELEASE_KEY_ALIAS != '' || secrets.MK_RELEASE_KEY_PASSWORD != '') }}
       HAS_KEYSTORE_BASE64: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' }}
       HAS_STORE_PASSWORD: ${{ secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' }}
       HAS_KEY_ALIAS: ${{ secrets.MK_RELEASE_KEY_ALIAS != '' }}
