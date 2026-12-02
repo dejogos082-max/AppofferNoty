@@ -28,7 +28,7 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         return try {
             val client = OkHttpClient()
             val request = Request.Builder()
-                .url("https://api.github.com/repos/" + REPO + "/actions/runs?per_page=1")
+                .url("https://api.github.com/repos/" + REPO + "/actions/workflows/android-build.yml/runs?status=completed&per_page=1")
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .build()
