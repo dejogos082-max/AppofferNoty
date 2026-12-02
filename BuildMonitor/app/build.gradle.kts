@@ -4,6 +4,24 @@ android {
     compileSdk = 36
     defaultConfig { applicationId = "online.cysmk.buildmonitor"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1" }
 
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("MK_RELEASE_STORE_FILE")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("MK_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("MK_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("MK_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
     // Keep Java and Kotlin bytecode targets aligned for the CI build.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
