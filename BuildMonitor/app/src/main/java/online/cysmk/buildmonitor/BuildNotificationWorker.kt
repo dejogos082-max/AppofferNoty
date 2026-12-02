@@ -75,11 +75,12 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         postNotification(
             notificationId = stableNotificationId("run:$runId"),
             requestCode = stableNotificationId("run-intent:$runId"),
-            title = "Build App Offer #${run.optInt("run_number")} concluído",
-            message = if (run.optString("conclusion") == "success") {
-                "Compilação concluída com sucesso."
-            } else {
-                "Compilação finalizada: ${run.optString("conclusion", "completed")}."
+            title = "Build MK Monitor #${run.optInt("run_number")} concluído",
+            message = when (run.optString("conclusion")) {
+                "success" -> "Build do MK Build Monitor concluída com sucesso."
+                "failure" -> "A compilação do MK Build Monitor falhou."
+                "cancelled" -> "A compilação do MK Build Monitor foi cancelada."
+                else -> "Build finalizada: ${run.optString("conclusion", "completed")}."
             },
             details = "Build ID $runId",
             url = run.optString("html_url")
