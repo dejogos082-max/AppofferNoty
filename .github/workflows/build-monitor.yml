@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-monitor-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-monitor:
     runs-on: ubuntu-latest
