@@ -1,6 +1,8 @@
 package online.cysmk.buildmonitor
 
 import com.android.apksig.ApkSigner
+import com.android.apksig.ApkVerifier
+import java.util.jar.JarFile
 import org.bouncycastle.cert.jcajce.JcaCertStore
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedDataGenerator
@@ -51,6 +53,10 @@ internal object ArtifactSigner {
             .build()
             .sign()
         if (!output.isFile || output.length() == 0L) throw IllegalStateException("ApkSigner não produziu arquivo.")
+        val verification = ApkVerifier.Builder(output).build().verify()
+        if (!verification.isVerified) {
+            throw IllegalStateException("APK gerado, mas a verificação da assinatura falhou: ${verification.errors.joinToString("; ")}")
+        }
     }
 
     fun signAab(input: File, output: File, jks: ByteArray, storePassword: String, alias: String, keyPassword: String) {
@@ -123,6 +129,20 @@ internal object ArtifactSigner {
             }
         }
         if (!output.isFile || output.length() == 0L) throw IllegalStateException("Assinador AAB não produziu arquivo.")
+        JarFile(output, true).use { jar ->
+            val entries = jar.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory || entry.name.startsWith("META-INF/", true)) continue
+                jar.getInputStream(entry).use { stream ->
+                    val buffer = ByteArray(8192)
+                    while (stream.read(buffer) != -1) { /* force JAR signature verification */ }
+                }
+                if (entry.certificates.isNullOrEmpty()) {
+                    throw IllegalStateException("AAB não verificou assinatura para: ${entry.name}")
+                }
+            }
+        }
     }
 
     private fun isSignatureEntry(name: String): Boolean {
