@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (!isFinishing && !isDestroyed) {
                 loadData()
-                refreshHandler.postDelayed(this, 30_000L)
+                refreshHandler.postDelayed(this, 180_000L)
             }
         }
     }
@@ -381,8 +381,30 @@ class MainActivity : Activity() {
             setTextColor(color)
             setPadding(0, dp(6), 0, dp(8))
         })
+
+        val buildProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = if (runStatus == "completed" && state == "success") 100 else 0
+            progressDrawable = AuraProgressDrawable()
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            isIndeterminate = runStatus == "queued"
+        }
+        card.addView(buildProgress, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            bottomMargin = dp(6)
+        })
+        val progressText = TextView(this).apply {
+            text = if (runStatus == "completed" && state == "success") "100% • concluído"
+                else if (runStatus == "queued") "Na fila do GitHub Actions"
+                else if (runStatus == "in_progress") "Calculando etapas concluídas…"
+                else "Build finalizada"
+            textSize = 12f
+            setTextColor(cyan)
+            setPadding(0, 0, 0, dp(8))
+        }
+        card.addView(progressText)
+
         val jobDetails = TextView(this).apply {
-            text = if (runStatus == "in_progress" || runStatus == "queued") "Carregando jobs e etapas reais…"
+            text = if (runStatus == "in_progress" || runStatus == "queued") "Consultando jobs e etapas do workflow…"
                 else "Execução finalizada • consulte os logs para detalhes"
             textSize = 12f
             setTextColor(muted)
@@ -404,26 +426,41 @@ class MainActivity : Activity() {
                     ))
                     val jobs = json.optJSONArray("jobs") ?: org.json.JSONArray()
                     val lines = StringBuilder()
+                    var totalSteps = 0
+                    var completedSteps = 0
+                    var activeSteps = 0
                     for (i in 0 until jobs.length()) {
                         val job = jobs.optJSONObject(i) ?: continue
                         lines.append(job.optString("name")).append(" — ")
                             .append(job.optString("status"))
                         if (job.optString("conclusion").isNotBlank())
                             lines.append(" (").append(job.optString("conclusion")).append(")")
-                        lines.append("\n")
+                        lines.append("\\n")
                         val steps = job.optJSONArray("steps") ?: org.json.JSONArray()
                         for (j in 0 until steps.length()) {
                             val step = steps.optJSONObject(j) ?: continue
+                            totalSteps++
+                            if (step.optString("status") == "completed") completedSteps++
+                            if (step.optString("status") == "in_progress") activeSteps++
                             lines.append("  • ").append(step.optString("name"))
                                 .append(": ").append(step.optString("status"))
                             if (step.optString("conclusion").isNotBlank())
                                 lines.append(" / ").append(step.optString("conclusion"))
-                            lines.append("\n")
+                            lines.append("\\n")
                         }
                     }
+                    val percent = if (totalSteps > 0) (completedSteps * 100 / totalSteps).coerceIn(0, 100) else 0
                     val detailText = if (lines.isEmpty()) "Ainda não há jobs disponíveis nesta execução." else lines.toString().trim()
                     runOnUiThread {
-                        if (jobDetails.isAttachedToWindow) jobDetails.text = detailText
+                        if (jobDetails.isAttachedToWindow) {
+                            jobDetails.text = detailText
+                            buildProgress.isIndeterminate = false
+                            buildProgress.progress = percent
+                            progressText.text = if (totalSteps > 0)
+                                "$percent% • $completedSteps/$totalSteps etapas concluídas" +
+                                    if (activeSteps > 0) " • $activeSteps em andamento" else ""
+                            else "Aguardando o GitHub Actions disponibilizar as etapas"
+                        }
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
