@@ -1,6 +1,6 @@
 name = "appoffer-media-api"
 main = "src/index.js"
-compatibility_date = "2025-05-01"
+compatibility_date = "2026-11-28"
 account_id = "7b6b27d12265ebd16b19f2cf1577f778"
 
 # Native private R2 bucket binding — operates directly on the private bucket
