@@ -15,6 +15,9 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ClipDrawable
 import android.view.Gravity
 import android.widget.*
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -44,6 +47,8 @@ class MainActivity : Activity() {
     private var activeCall: okhttp3.Call? = null
     private var lastDownloadUrl: String? = null
     private var lastDownloadTag: String? = null
+    private var downloadWorkLiveData: LiveData<List<WorkInfo>>? = null
+    private var downloadWorkObserver: Observer<List<WorkInfo>>? = null
 
     private val bg = 0xFF0B1020.toInt()
     private val panel = 0xFF151D31.toInt()
@@ -379,8 +384,10 @@ class MainActivity : Activity() {
         cancelButton.visibility = View.VISIBLE
         cancelButton.setOnClickListener { WorkManager.getInstance(this).cancelUniqueWork(workName) }
 
-        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(workName).observe(this) { infos ->
-            val info = infos?.firstOrNull() ?: return@observe
+        downloadWorkObserver?.let { observer -> downloadWorkLiveData?.removeObserver(observer) }
+        val workLiveData = WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(workName)
+        val workObserver = Observer<List<WorkInfo>> { infos ->
+            val info = infos.firstOrNull() ?: return@Observer
             when (info.state) {
                 androidx.work.WorkInfo.State.RUNNING -> {
                     val percent = info.progress.getInt(ApkDownloadWorker.KEY_PROGRESS, 0)
@@ -422,6 +429,9 @@ class MainActivity : Activity() {
                 else -> Unit
             }
         }
+        downloadWorkLiveData = workLiveData
+        downloadWorkObserver = workObserver
+        workLiveData.observeForever(workObserver)
     }
 
     private fun renderSavedApks() {
@@ -531,6 +541,9 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        downloadWorkObserver?.let { observer -> downloadWorkLiveData?.removeObserver(observer) }
+        downloadWorkObserver = null
+        downloadWorkLiveData = null
         activeCall?.cancel()
         io.shutdownNow()
         super.onDestroy()
