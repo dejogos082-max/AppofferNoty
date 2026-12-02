@@ -18,3 +18,22 @@ R2_LOCATION = "ENAM"
 R2_STORAGE_CLASS = "Standard"
 FIREBASE_PROJECT_ID = "appatualizacao-7216a"
 ADMIN_EMAIL = "dejogos082@gmail.com"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+persist = true
+head_sampling_rate = 0.1
+
+[observability.issues]
+enabled = true
