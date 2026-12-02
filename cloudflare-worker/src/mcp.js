@@ -204,24 +204,59 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
   }
 
   const projectId = (env?.FIREBASE_PROJECT_ID || "appatualizacao-7216a").trim();
-  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
-  const url = `${baseUrl}/${collectionPath}?pageSize=${Math.min(Math.max(pageSize, 1), 300)}`;
+  const databaseId = (env?.FIRESTORE_DATABASE_ID || "(default)").trim();
+  const apiKey = (env?.FIREBASE_API_KEY || "").trim();
+  const baseUrl = "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(projectId) +
+    "/databases/" + encodeURIComponent(databaseId) + "/documents";
 
-  const res = await fetch(url, {
-    method: "GET",
-    headers: { Accept: "application/json" },
+  const pathParts = collectionPath.split("/");
+  const collectionId = pathParts[pathParts.length - 1];
+  const filters = [];
+  const addFilter = (fieldPath, value) => ({
+    fieldFilter: {
+      field: { fieldPath },
+      op: "EQUAL",
+      value: typeof value === "boolean" ? { booleanValue: value } : { stringValue: value },
+    },
+  });
+
+  // Firestore Security Rules require public list queries to include matching filters.
+  if (["offers", "categories", "mk_global_memory"].includes(collectionId)) {
+    filters.push(addFilter("active", true));
+  } else if (collectionId === "campaigns") {
+    filters.push(addFilter("active", true));
+    filters.push(addFilter("targetSegment", "ALL"));
+  } else if (collectionId === "price_history" && pathParts.length >= 3) {
+    filters.push(addFilter("offerId", pathParts[1]));
+    filters.push(addFilter("offerActive", true));
+  }
+
+  const structuredQuery = {
+    from: [{ collectionId, ...(collectionId === "price_history" && pathParts.length === 1 ? { allDescendants: true } : {}) }],
+    limit: Math.min(Math.max(pageSize, 1), 300),
+  };
+  if (filters.length === 1) structuredQuery.where = filters[0];
+  else if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: "AND", filters } };
+
+  const parentPath = pathParts.length > 1 ? "/" + pathParts.slice(0, -1).join("/") : "";
+  const endpoint = baseUrl + parentPath + ":runQuery" + (apiKey ? "?key=" + encodeURIComponent(apiKey) : "");
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ structuredQuery }),
   });
 
   if (!res.ok) {
-    // Firestore returns 404 when a subcollection has 0 documents
+    const errorBody = await res.text();
     if (res.status === 404) return [];
-    throw new Error(`Firestore public read failed (HTTP ${res.status}) for ${collectionPath}`);
+    throw new Error("Firestore public read failed (HTTP " + res.status + ") for " + collectionPath + ": " + errorBody.slice(0, 300));
   }
 
-  const json = await res.json();
-  return (json.documents || []).map(decodeFirestoreDocument);
+  const rows = await res.json();
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && row.document)
+    .map((row) => decodeFirestoreDocument(row.document));
 }
-
 async function fetchActiveOffers(env) {
   const docs = await fetchPublicCollection(env, "offers", 250);
   return docs
