@@ -43,7 +43,7 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
 
     private fun checkLatestCompletedBuild() {
         val raw = getJson(
-            "https://api.github.com/repos/$REPO/actions/workflows/android-build.yml/runs?status=completed&per_page=5"
+            "https://api.github.com/repos/$REPO/actions/workflows/build-monitor.yml/runs?branch=feat%2Fbuild-monitor-enhancements&status=completed&per_page=10"
         )
         val runs = JSONObject(raw).optJSONArray("workflow_runs") ?: return
         if (runs.length() == 0) return
