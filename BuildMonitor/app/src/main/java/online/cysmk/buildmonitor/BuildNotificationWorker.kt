@@ -26,6 +26,10 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         private const val REPO = "dejogos082-max/AppofferNoty"
     }
 
+    private val manager by lazy {
+        applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
