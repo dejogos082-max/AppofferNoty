@@ -321,7 +321,7 @@ class MainActivity : Activity() {
     }
 
     private fun signSelectedArtifact() {
-        val keyBytes = jksBytes ?: run { status.text = "Selecione primeiro um arquivo JKS."; return }
+        val keyBytes = jksBytes?.clone() ?: run { status.text = "Selecione primeiro um arquivo JKS."; return }
         val sourceUri = inputUri ?: run { status.text = "Selecione um APK ou AAB."; return }
         val alias = aliasField.text.toString().trim()
         val storePass = storePasswordField.text.toString()
@@ -350,10 +350,15 @@ class MainActivity : Activity() {
                     ArtifactSigner.signAab(source, output, keyBytes, storePass, alias, keyPass)
                 }
                 saveSignedFile(output, inputName, extension)
-                runOnUiThread { status.text = "Arquivo assinado e salvo em Downloads/App Offer." }
+                runOnUiThread {
+                    status.text = "Arquivo assinado e salvo em Downloads/App Offer."
+                    storePasswordField.text?.clear()
+                    keyPasswordField.text?.clear()
+                }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Falha na assinatura: ${e.message ?: e.javaClass.simpleName}" }
             } finally {
+                keyBytes.fill(0)
                 source?.delete()
                 output?.delete()
             }
