@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (!isFinishing && !isDestroyed) {
                 loadData()
-                refreshHandler.postDelayed(this, 180_000L)
+                refreshHandler.postDelayed(this, 300_000L)
             }
         }
     }
