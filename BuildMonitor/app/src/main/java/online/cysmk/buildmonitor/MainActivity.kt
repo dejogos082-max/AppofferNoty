@@ -49,6 +49,15 @@ class MainActivity : Activity() {
     private var lastDownloadTag: String? = null
     private var downloadWorkLiveData: LiveData<List<WorkInfo>>? = null
     private var downloadWorkObserver: Observer<List<WorkInfo>>? = null
+    private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                loadData()
+                refreshHandler.postDelayed(this, 30_000L)
+            }
+        }
+    }
 
     private val bg = 0xFF0B1020.toInt()
     private val panel = 0xFF151D31.toInt()
@@ -183,6 +192,17 @@ class MainActivity : Activity() {
         askNotificationPermission()
         renderSavedApks()
         loadData()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshHandler.removeCallbacks(refreshRunnable)
+        refreshHandler.postDelayed(refreshRunnable, 30_000L)
+    }
+
+    override fun onPause() {
+        refreshHandler.removeCallbacks(refreshRunnable)
+        super.onPause()
     }
 
     private fun styleButtons(view: View) {
@@ -320,8 +340,10 @@ class MainActivity : Activity() {
     }
 
     private fun addRun(run: org.json.JSONObject) {
+        val runId = run.optLong("id")
+        val runStatus = run.optString("status")
         val card = makeCard()
-        val state = if (run.optString("status") == "completed") run.optString("conclusion") else run.optString("status")
+        val state = if (runStatus == "completed") run.optString("conclusion") else runStatus
         val color = when (state) {
             "success" -> green
             "failure", "cancelled" -> 0xFFFF8292.toInt()
@@ -339,11 +361,57 @@ class MainActivity : Activity() {
             setTextColor(color)
             setPadding(0, dp(6), 0, dp(8))
         })
+        val jobDetails = TextView(this).apply {
+            text = if (runStatus == "in_progress" || runStatus == "queued") "Carregando jobs e etapas reais…"
+                else "Execução finalizada • consulte os logs para detalhes"
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, 0, 0, dp(8))
+        }
+        card.addView(jobDetails)
         card.addView(Button(this).apply {
             text = "Abrir logs"
             setOnClickListener { openUrl(run.optString("html_url")) }
         })
         runs.addView(card, params(bottom = 10))
+
+        if (runId > 0L && (runStatus == "in_progress" || runStatus == "queued")) {
+            io.execute {
+                try {
+                    val json = org.json.JSONObject(request(
+                        "https://api.github.com/repos/" + repo + "/actions/runs/" + runId + "/jobs?per_page=100"
+                    ))
+                    val jobs = json.optJSONArray("jobs") ?: org.json.JSONArray()
+                    val lines = StringBuilder()
+                    for (i in 0 until jobs.length()) {
+                        val job = jobs.optJSONObject(i) ?: continue
+                        lines.append(job.optString("name")).append(" — ")
+                            .append(job.optString("status"))
+                        if (job.optString("conclusion").isNotBlank())
+                            lines.append(" (").append(job.optString("conclusion")).append(")")
+                        lines.append("\\n")
+                        val steps = job.optJSONArray("steps") ?: org.json.JSONArray()
+                        for (j in 0 until steps.length()) {
+                            val step = steps.optJSONObject(j) ?: continue
+                            lines.append("  • ").append(step.optString("name"))
+                                .append(": ").append(step.optString("status"))
+                            if (step.optString("conclusion").isNotBlank())
+                                lines.append(" / ").append(step.optString("conclusion"))
+                            lines.append("\\n")
+                        }
+                    }
+                    val detailText = if (lines.isEmpty()) "Ainda não há jobs disponíveis nesta execução." else lines.toString().trim()
+                    runOnUiThread {
+                        if (jobDetails.isAttachedToWindow) jobDetails.text = detailText
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (jobDetails.isAttachedToWindow)
+                            jobDetails.text = "Não foi possível carregar os jobs agora: " + (e.message ?: "erro de rede")
+                    }
+                }
+            }
+        }
     }
 
     private fun downloadApk(url: String, tag: String) {
