@@ -13,87 +13,178 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class BuildNotificationWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     companion object {
         const val WORK_NAME = "build-monitor-completed-build-notification"
         private const val CHANNEL_ID = "completed_builds"
         private const val PREFS = "build_notification_state"
-        private const val BASELINE_KEY = "baseline_run_id"
-        private const val NOTIFIED_KEY = "last_notified_run_id"
+        private const val LAST_RUN_ID = "last_seen_completed_run_id"
+        private const val LAST_RELEASE_ID = "last_seen_release_id"
         private const val REPO = "dejogos082-max/AppofferNoty"
     }
 
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
     override fun doWork(): Result {
         return try {
-            val client = OkHttpClient()
-            val request = Request.Builder()
-                .url("https://api.github.com/repos/" + REPO + "/actions/workflows/android-build.yml/runs?status=completed&per_page=1")
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .build()
-            val raw = client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("GitHub HTTP " + response.code)
-                response.body?.string() ?: throw IOException("Empty GitHub response")
-            }
-            val runs = JSONObject(raw).optJSONArray("workflow_runs") ?: return Result.success()
-            if (runs.length() == 0) return Result.success()
-            val latest = runs.getJSONObject(0)
-            val runId = latest.optLong("id", 0L)
-            val status = latest.optString("status")
-            if (runId <= 0L) return Result.success()
-
-            val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (!prefs.contains(BASELINE_KEY)) {
-                prefs.edit().putLong(BASELINE_KEY, runId).putLong(NOTIFIED_KEY, runId).apply()
-                return Result.success()
-            }
-
-            val baseline = prefs.getLong(BASELINE_KEY, 0L)
-            val notified = prefs.getLong(NOTIFIED_KEY, baseline)
-            if (runId > baseline && runId > notified && status == "completed") {
-                val conclusion = latest.optString("conclusion", "completed")
-                postNotification(runId, latest.optInt("run_number"), conclusion)
-                prefs.edit().putLong(NOTIFIED_KEY, runId).apply()
-            }
+            checkLatestCompletedBuild()
+            checkLatestPublishedRelease()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
     }
 
-    private fun postNotification(runId: Long, runNumber: Int, conclusion: String) {
+    private fun checkLatestCompletedBuild() {
+        val raw = getJson(
+            "https://api.github.com/repos/$REPO/actions/workflows/android-build.yml/runs?status=completed&per_page=5"
+        )
+        val runs = JSONObject(raw).optJSONArray("workflow_runs") ?: return
+        if (runs.length() == 0) return
+
+        var latest: JSONObject? = null
+        var highestId = 0L
+        for (i in 0 until runs.length()) {
+            val item = runs.optJSONObject(i) ?: continue
+            val id = item.optLong("id", 0L)
+            if (id > highestId) {
+                highestId = id
+                latest = item
+            }
+        }
+        val run = latest ?: return
+        val runId = run.optLong("id", 0L)
+        if (runId <= 0L) return
+
+        val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains(LAST_RUN_ID)) {
+            // Establish an initial baseline; don't notify historical builds on first launch.
+            prefs.edit().putLong(LAST_RUN_ID, runId).apply()
+            return
+        }
+
+        val lastSeen = prefs.getLong(LAST_RUN_ID, 0L)
+        if (runId <= lastSeen) return
+
+        postNotification(
+            notificationId = stableNotificationId("run:$runId"),
+            requestCode = stableNotificationId("run-intent:$runId"),
+            title = "Build App Offer #${run.optInt("run_number")} concluído",
+            message = if (run.optString("conclusion") == "success") {
+                "Compilação concluída com sucesso."
+            } else {
+                "Compilação finalizada: ${run.optString("conclusion", "completed")}."
+            },
+            details = "Build ID $runId",
+            url = run.optString("html_url")
+        )
+        prefs.edit().putLong(LAST_RUN_ID, runId).apply()
+    }
+
+    private fun checkLatestPublishedRelease() {
+        val raw = getJson("https://api.github.com/repos/$REPO/releases?per_page=10")
+        val releases = org.json.JSONArray(raw)
+        var latest: JSONObject? = null
+        var highestId = 0L
+        for (i in 0 until releases.length()) {
+            val item = releases.optJSONObject(i) ?: continue
+            if (item.optBoolean("draft", false) || item.optBoolean("prerelease", false)) continue
+            val id = item.optLong("id", 0L)
+            if (id > highestId) {
+                highestId = id
+                latest = item
+            }
+        }
+        val release = latest ?: return
+        val releaseId = release.optLong("id", 0L)
+        if (releaseId <= 0L) return
+
+        val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains(LAST_RELEASE_ID)) {
+            // Establish a baseline so existing releases don't trigger a notification storm.
+            prefs.edit().putLong(LAST_RELEASE_ID, releaseId).apply()
+            return
+        }
+
+        val lastSeen = prefs.getLong(LAST_RELEASE_ID, 0L)
+        if (releaseId <= lastSeen) return
+
+        val tag = release.optString("tag_name", "nova versão")
+        val title = release.optString("name").ifBlank { tag }
+        postNotification(
+            notificationId = stableNotificationId("release:$releaseId"),
+            requestCode = stableNotificationId("release-intent:$releaseId"),
+            title = "Nova versão do App Offer",
+            message = "$title ($tag) foi publicada.",
+            details = release.optString("body").take(400),
+            url = release.optString("html_url")
+        )
+        prefs.edit().putLong(LAST_RELEASE_ID, releaseId).apply()
+    }
+
+    private fun getJson(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("GitHub HTTP ${response.code}")
+            response.body?.string() ?: throw IOException("Empty GitHub response")
+        }
+    }
+
+    private fun postNotification(
+        notificationId: Int,
+        requestCode: Int,
+        title: String,
+        message: String,
+        details: String,
+        url: String
+    ) {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Builds concluídos",
+                "Builds e versões",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Notifica quando uma nova compilação do App Offer termina."
+                description = "Avisos de builds concluídas e novas versões publicadas."
             }
             manager.createNotificationChannel(channel)
         }
 
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("notification_url", url)
         }
         val pending = PendingIntent.getActivity(
             applicationContext,
-            901,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val result = if (conclusion == "success") "Concluído com sucesso" else "Finalizado: " + conclusion
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Build App Offer #" + runNumber + " concluído")
-            .setContentText(result)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(result + " • build ID " + runId))
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                if (details.isBlank()) message else "$message\n$details"
+            ))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        manager.notify(runNumber.coerceAtLeast(1), notification)
+        manager.notify(notificationId, notification)
+    }
+
+    private fun stableNotificationId(value: String): Int {
+        return (value.hashCode() and 0x7fffffff).coerceAtLeast(1)
     }
 }
