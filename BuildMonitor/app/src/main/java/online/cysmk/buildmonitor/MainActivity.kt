@@ -437,7 +437,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Acesso GitHub")
-            .setMessage("Para evitar o limite anônimo da API, use um Fine-grained Personal Access Token restrito ao repositório AppofferNoty, com Actions: Read-only. O token fica criptografado neste dispositivo e não é incluído no APK.")
+            .setMessage("Para evitar o limite anônimo da API, use um Fine-grained Personal Access Token restrito ao repositório AppofferNoty, com Actions: Read-only e Contents: Read-only (Metadata: Read-only é obrigatória). O token fica criptografado neste dispositivo e não é incluído no APK.")
             .setView(input)
             .setNeutralButton("Remover token") { _, _ ->
                 prefs.edit().remove("github_token").apply()
@@ -462,8 +462,11 @@ class MainActivity : Activity() {
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "MK-Build-Monitor-Android")
-        val token = secureGithubPrefs().getString("github_token", null)
-        if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer " + token.trim())
+        val token = secureGithubPrefs().getString("github_token", null)?.trim()
+        if (token.isNullOrBlank()) {
+            throw IOException("Token GitHub não configurado. Toque em Configurar acesso GitHub.")
+        }
+        builder.header("Authorization", "Bearer " + token)
         val request = builder.build()
         client.newCall(request).execute().use { response ->
             apiRateRemaining = response.header("X-RateLimit-Remaining")?.toIntOrNull() ?: apiRateRemaining
@@ -529,7 +532,7 @@ class MainActivity : Activity() {
             val asset = assets.getJSONObject(i)
             val name = asset.optString("name")
             if (name.equals("AppofferNoty.apk", true) || name.endsWith(".apk", true)) {
-                apkUrl = asset.optString("browser_download_url")
+                apkUrl = asset.optString("url")
                 apkSize = asset.optLong("size")
                 break
             }
