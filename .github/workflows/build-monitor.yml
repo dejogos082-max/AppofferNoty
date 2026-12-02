@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/frontmk-release.jks"
           test -s "$RUNNER_TEMP/frontmk-release.jks"
-          keytool -list -keystore "$RUNNER_TEMP/frontmk-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS"
+          keytool -list -storetype JKS -keystore "$RUNNER_TEMP/frontmk-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS"
 
       - name: Build signed release APK
         if: env.HAS_RELEASE_KEY == 'true'
