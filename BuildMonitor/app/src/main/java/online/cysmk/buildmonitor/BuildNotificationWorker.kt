@@ -22,6 +22,7 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         private const val PREFS = "build_notification_state"
         private const val LAST_RUN_ID = "last_seen_completed_run_id"
         private const val LAST_RELEASE_ID = "last_seen_release_id"
+        private const val PROGRESS_NOTIFICATION_ID = 5206
         private const val REPO = "dejogos082-max/AppofferNoty"
     }
 
@@ -33,12 +34,97 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
 
     override fun doWork(): Result {
         return try {
+            checkLatestInProgressBuild()
             checkLatestCompletedBuild()
             checkLatestPublishedRelease()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
+    }
+
+    private fun checkLatestInProgressBuild() {
+        val raw = getJson(
+            "https://api.github.com/repos/$REPO/actions/workflows/android-build.yml/runs?branch=main&status=in_progress&per_page=5"
+        )
+        val runs = JSONObject(raw).optJSONArray("workflow_runs") ?: org.json.JSONArray()
+        var latest: JSONObject? = null
+        var latestId = 0L
+        for (i in 0 until runs.length()) {
+            val item = runs.optJSONObject(i) ?: continue
+            if (item.optString("head_branch") != "main" || item.optString("event") == "pull_request") continue
+            if (!item.optString("path").endsWith("android-build.yml")) continue
+            val id = item.optLong("id", 0L)
+            if (id > latestId) {
+                latestId = id
+                latest = item
+            }
+        }
+        val run = latest
+        if (run == null || latestId <= 0L) {
+            manager.cancel(PROGRESS_NOTIFICATION_ID)
+            return
+        }
+
+        val jobsJson = JSONObject(getJson(
+            "https://api.github.com/repos/$REPO/actions/runs/$latestId/jobs?per_page=100"
+        ))
+        val jobs = jobsJson.optJSONArray("jobs") ?: org.json.JSONArray()
+        var totalSteps = 0
+        var completedSteps = 0
+        var activeSteps = 0
+        for (i in 0 until jobs.length()) {
+            val job = jobs.optJSONObject(i) ?: continue
+            val steps = job.optJSONArray("steps") ?: org.json.JSONArray()
+            for (j in 0 until steps.length()) {
+                val step = steps.optJSONObject(j) ?: continue
+                totalSteps++
+                when (step.optString("status")) {
+                    "completed" -> completedSteps++
+                    "in_progress" -> activeSteps++
+                }
+            }
+        }
+        val percent = if (totalSteps > 0) (completedSteps * 100 / totalSteps).coerceIn(0, 100) else 0
+        val detail = if (totalSteps > 0) {
+            "$percent% • $completedSteps/$totalSteps etapas concluídas" +
+                if (activeSteps > 0) " • $activeSteps em andamento" else ""
+        } else "Build em andamento • aguardando etapas do workflow"
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel(
+                CHANNEL_ID,
+                "Builds e versões",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Progresso da build e avisos de conclusão."
+                setShowBadge(false)
+            })
+        }
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("notification_url", run.optString("html_url"))
+        }
+        val pending = PendingIntent.getActivity(
+            applicationContext,
+            stableNotificationId("build-progress-intent:$latestId"),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Compilando App Offer #${run.optInt("run_number")}")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setContentIntent(pending)
+            .setProgress(100, percent, totalSteps == 0)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        manager.notify(PROGRESS_NOTIFICATION_ID, notification)
     }
 
     private fun checkLatestCompletedBuild() {
