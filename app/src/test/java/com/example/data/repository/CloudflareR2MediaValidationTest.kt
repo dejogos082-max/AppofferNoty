@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import com.example.core.model.RemoteFeatureFlags
+import com.example.domain.mcp.MkOpenMcpServer
 import com.example.ui.theme.LumeThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,6 +99,13 @@ class CloudflareR2MediaValidationTest {
         )
         assertNull(CloudflareR2MediaValidator.sanitizeWorkerBaseUrl("http://insecure.example.com"))
         assertNull(CloudflareR2MediaValidator.sanitizeWorkerBaseUrl(""))
+    }
+
+    @Test
+    fun `App Offer defaults point to the deployed Cloudflare Worker`() {
+        val expected = "https://appoffer-media-api.frontmk-rafael.workers.dev"
+        assertEquals(expected, RemoteFeatureFlags().r2MediaWorkerUrl)
+        assertEquals("$expected/mcp", MkOpenMcpServer.DEFAULT_PUBLIC_MCP_PLACEHOLDER)
     }
 
     @Test
