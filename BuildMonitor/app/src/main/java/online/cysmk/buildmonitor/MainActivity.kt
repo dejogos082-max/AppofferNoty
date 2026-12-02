@@ -210,7 +210,13 @@ class MainActivity : Activity() {
     }
 
     private fun handleInstallIntent(source: Intent?) {
-        val path = source?.getStringExtra("install_apk_path") ?: return
+        if (source == null) return
+        val notificationUrl = source.getStringExtra("notification_url")
+        if (!notificationUrl.isNullOrBlank()) {
+            source.removeExtra("notification_url")
+            openUrl(notificationUrl)
+        }
+        val path = source.getStringExtra("install_apk_path") ?: return
         source.removeExtra("install_apk_path")
         val file = File(path)
         if (!file.exists() || file.length() <= 0L || promptedInstallPath == path) return
@@ -270,6 +276,53 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2201)
     }
 
+    private fun showBuildProgressNotification(
+        run: org.json.JSONObject,
+        percent: Int,
+        completedSteps: Int,
+        totalSteps: Int,
+        activeSteps: Int
+    ) {
+        val manager = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(android.app.NotificationChannel(
+                "completed_builds",
+                "Builds e versões",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Progresso da compilação do App Offer."
+                setShowBadge(false)
+            })
+        }
+        val runId = run.optLong("id", 0L)
+        val detail = if (totalSteps > 0) {
+            "$percent% • $completedSteps/$totalSteps etapas concluídas" +
+                if (activeSteps > 0) " • $activeSteps em andamento" else ""
+        } else "Build em andamento • aguardando etapas do workflow"
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("notification_url", run.optString("html_url"))
+        }
+        val pending = android.app.PendingIntent.getActivity(
+            this, ("build-progress-intent:$runId".hashCode() and 0x7fffffff), intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, "completed_builds")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Compilando App Offer #${run.optInt("run_number")}")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setContentIntent(pending)
+            .setProgress(100, percent, totalSteps == 0)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        manager.notify(5206, notification)
+    }
+
     private fun checkCompletedBuildNotification(runArray: org.json.JSONArray) {
         var latest: org.json.JSONObject? = null
         var latestId = 0L
@@ -313,7 +366,7 @@ class MainActivity : Activity() {
             putExtra("notification_url", url)
         }
         val pending = android.app.PendingIntent.getActivity(
-            this, (latestId and 0x7fffffff).toInt(), intent,
+            this, ("run-intent:$latestId".hashCode() and 0x7fffffff), intent,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, "completed_builds")
@@ -325,7 +378,8 @@ class MainActivity : Activity() {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        manager.notify((latestId.hashCode() and 0x7fffffff).coerceAtLeast(1), notification)
+        manager.cancel(5206)
+        manager.notify(("run:$latestId".hashCode() and 0x7fffffff).coerceAtLeast(1), notification)
         prefs.edit().putLong("last_seen_completed_run_id", latestId).apply()
     }
 
@@ -358,6 +412,14 @@ class MainActivity : Activity() {
                     .getJSONArray("workflow_runs")
                 runOnUiThread {
                     checkCompletedBuildNotification(runArray)
+                    val activeBuild = (0 until runArray.length()).any { index ->
+                        val item = runArray.optJSONObject(index) ?: return@any false
+                        item.optString("path").endsWith("android-build.yml") &&
+                            item.optString("head_branch") == "main" &&
+                            item.optString("event") != "pull_request" &&
+                            (item.optString("status") == "in_progress" || item.optString("status") == "queued")
+                    }
+                    if (!activeBuild) (getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(5206)
                     status.text = releaseArray.length().toString() + " versões publicadas  •  " + runArray.length() + " builds recentes"
                     if (releaseArray.length() == 0) addMessage(releases, "Nenhuma versão publicada ainda.")
                     for (i in 0 until releaseArray.length()) addRelease(releaseArray.getJSONObject(i))
@@ -519,6 +581,7 @@ class MainActivity : Activity() {
                                 "$percent% • $completedSteps/$totalSteps etapas concluídas" +
                                     if (activeSteps > 0) " • $activeSteps em andamento" else ""
                             else "Aguardando o GitHub Actions disponibilizar as etapas"
+                            showBuildProgressNotification(run, percent, completedSteps, totalSteps, activeSteps)
                         }
                     }
                 } catch (e: Exception) {
