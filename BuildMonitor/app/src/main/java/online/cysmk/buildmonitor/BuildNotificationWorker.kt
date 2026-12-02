@@ -229,8 +229,7 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "MK-Build-Monitor-Android")
-        // Use the same encrypted, device-local GitHub token as the foreground app.
-        // This avoids exhausting the anonymous API quota during background checks.
+        // All private-repository requests must use the encrypted token saved in the app.
         val token = try {
             val masterKey = androidx.security.crypto.MasterKey.Builder(applicationContext)
                 .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
@@ -246,7 +245,8 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         } catch (_: Exception) {
             null
         }
-        if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer ${token}")
+        if (token.isNullOrBlank()) throw IOException("Token GitHub não configurado no MK Build Monitor")
+        builder.header("Authorization", "Bearer $token")
         return client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("GitHub HTTP ${response.code}")
             response.body?.string() ?: throw IOException("Empty GitHub response")
