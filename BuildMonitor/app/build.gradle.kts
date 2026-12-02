@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "online.cysmk.buildmonitor"
     compileSdk = 36
-    defaultConfig { applicationId = "online.cysmk.buildmonitor"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1" }
+    defaultConfig { applicationId = "online.cysmk.buildmonitor"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "1.2" }
 
     signingConfigs {
         create("release") {
