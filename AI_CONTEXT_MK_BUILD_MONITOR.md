@@ -1,64 +1,56 @@
 # Contexto para IA — MK Build Monitor
 
-Leia este arquivo antes de editar o projeto. O projeto contém mais de um aplicativo; o escopo deste trabalho é apenas o monitor Android.
+Leia este arquivo antes de editar. O repositório contém mais de um aplicativo; o escopo é apenas o monitor Android.
 
 ## Identificação e limites
-
 - Repositório: `dejogos082-max/AppofferNoty`
-- Branch de trabalho: `feat/build-monitor-enhancements`
-- App a editar: **MK Build Monitor** (APK Build Monitor), localizado em `BuildMonitor/`.
-- O repositório também contém o aplicativo **App Offer**. Ele é o projeto monitorado, não o alvo das mudanças do monitor.
-- Não altere App Offer, seus recursos, nem seu workflow Android para atender a este escopo.
-- Não faça merge para `main` sem pedido explícito.
+- Branch: `feat/build-monitor-enhancements`
+- App-alvo: **MK Build Monitor**, em `BuildMonitor/`.
+- App Offer é o projeto monitorado, não o alvo das alterações.
+- Não modificar App Offer, seus recursos ou seu workflow de produção.
+- Não fazer merge em `main` sem autorização explícita.
 
-## O que já foi feito
+## Estado atual
+Leia `PLAN_MK_BUILD_MONITOR.md` para o plano consolidado, sequência e QA.
 
-Consulte `PLAN_MK_BUILD_MONITOR.md` para o inventário e checklist completos.
+Já há interface com cabeçalho/cartões, ícone adaptativo, aura animada, progress bar luminosa, download persistente, cache local de APKs, instalação de versões salvas e verificação periódica. O build histórico registrado como sucesso é run [46817219078](https://github.com/dejogos082-max/AppofferNoty/actions/runs/46817219078), commit `22be60b4e4c1b42cad9ada10d56cc121609d8dd7`; isso não prova o funcionamento de todas as notificações nem QA físico.
 
-Em resumo: ícone adaptativo próprio; interface com cabeçalho/cartões aprimorados; esfera de fundo animada azul/ciano/violeta; barra de download com aura luminosa; botões com borda/ripple; download persistente com WorkManager e notificação de progresso/cancelamento/conclusão; cache local de APKs e instalação de versões já salvas; consulta das builds concluídas do workflow Android correto; verificação periódica e controle de concorrência do CI.
+## Alteração iniciada nesta rodada
+- Atualizado `BuildNotificationWorker.kt` para consultar builds concluídas e releases publicadas.
+- IDs de build e release são guardados separadamente para deduplicação.
+- Chamadas HTTP têm timeouts explícitos.
+- A primeira execução estabelece baseline para não notificar todo o histórico antigo.
+- Commit de código: `f8f4eb3028c92c62d7350e03717616afcb08b8a9`.
 
-Arquivos principais adicionados/alterados incluem:
-- `BuildMonitor/app/src/main/java/.../MainActivity.kt`
-- `BuildMonitor/app/src/main/java/.../ApkDownloadWorker.kt`
-- `BuildMonitor/app/src/main/java/.../CancelApkDownloadReceiver.kt`
-- `BuildMonitor/app/src/main/java/.../AuraBackgroundDrawable.kt`
-- `BuildMonitor/app/src/main/java/.../AuraProgressDrawable.kt`
-- `BuildMonitor/app/src/main/res/drawable/ic_build_monitor_*.xml`
-- `BuildMonitor/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml`
-- Manifest e dependências/configuração do módulo Android
-- `.github/workflows/build-monitor.yml` (workflow do próprio monitor)
+## Limitação atual importante
+O agendamento de `BuildNotificationWorker` continua sendo `PeriodicWorkRequest` com intervalo mínimo de 15 minutos. Isso não é tempo real e pode ser atrasado pelo Android. Para eventos de build quase instantâneos e progresso de jobs/steps, será preciso projetar uma integração por eventos/webhook com backend seguro ou outra arquitetura autorizada; não embutir token pessoal do GitHub no APK. O cliente Android não recebe webhook do GitHub diretamente.
 
-Use busca/listagem no branch para confirmar caminhos e conteúdo atuais antes de editar; não assuma que os exemplos de caminhos acima cobrem todos os arquivos.
+## Arquivos principais
+- `BuildMonitor/app/src/main/java/online/cysmk/buildmonitor/MainActivity.kt`
+- `BuildMonitor/app/src/main/java/online/cysmk/buildmonitor/ApkDownloadWorker.kt`
+- `BuildMonitor/app/src/main/java/online/cysmk/buildmonitor/BuildNotificationWorker.kt`
+- `BuildMonitor/app/src/main/java/online/cysmk/buildmonitor/AuraBackgroundDrawable.kt`
+- `BuildMonitor/app/src/main/java/online/cysmk/buildmonitor/AuraProgressDrawable.kt`
+- `.github/workflows/build-monitor.yml` — CI do próprio monitor, disparado por alterações em `BuildMonitor/**`.
 
-## Build validada
+Confirme caminhos e conteúdo atuais antes de editar.
 
-- Run: [46817219078](https://github.com/dejogos082-max/AppofferNoty/actions/runs/46817219078)
-- Resultado: sucesso
-- Commit: `22be60b4e4c1b42cad9ada10d56cc121609d8dd7`
-- Artefato: `APK-Build-Monitor`
+## Regras técnicas
+- Download deve permanecer em worker/tarefa persistente, não ligado à Activity.
+- Notificação de download precisa refletir progresso real, cancelamento/retry e conclusão após arquivo salvo/validado.
+- APK em cache deve oferecer instalação local direta.
+- Instalação depende da confirmação e permissões do Android.
+- Tratar permissão de notificações Android 13+.
+- Não prometer 0 ms nem execução absolutamente ininterrupta; WorkManager, bateria, rede e Force Stop afetam execução.
+- Não inventar percentuais de compilação se a API não os fornece.
+- Nunca incluir token pessoal do GitHub no APK.
 
-O CI passou e publicou APK. Testes em aparelho ainda devem ser realizados conforme o checklist do plano.
-
-## Regras técnicas e UX
-
-- Download deve ser executado por tarefa persistente/foreground worker, não por uma coroutine vinculada à Activity.
-- Manter notificação de progresso com ação de cancelar e notificação final de sucesso/erro.
-- Tratar interrupção de rede, retry e arquivo temporário `.part`; evitar deixar APK parcial como versão válida.
-- APK já presente no cache deve abrir o instalador local diretamente.
-- Instalação Android sempre depende da confirmação do usuário e das permissões do sistema.
-- Notificações precisam tratar a permissão Android 13+.
-- A esfera é um fundo animado; a aura brilhante solicitada deve permanecer na barra de progresso, não em todos os botões.
-- O Android pode atrasar WorkManager e restringir execução em economia de bateria/força-parada; não prometer execução absolutamente ininterrupta nem polling em tempo real.
-
-## Fluxo recomendado para qualquer nova tarefa
-
-1. Confirmar branch e ler o estado atual dos arquivos.
-2. Fazer mudanças somente dentro do escopo do monitor.
-3. Compilar/testar; não declarar concluído apenas porque os arquivos foram alterados.
-4. Conferir logs de falha se o CI quebrar e corrigir antes de entregar.
-5. Atualizar `PLAN_MK_BUILD_MONITOR.md` e `AI_CHANGELOG_MK_BUILD_MONITOR.md`.
-6. Entregar o link do run e do artefato somente quando estiverem confirmados.
+## Próximos passos
+1. Confirmar CI do commit `f8f4eb3` e corrigir eventual falha.
+2. Testar notificações de release/build em dispositivo, incluindo permissão negada/concedida e deduplicação.
+3. Projetar fonte de eventos segura para baixa latência e progresso de jobs/steps.
+4. Seguir os itens de biblioteca/cache, safe area e redesign premium no plano.
+5. Atualizar plano e changelog após cada mudança real.
 
 ## Instrução para Google AI Studio
-
-Ao importar/sincronizar o projeto, leia este arquivo e o plano. Compare os arquivos locais do AI Studio com a branch indicada. Se os arquivos do AI Studio estiverem desatualizados, atualize-os a partir do repositório antes de propor novas alterações. Não recrie funcionalidades já implementadas e não sobrescreva a branch com uma cópia antiga do projeto.
+Sincronize a branch antes de editar. Leia este contexto, `PLAN_MK_BUILD_MONITOR.md` e `AI_CHANGELOG_MK_BUILD_MONITOR.md`. Não recrie funcionalidades existentes, não sobrescreva a branch com cópia antiga e não altere App Offer.
