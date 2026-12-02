@@ -1,4 +1,4 @@
-name = "appoffer-media-worker"
+name = "appoffer-media-api"
 main = "src/index.js"
 compatibility_date = "2025-05-01"
 account_id = "7b6b27d12265ebd16b19f2cf1577f778"
