@@ -173,6 +173,8 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
             details = "Build ID $runId",
             url = run.optString("html_url")
         )
+        (applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(PROGRESS_NOTIFICATION_ID)
         prefs.edit().putLong(LAST_RUN_ID, runId).apply()
     }
 
