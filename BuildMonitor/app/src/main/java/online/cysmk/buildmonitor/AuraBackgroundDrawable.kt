@@ -27,6 +27,7 @@ class AuraBackgroundDrawable : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
+        if (!running) startAnimation()
         val b = bounds
         canvas.drawColor(Color.rgb(5, 9, 22))
         val w = b.width().toFloat()
