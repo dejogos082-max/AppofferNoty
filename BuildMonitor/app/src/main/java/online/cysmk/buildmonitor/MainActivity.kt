@@ -25,6 +25,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -133,6 +135,10 @@ class MainActivity : Activity() {
         content.addView(Button(this).apply {
             text = "⟳  Atualizar dados"
             setOnClickListener { loadData() }
+        }, params(bottom = 12))
+        content.addView(Button(this).apply {
+            text = "Configurar acesso GitHub"
+            setOnClickListener { showGithubTokenDialog() }
         }, params(bottom = 12))
 
         progressBox = LinearLayout(this).apply {
@@ -393,12 +399,57 @@ class MainActivity : Activity() {
         setPadding(0, dp(18), 0, dp(10))
     }
 
+    private fun secureGithubPrefs(): android.content.SharedPreferences {
+        val masterKey = MasterKey.Builder(this)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
+            this,
+            "github_credentials",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private fun showGithubTokenDialog() {
+        val prefs = secureGithubPrefs()
+        val input = EditText(this).apply {
+            hint = "github_pat_…"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("github_token", null) ?: "")
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Acesso GitHub")
+            .setMessage("Para evitar o limite anônimo da API, use um Fine-grained Personal Access Token restrito ao repositório AppofferNoty, com Actions: Read-only. O token fica criptografado neste dispositivo e não é incluído no APK.")
+            .setView(input)
+            .setNeutralButton("Remover token") { _, _ ->
+                prefs.edit().remove("github_token").apply()
+                Toast.makeText(this, "Token removido. O acesso volta ao limite público.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar") { _, _ ->
+                val value = input.text.toString().trim()
+                if (value.isEmpty()) {
+                    Toast.makeText(this, "Cole um token válido.", Toast.LENGTH_LONG).show()
+                } else {
+                    prefs.edit().putString("github_token", value).apply()
+                    Toast.makeText(this, "Token salvo com criptografia local.", Toast.LENGTH_SHORT).show()
+                    loadData()
+                }
+            }
+            .show()
+    }
+
     private fun request(url: String): String {
-        val request = Request.Builder().url(url)
+        val builder = Request.Builder().url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "MK-Build-Monitor-Android")
-            .build()
+        val token = secureGithubPrefs().getString("github_token", null)
+        if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer " + token.trim())
+        val request = builder.build()
         client.newCall(request).execute().use { response ->
             apiRateRemaining = response.header("X-RateLimit-Remaining")?.toIntOrNull() ?: apiRateRemaining
             if (!response.isSuccessful) {
