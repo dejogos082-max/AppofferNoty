@@ -70,3 +70,11 @@ jobs:
           path: BuildMonitor/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Export Android signing tools for release signing
+        uses: actions/upload-artifact@v5
+        with:
+          name: Android-signing-tools
+          path: ${{ env.ANDROID_SDK_ROOT }}/build-tools/36.0.0/
+          if-no-files-found: error
+          retention-days: 1
