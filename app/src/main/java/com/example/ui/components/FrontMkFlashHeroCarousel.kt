@@ -1,13 +1,20 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +86,7 @@ import com.example.ui.theme.PureWhiteSurface
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import java.util.Calendar
+import kotlin.math.absoluteValue
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,12 +102,15 @@ enum class FrontMkFlashVisualStyle {
     MINIMAL_GLASS
 }
 
+private const val FLASH_SLIDE_AUTO_INTERVAL_MS = 5000
+
 @Immutable
 private data class FlashSlidePalette(
     val bgStart: Color,
     val bgMid: Color,
     val bgEnd: Color,
     val glowColor: Color,
+    val sheenColor: Color,
     val borderColor: Color,
     val titleColor: Color,
     val priceColor: Color,
@@ -122,13 +134,14 @@ private data class FlashSlidePalette(
 )
 
 /**
- * Auto-advancing (5s) & swipeable Flash Deals Hero Carousel for the top of the Vitrine.
+ * Next-generation Auto-Advancing (5s) & Swipeable Flash Deals Hero Carousel for the top of the Vitrine.
  *
- * Performance architecture:
- * - GPU-cached gradients via `drawWithCache` (zero per-frame Brush allocations).
- * - Countdown 1-second tick isolated inside [FrontMkCountdownBlocks] so the slide card,
- *   product photo, and HorizontalPager never recompose every second.
- * - Auto-advance pauses automatically while the user drags the pager.
+ * Rendering & Motion Architecture:
+ * - GPU-only 3D depth parallax (`rotationY`, `scale`, `alpha`, and product photo counter-parallax)
+ *   read strictly in the `graphicsLayer` phase from `pagerState.getOffsetDistanceInPages`.
+ * - Animated diagonal specular sheen rendered strictly in `drawWithCache` / `onDrawBehind` (0 recompositions/sec).
+ * - Synchronized 5-second animated progress pill that pauses automatically while the user drags.
+ * - Isolated 1-second block countdown (`FrontMkCountdownBlocks`) so the slide & product image never recompose per tick.
  */
 @Composable
 fun FrontMkFlashHeroCarousel(
@@ -164,6 +177,7 @@ fun FrontMkFlashHeroCarousel(
 
         val pagerState = rememberPagerState(pageCount = { slides.size })
         val coroutineScope = rememberCoroutineScope()
+        val slideProgress = remember { Animatable(0f) }
 
         // Clamp page safely if platform filter reduces slide count
         LaunchedEffect(slides.size) {
@@ -172,21 +186,47 @@ fun FrontMkFlashHeroCarousel(
             }
         }
 
-        // Auto-advance every 5 seconds; pauses automatically during user touch/drag
-        LaunchedEffect(slides.size, pagerState.isScrollInProgress) {
-            if (slides.size > 1 && !pagerState.isScrollInProgress) {
-                while (true) {
-                    delay(5000L)
-                    if (!pagerState.isScrollInProgress) {
-                        val nextPage = (pagerState.currentPage + 1) % slides.size
-                        pagerState.animateScrollToPage(
-                            page = nextPage,
-                            animationSpec = tween(durationMillis = 480)
-                        )
-                    }
-                }
+        // Synchronized 5-second progress + auto-advance; pauses smoothly during manual swipe
+        LaunchedEffect(slides.size, pagerState.currentPage, pagerState.isScrollInProgress) {
+            if (slides.size <= 1) {
+                slideProgress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            if (pagerState.isScrollInProgress) {
+                slideProgress.stop()
+                return@LaunchedEffect
+            }
+            slideProgress.snapTo(0f)
+            slideProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = FLASH_SLIDE_AUTO_INTERVAL_MS,
+                    easing = LinearEasing
+                )
+            )
+            if (!pagerState.isScrollInProgress && slides.size > 1) {
+                val nextPage = (pagerState.currentPage + 1) % slides.size
+                pagerState.animateScrollToPage(
+                    page = nextPage,
+                    animationSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = Spring.StiffnessLow
+                    )
+                )
             }
         }
+
+        // Subtle draw-phase sheen cycle shared across visible hero slides
+        val sheenTransition = rememberInfiniteTransition(label = "flash_hero_sheen")
+        val sheenPhaseState = sheenTransition.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "flash_hero_sheen_phase"
+        )
 
         HorizontalPager(
             state = pagerState,
@@ -200,11 +240,14 @@ fun FrontMkFlashHeroCarousel(
             FrontMkFlashHeroSlide(
                 offer = offer,
                 style = style,
+                page = page,
+                pagerState = pagerState,
+                sheenPhaseProvider = { sheenPhaseState.value },
                 onOpenOffer = { onOpenOffer(offer) }
             )
         }
 
-        // Animated capsule indicators when there are 2+ flash slides
+        // Synchronized progress capsule indicators when there are 2+ flash slides
         if (slides.size > 1) {
             Row(
                 modifier = Modifier
@@ -213,31 +256,40 @@ fun FrontMkFlashHeroCarousel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                val activeFillColor = MaterialTheme.colorScheme.primary
                 repeat(slides.size) { index ->
                     val isCurrent = pagerState.currentPage == index
                     val indicatorWidth by animateDpAsState(
-                        targetValue = if (isCurrent) 22.dp else 6.dp,
+                        targetValue = if (isCurrent) 34.dp else 7.dp,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
                         ),
                         label = "flash_indicator_width"
                     )
-                    val indicatorColor by animateColorAsState(
-                        targetValue = if (isCurrent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                        animationSpec = tween(durationMillis = 220),
-                        label = "flash_indicator_color"
+                    val dotColor by animateColorAsState(
+                        targetValue = if (isCurrent) trackColor else trackColor,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "flash_indicator_track"
                     )
                     Box(
                         modifier = Modifier
                             .height(6.dp)
                             .width(indicatorWidth)
                             .clip(CircleShape)
-                            .background(indicatorColor)
+                            .background(dotColor)
+                            .drawBehind {
+                                if (isCurrent) {
+                                    val w = (size.width * slideProgress.value).coerceIn(size.height, size.width)
+                                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                                    drawRoundRect(
+                                        color = activeFillColor,
+                                        size = Size(w, size.height),
+                                        cornerRadius = corner
+                                    )
+                                }
+                            }
                             .semantics {
                                 contentDescription = "Oferta relâmpago ${index + 1} de ${slides.size}"
                             }
@@ -280,7 +332,6 @@ private fun assignFlashHeroStyles(
             else -> allStyles[(index + sessionSeed) % allStyles.size]
         }
 
-        // Prevent consecutive duplicate styles so the auto-carousel stays visually dynamic
         val previous = assigned.lastOrNull()
         val chosen = if (preferred == previous) {
             val offset = (preferred.ordinal + 1 + ((index + sessionSeed) % (allStyles.size - 1))) % allStyles.size
@@ -304,19 +355,20 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
     return remember(style, primary, primaryContainer, surface, outlineVariant) {
         when (style) {
             FrontMkFlashVisualStyle.PREMIUM_DARK -> FlashSlidePalette(
-                bgStart = Color(0xFF10131C),
-                bgMid = Color(0xFF171C29),
-                bgEnd = Color(0xFF1E2436),
-                glowColor = primary.copy(alpha = 0.28f),
-                borderColor = Color(0xFF2D354A),
+                bgStart = Color(0xFF0D111C),
+                bgMid = Color(0xFF151C2E),
+                bgEnd = Color(0xFF1F2840),
+                glowColor = primary.copy(alpha = 0.34f),
+                sheenColor = Color.White.copy(alpha = 0.08f),
+                borderColor = Color(0xFF33415F),
                 titleColor = Color(0xFFF8FAFC),
                 priceColor = Color(0xFFFFFFFF),
                 strikePriceColor = Color(0xFF94A3B8),
                 metaColor = Color(0xFFCBD5E1),
                 tagContainer = primary,
                 tagContent = Color.White,
-                timerBoxBg = Color(0xFF252D40),
-                timerBoxBorder = Color(0x40FFFFFF),
+                timerBoxBg = Color(0xFF253049),
+                timerBoxBorder = Color(0x45FFFFFF),
                 timerText = Color(0xFFF8FAFC),
                 timerColon = Color(0xFF94A3B8),
                 progressTrack = Color(0x33FFFFFF),
@@ -331,10 +383,11 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
 
             FrontMkFlashVisualStyle.VIBRANT_LIGHT -> FlashSlidePalette(
                 bgStart = PureWhiteSurface,
-                bgMid = primaryContainer.copy(alpha = 0.36f),
-                bgEnd = primaryContainer.copy(alpha = 0.72f),
-                glowColor = primary.copy(alpha = 0.14f),
-                borderColor = primary.copy(alpha = 0.28f),
+                bgMid = primaryContainer.copy(alpha = 0.42f),
+                bgEnd = primaryContainer.copy(alpha = 0.78f),
+                glowColor = primary.copy(alpha = 0.16f),
+                sheenColor = Color.White.copy(alpha = 0.24f),
+                borderColor = primary.copy(alpha = 0.30f),
                 titleColor = InkPrimary,
                 priceColor = InkPrimary,
                 strikePriceColor = InkSecondary,
@@ -342,7 +395,7 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
                 tagContainer = primary,
                 tagContent = Color.White,
                 timerBoxBg = PureWhiteSurface,
-                timerBoxBorder = primary.copy(alpha = 0.24f),
+                timerBoxBorder = primary.copy(alpha = 0.26f),
                 timerText = InkPrimary,
                 timerColon = primary,
                 progressTrack = primary.copy(alpha = 0.14f),
@@ -356,19 +409,20 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
             )
 
             FrontMkFlashVisualStyle.ENERGETIC_CORAL -> FlashSlidePalette(
-                bgStart = Color(0xFFD93223),
+                bgStart = Color(0xFFD62B1D),
                 bgMid = CoralEditorialLight,
                 bgEnd = Color(0xFFF57C1F),
-                glowColor = Color(0x55FDE047),
-                borderColor = Color(0x55FFFFFF),
+                glowColor = Color(0x66FDE047),
+                sheenColor = Color.White.copy(alpha = 0.14f),
+                borderColor = Color(0x66FFFFFF),
                 titleColor = Color.White,
                 priceColor = Color.White,
                 strikePriceColor = Color(0xCCFFE4D6),
-                metaColor = Color(0xF2FFF7ED),
-                tagContainer = Color(0xFF1A1412),
+                metaColor = Color(0xF5FFF7ED),
+                tagContainer = Color(0xFF181210),
                 tagContent = Color(0xFFFDE047),
-                timerBoxBg = Color(0x47000000),
-                timerBoxBorder = Color(0x52FFFFFF),
+                timerBoxBg = Color(0x4F000000),
+                timerBoxBorder = Color(0x5AFFFFFF),
                 timerText = Color.White,
                 timerColon = Color(0xCCFFFFFF),
                 progressTrack = Color(0x40000000),
@@ -383,9 +437,10 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
 
             FrontMkFlashVisualStyle.MINIMAL_GLASS -> FlashSlidePalette(
                 bgStart = surface.copy(alpha = 0.96f),
-                bgMid = Color(0xFFF3F7FD),
-                bgEnd = EmeraldContainerLight.copy(alpha = 0.58f),
-                glowColor = EmeraldConversion.copy(alpha = 0.16f),
+                bgMid = Color(0xFFF1F6FD),
+                bgEnd = EmeraldContainerLight.copy(alpha = 0.62f),
+                glowColor = EmeraldConversion.copy(alpha = 0.18f),
+                sheenColor = Color.White.copy(alpha = 0.22f),
                 borderColor = outlineVariant.copy(alpha = 0.92f),
                 titleColor = InkPrimary,
                 priceColor = InkPrimary,
@@ -393,7 +448,7 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
                 metaColor = InkSecondary,
                 tagContainer = EmeraldContainerLight,
                 tagContent = EmeraldConversion,
-                timerBoxBg = Color(0xE8FFFFFF),
+                timerBoxBg = Color(0xECFFFFFF),
                 timerBoxBorder = PureWhiteBorder,
                 timerText = InkPrimary,
                 timerColon = InkSecondary,
@@ -415,6 +470,9 @@ private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePale
 private fun FrontMkFlashHeroSlide(
     offer: AffiliateOffer,
     style: FrontMkFlashVisualStyle,
+    page: Int,
+    pagerState: PagerState,
+    sheenPhaseProvider: () -> Float,
     onOpenOffer: () -> Unit
 ) {
     val palette = rememberSlidePalette(style)
@@ -429,6 +487,13 @@ private fun FrontMkFlashHeroSlide(
         label = "flash_slide_press"
     )
 
+    val originalPriceText = remember(offer.originalPrice, offer.promoPrice) {
+        if (offer.originalPrice > offer.promoPrice) Formatters.formatBrl(offer.originalPrice) else null
+    }
+    val promoPriceText = remember(offer.promoPrice) {
+        Formatters.formatBrl(offer.promoPrice)
+    }
+
     val cardShape = RoundedCornerShape(24.dp)
 
     Surface(
@@ -440,11 +505,17 @@ private fun FrontMkFlashHeroSlide(
         border = BorderStroke(1.dp, palette.borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .height(224.dp)
+            .height(228.dp)
             .graphicsLayer {
-                val s = pressScaleState.value
-                scaleX = s
-                scaleY = s
+                val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
+                val absOffset = pageOffset.absoluteValue
+                val depthScale = 1f - (absOffset * 0.055f)
+                val combinedScale = depthScale * pressScaleState.value
+                scaleX = combinedScale
+                scaleY = combinedScale
+                alpha = (1f - absOffset * 0.24f).coerceIn(0.72f, 1f)
+                rotationY = pageOffset * -5.5f
+                cameraDistance = 14f * density
             }
             .testTag("flash_hero_slide_${offer.id}")
     ) {
@@ -459,20 +530,29 @@ private fun FrontMkFlashHeroSlide(
                     )
                     val glowBrush = Brush.radialGradient(
                         colors = listOf(palette.glowColor, Color.Transparent),
-                        center = Offset(size.width * 0.84f, size.height * 0.22f),
-                        radius = size.maxDimension * 0.65f
+                        center = Offset(size.width * 0.84f, size.height * 0.20f),
+                        radius = size.maxDimension * 0.68f
                     )
-                    val subtleTopSheen = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                    val subtleTopRim = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
                         startY = 0f,
-                        endY = size.height * 0.34f
+                        endY = size.height * 0.30f
                     )
                     onDrawBehind {
                         drawRect(brush = baseBrush)
                         drawRect(brush = glowBrush)
-                        if (style == FrontMkFlashVisualStyle.MINIMAL_GLASS || style == FrontMkFlashVisualStyle.ENERGETIC_CORAL) {
-                            drawRect(brush = subtleTopSheen)
-                        }
+                        drawRect(brush = subtleTopRim)
+
+                        // Animated diagonal specular sheen rendered strictly on GPU (zero recompositions)
+                        val phase = sheenPhaseProvider()
+                        val sweepX = size.width * phase
+                        val sheenWidth = size.width * 0.36f
+                        val sheenBrush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, palette.sheenColor, Color.Transparent),
+                            start = Offset(sweepX - sheenWidth, 0f),
+                            end = Offset(sweepX + sheenWidth, size.height)
+                        )
+                        drawRect(brush = sheenBrush)
                     }
                 }
                 .padding(16.dp)
@@ -487,35 +567,32 @@ private fun FrontMkFlashHeroSlide(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.tagContainer
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.tagContainer)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (offer.stockCount in 1L..8L) Icons.Filled.LocalFireDepartment else Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = palette.tagContent,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (offer.flashDeal) "RELÂMPAGO" else "OFERTA TOP",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
-                                ),
-                                color = palette.tagContent,
-                                maxLines = 1
-                            )
-                        }
+                        Icon(
+                            imageVector = if (offer.stockCount in 1L..8L) Icons.Filled.LocalFireDepartment else Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = palette.tagContent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (offer.flashDeal) "RELÂMPAGO" else "DESTAQUE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = palette.tagContent,
+                            maxLines = 1
+                        )
                     }
 
-                    // Isolated 1-second timer blocks (only these 3 blocks recompose on tick)
                     FrontMkCountdownBlocks(
                         endsAtMillis = offer.flashEndsAtMillis,
                         boxBg = palette.timerBoxBg,
@@ -525,7 +602,7 @@ private fun FrontMkFlashHeroSlide(
                     )
                 }
 
-                // Middle Body: Left Product Details + Stock Urgency Bar | Right Floating Real Product Photo
+                // Middle Body: Left Details + Stock Urgency | Right Depth-Parallax Real Product Photo
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -553,9 +630,9 @@ private fun FrontMkFlashHeroSlide(
                         )
 
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (offer.originalPrice > offer.promoPrice) {
+                            if (originalPriceText != null) {
                                 Text(
-                                    text = Formatters.formatBrl(offer.originalPrice),
+                                    text = originalPriceText,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 11.sp,
                                         textDecoration = TextDecoration.LineThrough
@@ -569,7 +646,7 @@ private fun FrontMkFlashHeroSlide(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = Formatters.formatBrl(offer.promoPrice),
+                                    text = promoPriceText,
                                     style = MaterialTheme.typography.headlineSmall.copy(
                                         fontFamily = OutfitFontFamily,
                                         fontSize = if (palette.emphasizeBigPrice) 23.sp else 21.sp,
@@ -596,7 +673,6 @@ private fun FrontMkFlashHeroSlide(
                             }
                         }
 
-                        // Real-data Stock Urgency Bar
                         FrontMkStockUrgencyBar(
                             stockCount = offer.stockCount,
                             conversionCount = offer.conversionCount,
@@ -607,18 +683,24 @@ private fun FrontMkFlashHeroSlide(
                         )
                     }
 
-                    // Right Showcase: Floating Pure-White Real Product Photo + Discount Stamp
+                    // Right Showcase with GPU Parallax Glide
                     Box(
                         modifier = Modifier
-                            .width(106.dp)
+                            .width(108.dp)
                             .fillMaxHeight()
+                            .graphicsLayer {
+                                val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
+                                translationX = pageOffset * 26.dp.toPx()
+                                scaleX = 1f - (pageOffset.absoluteValue * 0.06f)
+                                scaleY = 1f - (pageOffset.absoluteValue * 0.06f)
+                            }
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = PureWhiteSurface,
-                            shadowElevation = 3.dp,
-                            border = BorderStroke(0.9.dp, Color(0xFFE6EAF2)),
-                            modifier = Modifier.fillMaxSize()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(PureWhiteSurface)
+                                .border(0.9.dp, Color(0xFFE6EAF2), RoundedCornerShape(18.dp))
                         ) {
                             SmartOfferImage(
                                 imageUrl = offer.imageUrl,
@@ -626,6 +708,7 @@ private fun FrontMkFlashHeroSlide(
                                 contentDescription = offer.title,
                                 contentScale = ContentScale.Fit,
                                 fallbackIconSize = 34.dp,
+                                decodeSizePx = 420,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(8.dp)
@@ -633,13 +716,13 @@ private fun FrontMkFlashHeroSlide(
                         }
 
                         if (offer.discountPercent > 0L) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = palette.discountPillBg,
-                                shadowElevation = 2.dp,
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 5.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.discountPillBg)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = "-${offer.discountPercent}%",
@@ -648,8 +731,7 @@ private fun FrontMkFlashHeroSlide(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     ).tabularNumbers(),
-                                    color = palette.discountPillText,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    color = palette.discountPillText
                                 )
                             }
                         }
@@ -684,64 +766,60 @@ private fun FrontMkFlashHeroSlide(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (offer.couponCode.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = palette.timerBoxBg,
-                                border = BorderStroke(0.6.dp, palette.timerBoxBorder)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.timerBoxBg)
+                                    .border(0.6.dp, palette.timerBoxBorder, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocalOffer,
-                                        contentDescription = null,
-                                        tint = palette.timerText,
-                                        modifier = Modifier.size(10.dp)
-                                    )
-                                    Text(
-                                        text = offer.couponCode,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = palette.timerText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Filled.LocalOffer,
+                                    contentDescription = null,
+                                    tint = palette.timerText,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = offer.couponCode,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = palette.timerText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
                     Spacer(Modifier.width(8.dp))
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = palette.ctaContainer
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.ctaContainer)
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Ver oferta",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = palette.ctaContent,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = palette.ctaContent,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
+                        Text(
+                            text = "Ver oferta",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = palette.ctaContent,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = palette.ctaContent,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
                 }
             }
@@ -826,10 +904,12 @@ private fun CountdownUnitTile(
     border: Color,
     textColor: Color
 ) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = bg,
-        border = BorderStroke(0.7.dp, border)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .border(0.7.dp, border, RoundedCornerShape(6.dp))
+            .padding(horizontal = 5.dp, vertical = 2.5.dp)
     ) {
         Text(
             text = value,
@@ -838,8 +918,7 @@ private fun CountdownUnitTile(
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
             ).tabularNumbers(),
-            color = textColor,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.5.dp)
+            color = textColor
         )
     }
 }
@@ -957,30 +1036,28 @@ private fun FrontMkFlashEmptySlide(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = palette.tagContainer
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.tagContainer)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bolt,
-                            contentDescription = null,
-                            tint = palette.tagContent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "OFERTAS RELÂMPAGO",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = palette.tagContent
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = palette.tagContent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "OFERTAS RELÂMPAGO",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = palette.tagContent
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1004,27 +1081,25 @@ private fun FrontMkFlashEmptySlide(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = palette.ctaContainer
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.ctaContainer)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Explorar",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.ctaContent
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = palette.ctaContent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        Text(
+                            text = "Explorar",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = palette.ctaContent
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = palette.ctaContent,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }

@@ -68,6 +68,7 @@ class LinkPhotoExtractor @Inject constructor(
     private val themePreferencesRepository: ThemePreferencesRepository
 ) {
     private val previewCache = ConcurrentHashMap<String, LinkPreviewResult>()
+    private val negativeCache = ConcurrentHashMap<String, Long>()
     private val inFlight = ConcurrentHashMap<String, Deferred<LinkPreviewResult>>()
     private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -86,15 +87,35 @@ class LinkPhotoExtractor @Inject constructor(
     fun peekCachedFeaturedPhoto(rawUrl: String): String? =
         peekCached(rawUrl)?.featuredImageUrl?.takeIf { it.startsWith("https://") }
 
+    fun isNegativeCached(rawUrl: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val key = normalizeCacheKey(rawUrl)
+        if (key.isBlank()) return true
+        val failedAt = negativeCache[key] ?: return false
+        if (nowMillis - failedAt <= NEGATIVE_CACHE_TTL_MS) return true
+        negativeCache.remove(key)
+        return false
+    }
+
     suspend fun extract(rawUrl: String, forceRefresh: Boolean = false): LinkPreviewResult {
         val trimmed = rawUrl.trim()
         val key = normalizeCacheKey(trimmed)
 
         if (!forceRefresh) {
             previewCache[key]?.let { return it }
+            if (isNegativeCached(trimmed)) {
+                return LinkPreviewResult(
+                    sourceUrl = trimmed,
+                    finalUrl = trimmed,
+                    detectedPlatform = detectPlatform(trimmed),
+                    featuredImageUrl = null,
+                    extractionSource = "negative_cache"
+                )
+            }
             inFlight[key]?.let { existing ->
                 return existing.await()
             }
+        } else {
+            negativeCache.remove(key)
         }
 
         val deferred = resolverScope.async {
@@ -114,8 +135,17 @@ class LinkPhotoExtractor @Inject constructor(
         }
 
         val result = deferred.await()
-        if (result.featuredImageUrl != null || result.detectedPlatform != null) {
+        if (result.featuredImageUrl != null) {
+            negativeCache.remove(key)
             previewCache[key] = result
+        } else {
+            if (negativeCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+                negativeCache.clear()
+            }
+            negativeCache[key] = System.currentTimeMillis()
+            if (result.detectedPlatform != null) {
+                previewCache[key] = result
+            }
         }
         return result
     }
@@ -785,6 +815,8 @@ class LinkPhotoExtractor @Inject constructor(
         private const val MAX_HTML_BYTES = 512 * 1024
         private const val MAX_JSON_BYTES = 256 * 1024
         private const val MAX_CANDIDATES = 6
+        private const val NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000L
+        private const val MAX_NEGATIVE_CACHE_ENTRIES = 512
 
         @Volatile
         private var globalInstance: LinkPhotoExtractor? = null
@@ -796,9 +828,13 @@ class LinkPhotoExtractor @Inject constructor(
         fun peekGlobalPhoto(affiliateUrl: String): String? =
             globalInstance?.peekCachedFeaturedPhoto(affiliateUrl)
 
+        fun isGloballyNegativeCached(affiliateUrl: String): Boolean =
+            globalInstance?.isNegativeCached(affiliateUrl) ?: false
+
         suspend fun resolveGlobalPhoto(affiliateUrl: String): String? {
             val extractor = globalInstance ?: return null
             if (affiliateUrl.isBlank()) return null
+            if (extractor.isNegativeCached(affiliateUrl)) return null
             return runCatching {
                 extractor.extract(affiliateUrl).featuredImageUrl
             }.getOrNull()

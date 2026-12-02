@@ -1,4 +1,5 @@
 import { handleMcpRequest } from "./mcp.js";
+import { handleAiChatRequest } from "./aiGateway.js";
 
 /**
  * FrontMK Offers — Private Cloudflare R2 Media Gateway Worker (`appoffer-media`).
@@ -630,6 +631,11 @@ export default {
         return await handleMcpRequest(request, env);
       }
 
+      // Authenticated Server-Side AI Streaming Gateway (POST /ai/chat) — keeps API key strictly in Worker Secrets
+      if (pathname === "/ai/chat" && method === "POST") {
+        return await handleAiChatRequest(request, env, authenticateWriteRequest);
+      }
+
       if (!env || !env.APPOFFER_MEDIA) {
         return jsonResponse({ ok: false, error: "R2 bucket binding APPOFFER_MEDIA is missing" }, 500);
       }
@@ -647,6 +653,9 @@ export default {
           writePolicy: "firebase-auth-or-worker-token",
           workerTokenConfigured: Boolean(
             env.R2_MEDIA_WORKER_TOKEN && env.R2_MEDIA_WORKER_TOKEN.trim().length >= 32
+          ),
+          aiGatewayConfigured: Boolean(
+            env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length >= 10
           ),
         });
       }

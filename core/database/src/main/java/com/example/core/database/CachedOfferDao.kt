@@ -58,6 +58,9 @@ interface CachedOfferDao {
     @Query("SELECT * FROM cached_offers WHERE active = 1 ORDER BY flashDeal DESC, discountPercent DESC, createdAtMillis DESC")
     fun observeAllActive(): Flow<List<CachedOfferEntity>>
 
+    @Query("SELECT * FROM cached_offers")
+    suspend fun getAllNow(): List<CachedOfferEntity>
+
     @Query("SELECT * FROM cached_offers WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): CachedOfferEntity?
 
@@ -69,6 +72,9 @@ interface CachedOfferDao {
 
     @Query("DELETE FROM cached_offers WHERE id = :offerId")
     suspend fun deleteById(offerId: String)
+
+    @Query("DELETE FROM cached_offers WHERE id IN (:offerIds)")
+    suspend fun deleteByIds(offerIds: List<String>)
 
     @Query("UPDATE cached_offers SET stockCount = :stock, updatedAtMillis = :updatedAt WHERE id = :offerId")
     suspend fun updateStock(offerId: String, stock: Long, updatedAt: Long)
@@ -97,6 +103,9 @@ interface RemoteKeyDao {
 
     @Query("SELECT * FROM remote_keys WHERE offerId = :offerId")
     suspend fun remoteKeyByOfferId(offerId: String): RemoteKeyEntity?
+
+    @Query("DELETE FROM remote_keys WHERE offerId IN (:offerIds)")
+    suspend fun deleteByIds(offerIds: List<String>)
 
     @Query("DELETE FROM remote_keys")
     suspend fun clearRemoteKeys()

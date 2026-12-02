@@ -54,6 +54,7 @@ import com.example.domain.intelligence.MkBudgetTier
 import com.example.domain.intelligence.MkChatMessage
 import com.example.domain.intelligence.MkConversationalIntentType
 import com.example.domain.intelligence.MkDefaultQuickFilterChips
+import com.example.domain.intelligence.MkGeminiTransportMode
 import com.example.domain.intelligence.MkGuidedFilterState
 import com.example.domain.intelligence.MkIntelligenceEngine
 import com.example.domain.intelligence.MkIntelligenceIntentParser
@@ -1218,6 +1219,10 @@ class MainAppViewModel @Inject constructor(
         _mkIntelligenceState.update { it.copy(reasoningDisplayMode = mode) }
     }
 
+    fun selectMkGeminiTransportMode(mode: MkGeminiTransportMode) {
+        _mkIntelligenceState.update { it.copy(geminiTransportMode = mode) }
+    }
+
     fun cancelMkActiveGeneration() {
         mkLocalModelManager.cancelActiveGeneration()
         activeMkGenerationJob?.cancel()
@@ -1514,6 +1519,7 @@ class MainAppViewModel @Inject constructor(
                 previousIntent = currentState.lastParsedIntent,
                 globalMemories = currentState.globalMemories,
                 personalMemories = currentState.personalMemories,
+                geminiTransportMode = currentState.geminiTransportMode,
                 onThinkingUpdate = { label, steps, tools ->
                     _mkIntelligenceState.update { s ->
                         s.copy(

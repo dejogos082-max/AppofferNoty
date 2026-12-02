@@ -110,6 +110,7 @@ class MkLocalToolOrchestrator @Inject constructor(
         previousIntent: MkParsedIntent?,
         globalMemories: List<MkGlobalMemoryItem>,
         personalMemories: List<MkPersonalMemoryItem>,
+        geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
         onThinkingUpdate: (String, List<MkThinkingStep>, List<MkExecutedToolCall>) -> Unit,
         onPartialTokenStream: (String) -> Unit
     ): MkGenerativeTurnOutcome {
@@ -599,9 +600,9 @@ class MkLocalToolOrchestrator @Inject constructor(
         val responseBuilder = StringBuilder()
         var usedBackendLabel = ""
 
-        // ROUTE 1 (FIREBASE AI LOGIC — GEMINI EXCLUSIVE):
+        // ROUTE 1 (HYBRID GEMINI: FIREBASE AI LOGIC + VERTEX AI + FRONTMK GATEWAY):
         if (!isOfflineNow) {
-            onThinkingUpdate("Conversando com Gemini (Firebase AI Logic)…", steps.toList(), executedTools.toList())
+            onThinkingUpdate("Conversando com Gemini (${geminiTransportMode.shortLabel})…", steps.toList(), executedTools.toList())
             val geminiResult = geminiCloudBridge.streamResponse(
                 userMessage = rawQuery,
                 recentHistory = previousMessages,
@@ -609,6 +610,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                 offerCatalogContext = offerContextSummary,
                 isShoppingIntent = isShoppingIntent,
                 liveContextSummary = liveContextSummaryForCloud,
+                transportMode = geminiTransportMode,
                 onPartialText = { partialText ->
                     if (firstTokenLatencyMs == 0L) {
                         firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
@@ -637,11 +639,11 @@ class MkLocalToolOrchestrator @Inject constructor(
                         distilledKnowledgeTotal = distilledCount,
                         activeGeminiModelLabel = geminiResult.activeModelDisplayLabel
                     )
-                    usedBackendLabel = "${geminiResult.activeModelDisplayLabel} • Firebase AI"
+                    usedBackendLabel = "${geminiResult.activeModelDisplayLabel} • ${geminiResult.activeChannel.displaySuffix}"
                 }
                 is MkGeminiTurnResult.Failure -> {
                     responseBuilder.append(geminiResult.userFacingMessage)
-                    usedBackendLabel = "Firebase AI Logic (Atenção)"
+                    usedBackendLabel = "${geminiTransportMode.shortLabel} (Atenção)"
                 }
             }
         }

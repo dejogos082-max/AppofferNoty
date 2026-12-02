@@ -379,5 +379,6 @@ data class MkIntelligenceUiState(
     val totalMemoryCount: Int = 0,
     val knowledgePackStatus: MkKnowledgePackStatus = MkKnowledgePackStatus(),
     val localModelStatus: MkLocalModelRuntimeStatus = MkLocalModelRuntimeStatus(),
+    val geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
     val isDeviceOffline: Boolean = false
 )

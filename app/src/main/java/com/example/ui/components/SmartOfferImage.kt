@@ -35,10 +35,64 @@ import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.OfferCutoutRepository
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Displays an offer's featured photo with memorized Coil GPU ImageRequests and draw-phase shimmer,
- * seamlessly supporting:
+ * Bounded, thread-safe TTL negative cache for failed remote image URLs so LazyVerticalGrid
+ * recycling never retries broken URLs or restarts shimmer/fallback loops on every scroll pass.
+ */
+class FrontMkImageNegativeCache(
+    private val ttlMillis: Long = DEFAULT_TTL_MS,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES
+) {
+    private val failedTimestamps = ConcurrentHashMap<String, Long>()
+
+    fun markFailed(url: String, nowMillis: Long = System.currentTimeMillis()) {
+        val key = url.trim()
+        if (key.isEmpty()) return
+        if (failedTimestamps.size >= maxEntries && !failedTimestamps.containsKey(key)) {
+            pruneExpired(nowMillis)
+            if (failedTimestamps.size >= maxEntries) {
+                failedTimestamps.clear()
+            }
+        }
+        failedTimestamps[key] = nowMillis
+    }
+
+    fun isFailed(url: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val key = url.trim()
+        if (key.isEmpty()) return false
+        val failedAt = failedTimestamps[key] ?: return false
+        if (nowMillis - failedAt <= ttlMillis) return true
+        failedTimestamps.remove(key)
+        return false
+    }
+
+    fun clear() {
+        failedTimestamps.clear()
+    }
+
+    private fun pruneExpired(nowMillis: Long) {
+        val iterator = failedTimestamps.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMillis - entry.value > ttlMillis) {
+                iterator.remove()
+            }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_TTL_MS: Long = 10 * 60 * 1000L
+        const val DEFAULT_MAX_ENTRIES: Int = 512
+
+        val Shared = FrontMkImageNegativeCache()
+    }
+}
+
+/**
+ * Displays an offer's featured photo with memorized Coil GPU ImageRequests, bounded decode size,
+ * zero Main-Thread disk I/O, and process-level negative caching + deduplication for missing media:
  * 1. Private Cloudflare R2 media stored under `r2://<mediaId>`,
  * 2. Legacy transparent PNG cutouts stored under `cutout://<id>`,
  * 3. Explicit `https://` image URLs, and
@@ -51,31 +105,54 @@ fun SmartOfferImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
-    fallbackIconSize: Dp = 30.dp
+    fallbackIconSize: Dp = 30.dp,
+    enableCrossfade: Boolean = true,
+    decodeSizePx: Int = 0
 ) {
     val context = LocalContext.current
     val trimmedImage = remember(imageUrl) { imageUrl.trim() }
+    val trimmedAffiliate = remember(affiliateUrl) { affiliateUrl.trim() }
     val isManagedMedia = remember(trimmedImage) { OfferCutoutRepository.isCutoutUri(trimmedImage) }
     val initialExplicit = remember(trimmedImage) {
         trimmedImage.takeIf { it.startsWith("https://") }
     }
 
+    // Strictly O(1) memory-only lookups during composition — zero File.exists()/File.length() on Main Thread
     var mediaFile by remember(trimmedImage) {
         mutableStateOf<File?>(
             if (isManagedMedia) OfferCutoutRepository.peekGlobalCutoutFile(trimmedImage) else null
         )
     }
     var mediaResolveDone by remember(trimmedImage) {
-        mutableStateOf(!isManagedMedia || mediaFile != null)
+        mutableStateOf(
+            !isManagedMedia ||
+                mediaFile != null ||
+                OfferCutoutRepository.isKnownMissingGlobal(trimmedImage)
+        )
     }
-    var explicitFailed by remember(trimmedImage, affiliateUrl) { mutableStateOf(false) }
-    var resolvedFromLink by remember(affiliateUrl) {
-        mutableStateOf(LinkPhotoExtractor.peekGlobalPhoto(affiliateUrl))
+    var explicitFailed by remember(trimmedImage) {
+        mutableStateOf(
+            initialExplicit != null && FrontMkImageNegativeCache.Shared.isFailed(initialExplicit)
+        )
     }
-    var isResolving by remember(trimmedImage, affiliateUrl) { mutableStateOf(false) }
+    var resolvedFromLink by remember(trimmedAffiliate) {
+        mutableStateOf(
+            LinkPhotoExtractor.peekGlobalPhoto(trimmedAffiliate)
+                ?.takeUnless { FrontMkImageNegativeCache.Shared.isFailed(it) }
+        )
+    }
+    var linkResolveDone by remember(trimmedAffiliate) {
+        mutableStateOf(
+            resolvedFromLink != null ||
+                !trimmedAffiliate.startsWith("https://") ||
+                LinkPhotoExtractor.isGloballyNegativeCached(trimmedAffiliate)
+        )
+    }
+    var resolvedLinkFailed by remember(trimmedAffiliate) { mutableStateOf(false) }
+    var isResolving by remember(trimmedImage, trimmedAffiliate) { mutableStateOf(false) }
 
     LaunchedEffect(trimmedImage, isManagedMedia) {
-        if (isManagedMedia && mediaFile == null) {
+        if (isManagedMedia && mediaFile == null && !mediaResolveDone) {
             isResolving = true
             mediaFile = OfferCutoutRepository.resolveGlobalCutoutFile(trimmedImage)
             mediaResolveDone = true
@@ -84,33 +161,42 @@ fun SmartOfferImage(
     }
 
     val mediaMissing = isManagedMedia && mediaResolveDone && mediaFile == null
-    val needsLinkResolution = ((!isManagedMedia && (initialExplicit == null || explicitFailed)) || mediaMissing) &&
-        resolvedFromLink == null &&
-        affiliateUrl.startsWith("https://")
+    val needsLinkResolution =
+        ((!isManagedMedia && (initialExplicit == null || explicitFailed)) || mediaMissing) &&
+            resolvedFromLink == null &&
+            !linkResolveDone &&
+            trimmedAffiliate.startsWith("https://")
 
-    LaunchedEffect(affiliateUrl, needsLinkResolution) {
+    LaunchedEffect(trimmedAffiliate, needsLinkResolution) {
         if (needsLinkResolution) {
             isResolving = true
-            resolvedFromLink = LinkPhotoExtractor.resolveGlobalPhoto(affiliateUrl)
+            val found = LinkPhotoExtractor.resolveGlobalPhoto(trimmedAffiliate)
+            if (found != null && !FrontMkImageNegativeCache.Shared.isFailed(found)) {
+                resolvedFromLink = found
+            }
+            linkResolveDone = true
             isResolving = false
         }
     }
 
-    val localModel = mediaFile?.takeIf { it.exists() && it.length() > 0L }
+    val localModel = mediaFile
     val effectiveUrl = when {
         localModel != null -> null
         initialExplicit != null && !explicitFailed -> initialExplicit
-        resolvedFromLink != null -> resolvedFromLink
+        resolvedFromLink != null && !resolvedLinkFailed -> resolvedFromLink
         else -> null
     }
 
     when {
         localModel != null -> {
-            val localRequest = remember(context, localModel.absolutePath) {
+            val localRequest = remember(context, localModel.absolutePath, enableCrossfade, decodeSizePx) {
                 ImageRequest.Builder(context)
                     .data(localModel)
                     .precision(Precision.INEXACT)
-                    .crossfade(120)
+                    .apply {
+                        if (decodeSizePx > 0) size(decodeSizePx, decodeSizePx)
+                        if (enableCrossfade) crossfade(120) else crossfade(false)
+                    }
                     .build()
             }
             Box(
@@ -129,11 +215,14 @@ fun SmartOfferImage(
         }
 
         effectiveUrl != null -> {
-            val remoteRequest = remember(context, effectiveUrl) {
+            val remoteRequest = remember(context, effectiveUrl, enableCrossfade, decodeSizePx) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
                     .precision(Precision.INEXACT)
-                    .crossfade(120)
+                    .apply {
+                        if (decodeSizePx > 0) size(decodeSizePx, decodeSizePx)
+                        if (enableCrossfade) crossfade(120) else crossfade(false)
+                    }
                     .build()
             }
             AsyncImage(
@@ -141,8 +230,11 @@ fun SmartOfferImage(
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 onError = {
+                    FrontMkImageNegativeCache.Shared.markFailed(effectiveUrl)
                     if (effectiveUrl == initialExplicit && !explicitFailed) {
                         explicitFailed = true
+                    } else if (effectiveUrl == resolvedFromLink && !resolvedLinkFailed) {
+                        resolvedLinkFailed = true
                     }
                 },
                 modifier = modifier
@@ -193,7 +285,7 @@ fun SmartOfferImage(
 
 /**
  * Displays a user profile avatar stored either in private Cloudflare R2 (`r2://<mediaId>`)
- * or as a standard Google/HTTPS photo URL.
+ * or as a standard HTTPS photo URL, without synchronous Main-Thread disk I/O.
  */
 @Composable
 fun SmartProfileAvatarImage(
@@ -219,7 +311,7 @@ fun SmartProfileAvatarImage(
     }
 
     val model: Any? = when {
-        isR2 -> r2File?.takeIf { it.exists() && it.length() > 0L }
+        isR2 -> r2File
         trimmed.startsWith("https://") -> trimmed
         else -> null
     }
@@ -229,6 +321,7 @@ fun SmartProfileAvatarImage(
             ImageRequest.Builder(context)
                 .data(model)
                 .precision(Precision.INEXACT)
+                .size(256, 256)
                 .crossfade(120)
                 .build()
         }

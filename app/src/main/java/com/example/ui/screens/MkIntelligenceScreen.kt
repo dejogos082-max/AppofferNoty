@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
@@ -88,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.FrostedGlassCard
 import com.example.data.model.AffiliateOffer
 import com.example.domain.intelligence.MkChatMessage
+import com.example.domain.intelligence.MkGeminiTransportMode
 import com.example.domain.intelligence.MkIntelligenceUiState
 import com.example.domain.intelligence.MkKnowledgePackTier
 import com.example.domain.intelligence.MkReasoningDisplayMode
@@ -123,6 +125,7 @@ fun MkIntelligenceScreen(
     onToggleAlert: (AffiliateOffer) -> Unit,
     onCancelGeneration: () -> Unit = {},
     onSelectReasoningDisplayMode: (MkReasoningDisplayMode) -> Unit = {},
+    onSelectGeminiTransportMode: (MkGeminiTransportMode) -> Unit = {},
     onSubmitMessageFeedback: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -311,9 +314,9 @@ fun MkIntelligenceScreen(
                             " • ${String.format("%.0f", modelStatus.lastTokensPerSecond)} tok/s"
                         } else ""
                         val statusText = if (state.isDeviceOffline) {
-                            "Sem conexão • Firebase AI Logic"
+                            "Sem conexão • ${state.geminiTransportMode.shortLabel}"
                         } else {
-                            "${modelStatus.activeGeminiModelLabel} • Firebase AI$speedSuffix"
+                            "${modelStatus.activeGeminiModelLabel} • ${state.geminiTransportMode.shortLabel}$speedSuffix"
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -331,12 +334,43 @@ fun MkIntelligenceScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = "Firebase AI Logic",
+                                    contentDescription = "Motor Gemini",
                                     tint = AuraViolet,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = statusText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "gemini_transport_toggle") {
+                        val nextMode = state.geminiTransportMode.nextMode()
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f),
+                            border = BorderStroke(0.9.dp, AuraCyan.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelectGeminiTransportMode(nextMode) }
+                                .testTag("mk_gemini_transport_selector")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Hub,
+                                    contentDescription = "Alternar modo de conexão Gemini",
+                                    tint = AuraCyan,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Via: ${state.geminiTransportMode.shortLabel}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

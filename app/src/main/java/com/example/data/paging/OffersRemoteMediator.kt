@@ -20,15 +20,82 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Date
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Pure diff result comparing currently cached Room rows against an incoming active-offer snapshot.
+ * Ignores volatile [CachedOfferEntity.cachedAtMillis] so identical Firestore snapshots become zero-write no-ops.
+ */
+data class OfferCacheDiff(
+    val toUpsert: List<CachedOfferEntity>,
+    val toDeleteIds: List<String>
+) {
+    val hasChanges: Boolean get() = toUpsert.isNotEmpty() || toDeleteIds.isNotEmpty()
+}
+
+fun CachedOfferEntity.contentEqualsIgnoringCacheTimestamp(other: CachedOfferEntity): Boolean =
+    id == other.id &&
+        title == other.title &&
+        description == other.description &&
+        platform == other.platform &&
+        category == other.category &&
+        originalPrice == other.originalPrice &&
+        promoPrice == other.promoPrice &&
+        discountPercent == other.discountPercent &&
+        imageUrl == other.imageUrl &&
+        videoUrl == other.videoUrl &&
+        affiliateUrl == other.affiliateUrl &&
+        couponCode == other.couponCode &&
+        stockCount == other.stockCount &&
+        flashDeal == other.flashDeal &&
+        flashEndsAtMillis == other.flashEndsAtMillis &&
+        targetSegment == other.targetSegment &&
+        active == other.active &&
+        clickCount == other.clickCount &&
+        conversionCount == other.conversionCount &&
+        commissionRate == other.commissionRate &&
+        externalId == other.externalId &&
+        createdBy == other.createdBy &&
+        createdAtMillis == other.createdAtMillis &&
+        updatedAtMillis == other.updatedAtMillis
+
+fun computeOfferCacheDiff(
+    existing: List<CachedOfferEntity>,
+    incoming: List<CachedOfferEntity>
+): OfferCacheDiff {
+    val existingById = existing.associateBy { it.id }
+    val incomingIds = HashSet<String>(incoming.size * 2)
+    val toUpsert = ArrayList<CachedOfferEntity>()
+
+    for (item in incoming) {
+        incomingIds.add(item.id)
+        val current = existingById[item.id]
+        if (current == null || !current.contentEqualsIgnoringCacheTimestamp(item)) {
+            toUpsert.add(item)
+        }
+    }
+
+    val toDeleteIds = existing
+        .asSequence()
+        .map { it.id }
+        .filter { it !in incomingIds }
+        .toList()
+
+    return OfferCacheDiff(
+        toUpsert = toUpsert,
+        toDeleteIds = toDeleteIds
+    )
+}
 
 fun AffiliateOffer.toCachedEntity(nowMillis: Long = System.currentTimeMillis()): CachedOfferEntity =
     CachedOfferEntity(
@@ -130,40 +197,65 @@ class OffersRemoteMediator(
                 .get()
                 .await()
 
-            val allRemote = snapshot.toObjects(
-                AffiliateOffer::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).sortedWith(
-                compareByDescending<AffiliateOffer> { it.flashDeal }
-                    .thenByDescending { it.discountPercent }
-                    .thenByDescending { it.createdAt?.seconds ?: 0L }
-            )
+            val allRemote = withContext(Dispatchers.Default) {
+                snapshot.toObjects(
+                    AffiliateOffer::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedWith(
+                    compareByDescending<AffiliateOffer> { it.flashDeal }
+                        .thenByDescending { it.discountPercent }
+                        .thenByDescending { it.createdAt?.seconds ?: 0L }
+                )
+            }
 
             val fromIndex = (page * pageSize).coerceAtMost(allRemote.size)
             val toIndex = (fromIndex + pageSize).coerceAtMost(allRemote.size)
             val pageItems = if (fromIndex < toIndex) allRemote.subList(fromIndex, toIndex) else emptyList()
             val endReached = toIndex >= allRemote.size
             val now = System.currentTimeMillis()
+            val prevKey = if (page == 0) null else page - 1
+            val nextKey = if (endReached) null else page + 1
+            val entities = pageItems.map { it.toCachedEntity(nowMillis = now) }
 
-            database.withTransaction {
+            withContext(Dispatchers.IO) {
                 if (loadType == LoadType.REFRESH) {
-                    database.remoteKeyDao().clearRemoteKeys()
-                    database.cachedOfferDao().clearAll()
-                }
-                val prevKey = if (page == 0) null else page - 1
-                val nextKey = if (endReached) null else page + 1
-                val entities = pageItems.map { it.toCachedEntity(nowMillis = now) }
-                val keys = entities.map { entity ->
-                    RemoteKeyEntity(
-                        offerId = entity.id,
-                        prevKey = prevKey,
-                        nextKey = nextKey,
-                        createdAtMillis = now
-                    )
-                }
-                if (entities.isNotEmpty()) {
-                    database.cachedOfferDao().upsertAll(entities)
-                    database.remoteKeyDao().upsertAll(keys)
+                    val existing = database.cachedOfferDao().getAllNow()
+                    val diff = computeOfferCacheDiff(existing = existing, incoming = entities)
+                    if (diff.hasChanges || existing.isEmpty()) {
+                        database.withTransaction {
+                            diff.toDeleteIds.chunked(450).forEach { chunk ->
+                                database.cachedOfferDao().deleteByIds(chunk)
+                                database.remoteKeyDao().deleteByIds(chunk)
+                            }
+                            if (diff.toUpsert.isNotEmpty()) {
+                                database.cachedOfferDao().upsertAll(diff.toUpsert)
+                            }
+                            if (entities.isNotEmpty()) {
+                                val keys = entities.map { entity ->
+                                    RemoteKeyEntity(
+                                        offerId = entity.id,
+                                        prevKey = prevKey,
+                                        nextKey = nextKey,
+                                        createdAtMillis = now
+                                    )
+                                }
+                                database.remoteKeyDao().upsertAll(keys)
+                            }
+                        }
+                    }
+                } else if (entities.isNotEmpty()) {
+                    val keys = entities.map { entity ->
+                        RemoteKeyEntity(
+                            offerId = entity.id,
+                            prevKey = prevKey,
+                            nextKey = nextKey,
+                            createdAtMillis = now
+                        )
+                    }
+                    database.withTransaction {
+                        database.cachedOfferDao().upsertAll(entities)
+                        database.remoteKeyDao().upsertAll(keys)
+                    }
                 }
             }
 
@@ -257,26 +349,42 @@ class OffersPagingRepository @Inject constructor(
     }
 
     /**
-     * Mirrors real-time Firestore snapshot updates directly into the Room SQLite cache
-     * so offline navigation and Paging 3 stay instantaneously synchronized.
+     * Incrementally mirrors real-time Firestore snapshot updates into the Room SQLite cache
+     * on [Dispatchers.IO]. Skips Room writes completely when snapshot content is unchanged,
+     * preventing full-table invalidations and Paging 3 scroll resets.
      */
-    suspend fun mirrorActiveOffersToCache(offers: List<AffiliateOffer>) {
+    suspend fun mirrorActiveOffersToCache(offers: List<AffiliateOffer>) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
+        val incomingEntities = offers.map { it.toCachedEntity(nowMillis = now) }
+        val existingEntities = cachedOfferDao.getAllNow()
+        val diff = computeOfferCacheDiff(existing = existingEntities, incoming = incomingEntities)
+
+        if (!diff.hasChanges) {
+            _isOfflineMode.value = false
+            return@withContext
+        }
+
         database.withTransaction {
-            cachedOfferDao.clearAll()
-            remoteKeyDao.clearRemoteKeys()
-            if (offers.isNotEmpty()) {
-                val entities = offers.map { it.toCachedEntity(nowMillis = now) }
-                val keys = entities.map {
-                    RemoteKeyEntity(
-                        offerId = it.id,
-                        prevKey = null,
-                        nextKey = null,
-                        createdAtMillis = now
-                    )
+            if (incomingEntities.isEmpty()) {
+                cachedOfferDao.clearAll()
+                remoteKeyDao.clearRemoteKeys()
+            } else {
+                diff.toDeleteIds.chunked(450).forEach { chunk ->
+                    cachedOfferDao.deleteByIds(chunk)
+                    remoteKeyDao.deleteByIds(chunk)
                 }
-                cachedOfferDao.upsertAll(entities)
-                remoteKeyDao.upsertAll(keys)
+                if (diff.toUpsert.isNotEmpty()) {
+                    cachedOfferDao.upsertAll(diff.toUpsert)
+                    val keys = diff.toUpsert.map {
+                        RemoteKeyEntity(
+                            offerId = it.id,
+                            prevKey = null,
+                            nextKey = null,
+                            createdAtMillis = now
+                        )
+                    }
+                    remoteKeyDao.upsertAll(keys)
+                }
             }
         }
         _isOfflineMode.value = false

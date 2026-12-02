@@ -64,11 +64,13 @@ object AffiliateUrlValidator {
 }
 
 object Formatters {
-    private val brlFormat: NumberFormat = NumberFormat.getCurrencyInstance(Locale("pt", "BR"))
+    private val brlFormatLocal: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+        NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pt-BR"))
+    }
 
-    fun formatBrl(value: Double): String = brlFormat.format(value)
+    fun formatBrl(value: Double): String = brlFormatLocal.get()!!.format(value)
 
-    fun formatPercent(value: Double): String = String.format(Locale("pt", "BR"), "%.1f%%", value)
+    fun formatPercent(value: Double): String = String.format(Locale.forLanguageTag("pt-BR"), "%.1f%%", value)
 
     fun formatCountdown(endsAtMillis: Long, nowMillis: Long): String {
         val diff = (endsAtMillis - nowMillis).coerceAtLeast(0L)

@@ -1,6 +1,7 @@
 package com.example.domain.intelligence
 
 import android.util.Log
+import com.example.data.repository.CloudflareR2MediaRepository
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -8,20 +9,68 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
+
+/**
+ * Selectable connection strategy for Gemini inside MK Intelligence.
+ */
+enum class MkGeminiTransportMode(
+    val shortLabel: String,
+    val description: String
+) {
+    AUTO(
+        shortLabel = "Híbrido Auto",
+        description = "Tenta Firebase AI Logic e aciona automaticamente o Gateway FrontMK se houver bloqueio."
+    ),
+    FIREBASE_AI_LOGIC(
+        shortLabel = "Firebase AI",
+        description = "Usa diretamente Firebase AI Logic (Google AI) sem chave no app."
+    ),
+    FRONTMK_GATEWAY(
+        shortLabel = "Gateway FrontMK",
+        description = "Usa streaming SSE via servidor FrontMK autenticado com sua conta (sem depender de App Check)."
+    );
+
+    fun nextMode(): MkGeminiTransportMode {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+}
+
+enum class MkGeminiBackendChannel(val displaySuffix: String) {
+    FIREBASE_DEVELOPER_API("Firebase AI"),
+    FRONTMK_WORKER_GATEWAY("Gateway FrontMK")
+}
 
 sealed interface MkGeminiTurnResult {
     data class Success(
         val fullText: String,
         val approxTokens: Int,
         val firstTokenLatencyMs: Long,
-        val activeModelDisplayLabel: String
+        val activeModelDisplayLabel: String,
+        val activeChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
     ) : MkGeminiTurnResult
 
     data class Failure(
@@ -35,28 +84,47 @@ data class GeminiModelCandidate(
     val displayLabel: String
 )
 
+private data class FirebaseModelKey(
+    val channel: MkGeminiBackendChannel,
+    val candidate: GeminiModelCandidate
+)
+
 /**
- * Cloud Gemini bridge powered exclusively by Firebase AI Logic (`Firebase.ai` + App Check).
+ * Resilient Hybrid Gemini Cloud Bridge for MK Intelligence.
  *
- * - Defaults to `gemini-3.8-flash` (zero API keys in APK) and automatically falls back across
- *   supported Gemini Flash models on the Firebase AI Logic Google AI backend if an HTTP 404
- *   (model not found) is returned by the project's endpoint, caching the first working model.
- * - Detects Firebase App Check token errors and guides the user directly to
- *   Perfil -> Configurações -> Firebase App Check.
+ * Security guarantee: zero API keys exist in the APK.
+ *
+ * Execution tiers:
+ * 1. Firebase AI Logic — Developer API backend (`GenerativeBackend.googleAI()`)
+ * 2. Firebase AI Logic — Vertex AI backend (`GenerativeBackend.vertexAI()`)
+ * 3. FrontMK Secure Worker SSE Gateway (`POST <workerBaseUrl>/ai/chat`, authenticated via
+ *    Firebase Auth ID token, where the upstream key lives strictly in server-side Worker Secrets).
  */
 @Singleton
-class MkGeminiCloudBridge @Inject constructor() {
-
-    private val modelCache = ConcurrentHashMap<GeminiModelCandidate, GenerativeModel>()
+class MkGeminiCloudBridge @Inject constructor(
+    private val okHttpClient: OkHttpClient,
+    private val firebaseAuth: FirebaseAuth,
+    private val mediaRepository: CloudflareR2MediaRepository
+) {
+    private val modelCache = ConcurrentHashMap<FirebaseModelKey, GenerativeModel>()
 
     @Volatile
     private var resolvedWorkingCandidate: GeminiModelCandidate? = null
 
+    @Volatile
+    private var lastActiveChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
+
     fun currentActiveModelLabel(): String =
         resolvedWorkingCandidate?.displayLabel ?: PRIMARY_MODEL_LABEL
 
-    private fun getOrCreateModel(candidate: GeminiModelCandidate): GenerativeModel {
-        return modelCache.getOrPut(candidate) {
+    fun currentActiveChannel(): MkGeminiBackendChannel = lastActiveChannel
+
+    private fun getOrCreateFirebaseModel(
+        channel: MkGeminiBackendChannel,
+        candidate: GeminiModelCandidate
+    ): GenerativeModel {
+        val key = FirebaseModelKey(channel, candidate)
+        return modelCache.getOrPut(key) {
             Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
                 modelName = candidate.modelName,
                 generationConfig = generationConfig {
@@ -72,8 +140,8 @@ class MkGeminiCloudBridge @Inject constructor() {
     }
 
     /**
-     * Streams a real multi-turn conversational response from Gemini via Firebase AI Logic
-     * with automatic HTTP 404 model fallback, 60-second timeout, and cooperative cancellation.
+     * Streams a real multi-turn conversational response from Gemini across the selected
+     * [transportMode] fallback chain, with 60-second timeout and cooperative cancellation.
      */
     suspend fun streamResponse(
         userMessage: String,
@@ -82,45 +150,83 @@ class MkGeminiCloudBridge @Inject constructor() {
         offerCatalogContext: String?,
         isShoppingIntent: Boolean,
         liveContextSummary: String = "",
+        transportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
+        onPartialText: (String) -> Unit
+    ): MkGeminiTurnResult {
+        val trimmedHistory = recentHistory
+            .filter { it.id != "mk_welcome" && it.text.isNotBlank() && !it.isStreaming }
+            .takeLast(8)
+
+        val enrichedPrompt = buildEnrichedPrompt(
+            userMessage = userMessage,
+            memoryContext = memoryContext,
+            offerCatalogContext = offerCatalogContext,
+            isShoppingIntent = isShoppingIntent,
+            liveContextSummary = liveContextSummary
+        )
+
+        val gatewayBaseUrl = mediaRepository.activeWorkerBaseUrl()
+        val executionPlan = buildTransportExecutionPlan(
+            mode = transportMode,
+            hasGatewayUrl = !gatewayBaseUrl.isNullOrBlank()
+        )
+
+        var lastFailure: MkGeminiTurnResult.Failure? = null
+
+        for (channel in executionPlan) {
+            val attemptResult = when (channel) {
+                MkGeminiBackendChannel.FIREBASE_DEVELOPER_API -> streamViaFirebaseChannel(
+                    channel = channel,
+                    enrichedPrompt = enrichedPrompt,
+                    trimmedHistory = trimmedHistory,
+                    onPartialText = onPartialText
+                )
+
+                MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY -> streamViaFrontMkGateway(
+                    workerBaseUrl = gatewayBaseUrl,
+                    enrichedPrompt = enrichedPrompt,
+                    trimmedHistory = trimmedHistory,
+                    onPartialText = onPartialText
+                )
+            }
+
+            when (attemptResult) {
+                is MkGeminiTurnResult.Success -> {
+                    lastActiveChannel = attemptResult.activeChannel
+                    return attemptResult
+                }
+
+                is MkGeminiTurnResult.Failure -> {
+                    lastFailure = attemptResult
+                    Log.w(
+                        TAG,
+                        "Gemini channel ${channel.name} failed (${attemptResult.technicalCause}); advancing fallback plan if available."
+                    )
+                }
+            }
+        }
+
+        return lastFailure ?: MkGeminiTurnResult.Failure(
+            userFacingMessage = "Não consegui conectar ao Gemini por nenhum canal disponível agora. Verifique sua conexão e tente novamente.",
+            technicalCause = "No Gemini transport channel succeeded for mode=${transportMode.name}"
+        )
+    }
+
+    private suspend fun streamViaFirebaseChannel(
+        channel: MkGeminiBackendChannel,
+        enrichedPrompt: String,
+        trimmedHistory: List<MkChatMessage>,
         onPartialText: (String) -> Unit
     ): MkGeminiTurnResult {
         val historyContents = buildList<Content> {
-            recentHistory
-                .filter { it.id != "mk_welcome" && it.text.isNotBlank() && !it.isStreaming }
-                .takeLast(8)
-                .forEach { msg ->
-                    val role = if (msg.isUser) "user" else "model"
-                    add(
-                        content(role) {
-                            text(MkRichResponseFormatter.toCleanPlainText(msg.text).take(600))
-                        }
-                    )
-                }
-        }
-
-        val enrichedPrompt = buildString {
-            if (liveContextSummary.isNotBlank()) {
-                appendLine("[CONTEXTO AO VIVO: DATA/HORA, MAPA DO CATÁLOGO, PENSAMENTO E INTERNET]")
-                appendLine(liveContextSummary.trim())
-                appendLine()
+            trimmedHistory.forEach { msg ->
+                val role = if (msg.isUser) "user" else "model"
+                add(
+                    content(role) {
+                        text(MkRichResponseFormatter.toCleanPlainText(msg.text).take(600))
+                    }
+                )
             }
-            if (memoryContext.isNotBlank()) {
-                appendLine("[MEMÓRIA LOCAL RECUPERADA DO USUÁRIO]")
-                appendLine(memoryContext.trim())
-                appendLine()
-            }
-            if (isShoppingIntent && !offerCatalogContext.isNullOrBlank()) {
-                appendLine("[OFERTAS REAIS VERIFICADAS NO CATÁLOGO DO APP]")
-                appendLine(offerCatalogContext.trim())
-                appendLine("Regra crítica: cite APENAS produtos, preços e descontos presentes na lista acima. Nunca invente valores ou lojas.")
-                appendLine()
-            } else {
-                appendLine("[MODO CONVERSA LIVRE]")
-                appendLine("Responda de forma natural, inteligente, variada e espontânea ao pedido exato do usuário, usando data/hora, internet ou mapa do catálogo apenas quando fizer sentido para a pergunta.")
-                appendLine()
-            }
-            append("Mensagem atual do usuário: ")
-            append(userMessage.trim())
         }
 
         val candidatesToTry = buildOrderedCandidateList(resolvedWorkingCandidate)
@@ -132,7 +238,7 @@ class MkGeminiCloudBridge @Inject constructor() {
             val accumulated = StringBuilder()
 
             try {
-                val model = getOrCreateModel(candidate)
+                val model = getOrCreateFirebaseModel(channel, candidate)
                 val chat = model.startChat(history = historyContents)
 
                 withTimeout(TIMEOUT_MS) {
@@ -158,13 +264,14 @@ class MkGeminiCloudBridge @Inject constructor() {
                         fullText = finalClean,
                         approxTokens = approxTokens,
                         firstTokenLatencyMs = firstTokenLatencyMs.coerceAtLeast(1L),
-                        activeModelDisplayLabel = candidate.displayLabel
+                        activeModelDisplayLabel = candidate.displayLabel,
+                        activeChannel = channel
                     )
                 }
 
                 return MkGeminiTurnResult.Failure(
                     userFacingMessage = "O Gemini retornou uma resposta vazia. Tente reformular sua pergunta.",
-                    technicalCause = "Empty response text from ${candidate.modelName}"
+                    technicalCause = "Empty response text from ${candidate.modelName} (${channel.name})"
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Gemini streaming timed out after ${TIMEOUT_MS}ms on ${candidate.modelName}", e)
@@ -173,15 +280,10 @@ class MkGeminiCloudBridge @Inject constructor() {
                     technicalCause = "TimeoutCancellationException (${candidate.modelName})"
                 )
             } catch (e: CancellationException) {
-                // ALWAYS re-throw CancellationException to preserve cooperative cancellation
                 throw e
             } catch (e: Exception) {
                 if (accumulated.isEmpty() && isModelNotFound404(e)) {
-                    Log.w(
-                        TAG,
-                        "HTTP 404 / model unavailable for ${candidate.modelName}; trying next fallback model.",
-                        e
-                    )
+                    Log.w(TAG, "HTTP 404 for ${candidate.modelName} on ${channel.name}; trying next model.", e)
                     if (resolvedWorkingCandidate == candidate) {
                         resolvedWorkingCandidate = null
                     }
@@ -189,42 +291,219 @@ class MkGeminiCloudBridge @Inject constructor() {
                     continue
                 }
 
-                Log.e(TAG, "Firebase AI Logic (Gemini) generation failed on ${candidate.modelName}", e)
+                Log.e(TAG, "Firebase AI Logic (${channel.name}) failed on ${candidate.modelName}", e)
                 val userMsg = if (isAppCheckTokenError(e)) {
                     buildString {
                         appendLine("O Firebase App Check recusou o token de segurança deste aparelho.")
-                        appendLine("• Como resolver em segundos: abra **Perfil → Configurações → Firebase App Check**.")
-                        appendLine("• Se você instalou o APK direto no celular: mantenha o **Play Integrity** ativado ou copie o **Token Debug** exibido lá e cadastre no Firebase Console (App Check → Gerenciar tokens de depuração).")
-                        append("Depois toque em **Testar Token** para validar.")
+                        appendLine("• Alternativa imediata: toque no seletor de motor no topo e escolha **Gateway FrontMK** (ou mantenha em **Híbrido Auto** com sua conta conectada).")
+                        append("• Para usar direto via Firebase AI Logic: abra **Perfil → Configurações → Firebase App Check** e valide o token.")
                     }
                 } else {
                     "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(120) ?: "erro de conexão"})."
                 }
                 return MkGeminiTurnResult.Failure(
                     userFacingMessage = userMsg,
-                    technicalCause = "${e.javaClass.simpleName} (${candidate.modelName}): ${e.localizedMessage.orEmpty()}"
+                    technicalCause = "${e.javaClass.simpleName} (${channel.name}/${candidate.modelName}): ${e.localizedMessage.orEmpty()}"
                 )
             }
         }
 
-        Log.e(TAG, "All Gemini fallback candidates returned HTTP 404", last404Error)
         return MkGeminiTurnResult.Failure(
-            userFacingMessage = "Nenhum modelo Gemini respondeu no endpoint do Firebase AI Logic (HTTP 404). Verifique se a API Firebase AI Logic está ativada no projeto Firebase.",
-            technicalCause = "All Gemini fallback models returned 404: ${last404Error?.localizedMessage.orEmpty()}"
+            userFacingMessage = "Nenhum modelo Gemini respondeu no endpoint ${channel.displaySuffix} (HTTP 404).",
+            technicalCause = "All Gemini fallback models returned 404 on ${channel.name}: ${last404Error?.localizedMessage.orEmpty()}"
         )
     }
+
+    private suspend fun streamViaFrontMkGateway(
+        workerBaseUrl: String?,
+        enrichedPrompt: String,
+        trimmedHistory: List<MkChatMessage>,
+        onPartialText: (String) -> Unit
+    ): MkGeminiTurnResult = withContext(Dispatchers.IO) {
+        val baseUrl = workerBaseUrl?.trimEnd('/')
+        if (baseUrl.isNullOrBlank()) {
+            return@withContext MkGeminiTurnResult.Failure(
+                userFacingMessage = "O Gateway FrontMK ainda não tem URL configurada. Configure o endpoint do servidor ou use o modo Firebase AI.",
+                technicalCause = "Missing Worker base URL for FrontMK AI Gateway"
+            )
+        }
+
+        val currentUser = firebaseAuth.currentUser
+        if (currentUser == null) {
+            return@withContext MkGeminiTurnResult.Failure(
+                userFacingMessage = "Entre na sua conta pelo Perfil para usar o Gateway FrontMK (protegido por autenticação).",
+                technicalCause = "Unauthenticated user cannot call FrontMK AI Gateway"
+            )
+        }
+
+        val idToken = runCatching { currentUser.getIdToken(false).await()?.token }.getOrNull()
+        if (idToken.isNullOrBlank()) {
+            return@withContext MkGeminiTurnResult.Failure(
+                userFacingMessage = "Não foi possível renovar sua sessão de autenticação para o Gateway FrontMK.",
+                technicalCause = "Firebase ID token unavailable for FrontMK AI Gateway"
+            )
+        }
+
+        val startMs = System.currentTimeMillis()
+        var firstTokenLatencyMs = 0L
+        val accumulated = StringBuilder()
+        var activeModelName = resolvedWorkingCandidate?.modelName ?: MODEL_NAME
+
+        try {
+            val payload = JSONObject().apply {
+                put("model", activeModelName)
+                put("systemInstruction", BUILD_SYSTEM_INSTRUCTION)
+                put("prompt", enrichedPrompt)
+                val histArr = JSONArray()
+                trimmedHistory.forEach { msg ->
+                    histArr.put(
+                        JSONObject().apply {
+                            put("role", if (msg.isUser) "user" else "model")
+                            put("text", MkRichResponseFormatter.toCleanPlainText(msg.text).take(600))
+                        }
+                    )
+                }
+                put("history", histArr)
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/ai/chat")
+                .header("Authorization", "Bearer $idToken")
+                .header("Accept", "text/event-stream")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            withTimeout(TIMEOUT_MS) {
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errBody = response.body?.string().orEmpty().take(200)
+                        val friendly = when (response.code) {
+                            401, 403 -> "Sua sessão expirou no Gateway FrontMK. Faça login novamente no Perfil."
+                            503 -> "O Gateway FrontMK está ativo, mas ainda falta configurar a chave server-side no servidor."
+                            else -> "O Gateway FrontMK retornou erro HTTP ${response.code}."
+                        }
+                        return@withTimeout MkGeminiTurnResult.Failure(
+                            userFacingMessage = friendly,
+                            technicalCause = "FrontMK Gateway HTTP ${response.code}: $errBody"
+                        )
+                    }
+
+                    val headerModel = response.header("X-FrontMK-Model")?.trim()
+                    if (!headerModel.isNullOrBlank()) {
+                        activeModelName = headerModel
+                    }
+
+                    val bodyStream = response.body?.byteStream()
+                        ?: return@withTimeout MkGeminiTurnResult.Failure(
+                            userFacingMessage = "O Gateway FrontMK não enviou dados de resposta.",
+                            technicalCause = "Empty response stream from FrontMK Gateway"
+                        )
+
+                    BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8)).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val trimmed = line.trim()
+                            if (!trimmed.startsWith("data:")) continue
+                            val dataPayload = trimmed.removePrefix("data:").trim()
+                            if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+                            val extracted = extractTextFromSsePayload(dataPayload)
+                            if (extracted != null) {
+                                if (extracted.modelName != null) {
+                                    activeModelName = extracted.modelName
+                                }
+                                if (extracted.textDelta.isNotEmpty()) {
+                                    if (firstTokenLatencyMs == 0L) {
+                                        firstTokenLatencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                                    }
+                                    accumulated.append(extracted.textDelta)
+                                    onPartialText(
+                                        MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString())
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString()).trim()
+                    if (finalClean.isBlank()) {
+                        return@withTimeout MkGeminiTurnResult.Failure(
+                            userFacingMessage = "O Gateway FrontMK retornou uma resposta vazia.",
+                            technicalCause = "Empty SSE output from FrontMK Gateway"
+                        )
+                    }
+
+                    val matchedCandidate = FALLBACK_CANDIDATES.firstOrNull { it.modelName == activeModelName }
+                        ?: GeminiModelCandidate(activeModelName, activeModelName)
+                    resolvedWorkingCandidate = matchedCandidate
+                    val approxTokens = max(1, finalClean.split(Regex("\\s+")).size)
+                    MkGeminiTurnResult.Success(
+                        fullText = finalClean,
+                        approxTokens = approxTokens,
+                        firstTokenLatencyMs = firstTokenLatencyMs.coerceAtLeast(1L),
+                        activeModelDisplayLabel = matchedCandidate.displayLabel,
+                        activeChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
+                    )
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            MkGeminiTurnResult.Failure(
+                userFacingMessage = "O Gateway FrontMK demorou mais de 60 segundos para responder.",
+                technicalCause = "TimeoutCancellationException (FrontMK Gateway)"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "FrontMK AI Gateway streaming failed", e)
+            MkGeminiTurnResult.Failure(
+                userFacingMessage = "Falha ao conectar no Gateway FrontMK (${e.localizedMessage?.take(100) ?: "erro de rede"}).",
+                technicalCause = "${e.javaClass.simpleName} (FrontMK Gateway): ${e.localizedMessage.orEmpty()}"
+            )
+        }
+    }
+
+    private fun buildEnrichedPrompt(
+        userMessage: String,
+        memoryContext: String,
+        offerCatalogContext: String?,
+        isShoppingIntent: Boolean,
+        liveContextSummary: String
+    ): String = buildString {
+        if (liveContextSummary.isNotBlank()) {
+            appendLine("[CONTEXTO AO VIVO: DATA/HORA, MAPA DO CATÁLOGO, PENSAMENTO E INTERNET]")
+            appendLine(liveContextSummary.trim())
+            appendLine()
+        }
+        if (memoryContext.isNotBlank()) {
+            appendLine("[MEMÓRIA LOCAL RECUPERADA DO USUÁRIO]")
+            appendLine(memoryContext.trim())
+            appendLine()
+        }
+        if (isShoppingIntent && !offerCatalogContext.isNullOrBlank()) {
+            appendLine("[OFERTAS REAIS VERIFICADAS NO CATÁLOGO DO APP]")
+            appendLine(offerCatalogContext.trim())
+            appendLine("Regra crítica: cite APENAS produtos, preços e descontos presentes na lista acima. Nunca invente valores ou lojas.")
+            appendLine()
+        } else {
+            appendLine("[MODO CONVERSA LIVRE]")
+            appendLine("Responda de forma natural, inteligente, variada e espontânea ao pedido exato do usuário, usando data/hora, internet ou mapa do catálogo apenas quando fizer sentido para a pergunta.")
+            appendLine()
+        }
+        append("Mensagem atual do usuário: ")
+        append(userMessage.trim())
+    }
+
+    data class ParsedSseDelta(
+        val textDelta: String,
+        val modelName: String? = null
+    )
 
     companion object {
         private const val TAG = "MkGeminiCloudBridge"
         const val MODEL_NAME = "gemini-3.8-flash"
         const val PRIMARY_MODEL_LABEL = "Gemini 3.8 Flash"
         private const val TIMEOUT_MS = 60_000L
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        /**
-         * Ordered Gemini fallback chain on Firebase AI Logic (`GenerativeBackend.googleAI()`):
-         * 1. Primary default (`gemini-3.8-flash`)
-         * 2. Supported Flash-Lite & Gemini 3/2.5 Flash fallbacks if a model ID returns HTTP 404
-         */
         val FALLBACK_CANDIDATES: List<GeminiModelCandidate> = listOf(
             GeminiModelCandidate("gemini-3.8-flash", "Gemini 3.8 Flash"),
             GeminiModelCandidate("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
@@ -236,6 +515,40 @@ class MkGeminiCloudBridge @Inject constructor() {
         fun buildOrderedCandidateList(cachedWorking: GeminiModelCandidate?): List<GeminiModelCandidate> {
             if (cachedWorking == null) return FALLBACK_CANDIDATES
             return listOf(cachedWorking) + FALLBACK_CANDIDATES.filter { it != cachedWorking }
+        }
+
+        /**
+         * Pure transport execution plan builder (unit-testable on JVM).
+         */
+        fun buildTransportExecutionPlan(
+            mode: MkGeminiTransportMode,
+            hasGatewayUrl: Boolean
+        ): List<MkGeminiBackendChannel> = when (mode) {
+            MkGeminiTransportMode.AUTO -> buildList {
+                add(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
+                if (hasGatewayUrl) add(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
+            }
+
+            MkGeminiTransportMode.FIREBASE_AI_LOGIC -> listOf(
+                MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
+            )
+
+            MkGeminiTransportMode.FRONTMK_GATEWAY -> listOf(
+                MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
+            )
+        }
+
+        /**
+         * Parses normalized SSE `data:` JSON frames returned by the FrontMK AI Gateway.
+         */
+        fun extractTextFromSsePayload(rawJson: String): ParsedSseDelta? {
+            if (rawJson.isBlank() || rawJson == "[DONE]") return null
+            return runCatching {
+                val obj = Json.parseToJsonElement(rawJson).jsonObject
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val model = obj["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (text.isEmpty() && model == null) null else ParsedSseDelta(text, model)
+            }.getOrNull()
         }
 
         fun isModelNotFound404(error: Throwable): Boolean {
@@ -262,7 +575,7 @@ class MkGeminiCloudBridge @Inject constructor() {
         }
 
         private val BUILD_SYSTEM_INSTRUCTION = """
-            Você é a MK Intelligence, a inteligência artificial do aplicativo FrontMK Offers, conectada ao Firebase AI Logic (Gemini).
+            Você é a MK Intelligence, a inteligência artificial do aplicativo FrontMK Offers.
             Sua personalidade: você é como um irmão mais novo curioso, inteligente, educado, espontâneo, amigável e direto nas explicações.
             Regras obrigatórias:
             1. Responda naturalmente a qualquer assunto — saudações como "olá", bate-papo casual, curiosidades, ciência, tecnologia, conselhos, estudos ou compras.

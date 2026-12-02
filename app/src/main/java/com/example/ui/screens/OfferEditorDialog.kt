@@ -17,14 +17,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -404,7 +404,7 @@ internal fun OfferEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         Surface(
@@ -415,9 +415,9 @@ internal fun OfferEditorDialog(
         ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
                     TopAppBar(
-                        modifier = Modifier.statusBarsPadding(),
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surface
                         ),
@@ -435,14 +435,16 @@ internal fun OfferEditorDialog(
                             Column {
                                 Text(
                                     text = if (isNewOffer) "Novo Produto" else "Editar Produto",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (isActive) "Ativo na vitrine" else "Pausado (oculto na vitrine)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                                    color = if (isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },
@@ -477,18 +479,47 @@ internal fun OfferEditorDialog(
                                     )
                                 }
                             }
+                            Button(
+                                onClick = { submitOffer() },
+                                enabled = !isSavingOffer,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .height(38.dp)
+                                    .testTag("offer_editor_top_save_button")
+                            ) {
+                                if (isSavingOffer) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Salvar",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
                         }
                     )
                 },
                 bottomBar = {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .navigationBarsPadding()
                                 .imePadding()
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1429,7 +1460,21 @@ internal fun OfferEditorDialog(
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { submitOffer() },
+                        enabled = !isSavingOffer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("offer_editor_inline_save_button")
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isNewOffer) "Publicar Produto na Vitrine" else "Salvar Alterações do Produto")
+                    }
+
+                    Spacer(Modifier.height(20.dp))
                 }
             }
         }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -127,8 +128,11 @@ fun SpringAnimatedActionIcon(
     iconSize: Dp = 22.dp,
     modifier: Modifier = Modifier
 ) {
+    var previousActive by remember { mutableStateOf(isActive) }
     var pulseTarget by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(isActive) {
+        if (previousActive == isActive) return@LaunchedEffect
+        previousActive = isActive
         if (isActive) {
             pulseTarget = 1.24f
             delay(130L)

@@ -65,6 +65,9 @@ import com.example.data.model.AffiliatePlatform
 import com.example.data.model.CustomerSegment
 import com.example.data.model.LiveMercadoLivreItem
 import com.example.data.model.UiState
+import com.example.data.remote.LinkPhotoExtractor
+import com.example.ui.components.FrontMkStoreRedirectOverlay
+import com.example.ui.components.FrontMkStoreRedirectRequest
 import com.example.ui.components.TargetPriceAlertSheet
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminPinGateScreen
@@ -87,6 +90,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 
 private enum class MainTab(
@@ -242,6 +247,17 @@ private fun LumeOfertasAppShell(
 
     // Modal Bottom Sheet target-price alert state
     var alertSheetOffer by remember { mutableStateOf<AffiliateOffer?>(null) }
+
+    // 5-second secure store redirect overlay with animated blur aura orb & ad-ready cards
+    var pendingStoreRedirect by remember { mutableStateOf<FrontMkStoreRedirectRequest?>(null) }
+
+    fun requestStoreRedirect(request: FrontMkStoreRedirectRequest) {
+        if (AffiliateUrlValidator.isSafeHttpsUrl(request.targetUrl)) {
+            pendingStoreRedirect = request
+        } else {
+            AffiliateUrlValidator.openSafeAffiliateLink(context, request.targetUrl)
+        }
+    }
 
     fun requireGoogleSignIn(reason: String, action: () -> Unit) {
         if (Firebase.auth.currentUser != null) {
@@ -410,6 +426,7 @@ private fun LumeOfertasAppShell(
                                     mainViewModel = mainViewModel,
                                     onRequireSignIn = ::requireGoogleSignIn,
                                     onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                    onRequestStoreRedirect = ::requestStoreRedirect,
                                     onRequestSignIn = {
                                         pendingAuthAction = null
                                         signInPromptReason = "Entre para sincronizar favoritos, carrinho e alertas."
@@ -426,7 +443,8 @@ private fun LumeOfertasAppShell(
                                 MainTab.MK_AI -> MkIntelligenceTabHost(
                                     mainViewModel = mainViewModel,
                                     onRequireSignIn = ::requireGoogleSignIn,
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet
+                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                    onRequestStoreRedirect = ::requestStoreRedirect
                                 )
 
                                 MainTab.SEARCH -> SearchTabHost(
@@ -434,7 +452,8 @@ private fun LumeOfertasAppShell(
                                     mainViewModel = mainViewModel,
                                     adminViewModel = adminViewModel,
                                     onRequireSignIn = ::requireGoogleSignIn,
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet
+                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                    onRequestStoreRedirect = ::requestStoreRedirect
                                 )
 
                                 MainTab.SAVED -> SavedTabHost(
@@ -442,7 +461,8 @@ private fun LumeOfertasAppShell(
                                     mainViewModel = mainViewModel,
                                     onAuthSuccess = onRefreshUser,
                                     onExploreDeals = { activeTab = MainTab.VITRINE },
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet
+                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                    onRequestStoreRedirect = ::requestStoreRedirect
                                 )
 
                                 MainTab.PROFILE -> ProfileTabHost(
@@ -478,6 +498,25 @@ private fun LumeOfertasAppShell(
                 }
             }
         }
+    }
+
+    // Full-screen 5-second Store Redirect Overlay with moving blur aura orb & ad-ready cards
+    val activeRedirect = pendingStoreRedirect
+    if (activeRedirect != null) {
+        val spotlightOffersState by mainViewModel.offersState.collectAsStateWithLifecycle()
+        val spotlightList = (spotlightOffersState as? UiState.Success)?.data.orEmpty()
+        FrontMkStoreRedirectOverlay(
+            request = activeRedirect,
+            spotlightOffers = spotlightList,
+            onConfirmRedirect = {
+                val targetUrl = activeRedirect.targetUrl
+                pendingStoreRedirect = null
+                AffiliateUrlValidator.openSafeAffiliateLink(context, targetUrl)
+            },
+            onCancel = {
+                pendingStoreRedirect = null
+            }
+        )
     }
 
     // Target-Price Alert Modal Bottom Sheet
@@ -671,6 +710,7 @@ private fun VitrineTabHost(
     mainViewModel: MainAppViewModel,
     onRequireSignIn: (String, () -> Unit) -> Unit,
     onOpenAlertSheet: (AffiliateOffer) -> Unit,
+    onRequestStoreRedirect: (FrontMkStoreRedirectRequest) -> Unit,
     onRequestSignIn: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onOpenMkIntelligence: (String?) -> Unit
@@ -693,7 +733,12 @@ private fun VitrineTabHost(
     val inspectedPriceHistory by mainViewModel.inspectedPriceHistory.collectAsStateWithLifecycle()
     val inspectedPriceStats by mainViewModel.inspectedPriceStats.collectAsStateWithLifecycle()
     val inspectedMarketContext by mainViewModel.inspectedMarketContext.collectAsStateWithLifecycle()
-    val mkIntelligenceState by mainViewModel.mkIntelligenceState.collectAsStateWithLifecycle()
+    // Collect ONLY the lightweight captured events counter so MK AI chat/streaming NEVER recomposes Vitrine
+    val mkCapturedEventsCount by remember(mainViewModel) {
+        mainViewModel.mkIntelligenceState
+            .map { it.telemetry.totalCapturedEvents }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 0L)
 
     val productAlertsByOfferId = remember(productAlerts) { productAlerts.associateBy { it.offerId } }
 
@@ -714,7 +759,17 @@ private fun VitrineTabHost(
             if (isSignedIn) {
                 mainViewModel.onTrackAffiliateClick(offer, isStoredCatalogOffer = true)
             }
-            AffiliateUrlValidator.openSafeAffiliateLink(context, offer.affiliateUrl)
+            onRequestStoreRedirect(
+                FrontMkStoreRedirectRequest(
+                    targetUrl = offer.affiliateUrl,
+                    storeName = offer.platformEnum().displayName,
+                    productTitle = offer.title,
+                    promoPrice = offer.promoPrice,
+                    discountPercent = offer.discountPercent,
+                    imageUrl = offer.imageUrl,
+                    platform = offer.platformEnum()
+                )
+            )
         },
         onAddToCart = { offer ->
             onRequireSignIn("Entre para adicionar itens ao carrinho.") {
@@ -751,7 +806,7 @@ private fun VitrineTabHost(
         onShareOffer = { offer -> OfferShareHelper.shareOffer(context, offer) },
         externalSelectedOffer = deepLinkOffer,
         onConsumeExternalOffer = mainViewModel::consumeDeepLinkOffer,
-        mkCapturedEventsCount = mkIntelligenceState.telemetry.totalCapturedEvents,
+        mkCapturedEventsCount = mkCapturedEventsCount,
         onOpenMkIntelligence = onOpenMkIntelligence
     )
 }
@@ -760,9 +815,9 @@ private fun VitrineTabHost(
 private fun MkIntelligenceTabHost(
     mainViewModel: MainAppViewModel,
     onRequireSignIn: (String, () -> Unit) -> Unit,
-    onOpenAlertSheet: (AffiliateOffer) -> Unit
+    onOpenAlertSheet: (AffiliateOffer) -> Unit,
+    onRequestStoreRedirect: (FrontMkStoreRedirectRequest) -> Unit
 ) {
-    val context = LocalContext.current
     val mkIntelligenceState by mainViewModel.mkIntelligenceState.collectAsStateWithLifecycle()
     val favoriteIds by mainViewModel.favoriteIds.collectAsStateWithLifecycle()
     val cartItemIds by mainViewModel.cartItemIds.collectAsStateWithLifecycle()
@@ -781,7 +836,17 @@ private fun MkIntelligenceTabHost(
         onResetConversation = mainViewModel::resetMkConversation,
         onOpenRecommendation = { offer, isLiveMl ->
             mainViewModel.onMkRecommendationClicked(offer, isLiveMl)
-            AffiliateUrlValidator.openSafeAffiliateLink(context, offer.affiliateUrl)
+            onRequestStoreRedirect(
+                FrontMkStoreRedirectRequest(
+                    targetUrl = offer.affiliateUrl,
+                    storeName = offer.platformEnum().displayName,
+                    productTitle = offer.title,
+                    promoPrice = offer.promoPrice,
+                    discountPercent = offer.discountPercent,
+                    imageUrl = offer.imageUrl,
+                    platform = offer.platformEnum()
+                )
+            )
         },
         onToggleFavorite = { offer ->
             onRequireSignIn("Entre para salvar favoritos.") {
@@ -796,6 +861,7 @@ private fun MkIntelligenceTabHost(
         onToggleAlert = onOpenAlertSheet,
         onCancelGeneration = mainViewModel::cancelMkActiveGeneration,
         onSelectReasoningDisplayMode = mainViewModel::selectMkReasoningDisplayMode,
+        onSelectGeminiTransportMode = mainViewModel::selectMkGeminiTransportMode,
         onSubmitMessageFeedback = mainViewModel::submitMkMessageFeedback
     )
 }
@@ -806,7 +872,8 @@ private fun SearchTabHost(
     mainViewModel: MainAppViewModel,
     adminViewModel: AdminViewModel,
     onRequireSignIn: (String, () -> Unit) -> Unit,
-    onOpenAlertSheet: (AffiliateOffer) -> Unit
+    onOpenAlertSheet: (AffiliateOffer) -> Unit,
+    onRequestStoreRedirect: (FrontMkStoreRedirectRequest) -> Unit
 ) {
     val context = LocalContext.current
     val searchFilters by mainViewModel.searchFilters.collectAsStateWithLifecycle()
@@ -847,7 +914,17 @@ private fun SearchTabHost(
             if (isSignedIn) {
                 mainViewModel.onTrackAffiliateClick(offer, isStoredCatalogOffer = true)
             }
-            AffiliateUrlValidator.openSafeAffiliateLink(context, offer.affiliateUrl)
+            onRequestStoreRedirect(
+                FrontMkStoreRedirectRequest(
+                    targetUrl = offer.affiliateUrl,
+                    storeName = offer.platformEnum().displayName,
+                    productTitle = offer.title,
+                    promoPrice = offer.promoPrice,
+                    discountPercent = offer.discountPercent,
+                    imageUrl = offer.imageUrl,
+                    platform = offer.platformEnum()
+                )
+            )
         },
         onAddToCart = { offer ->
             onRequireSignIn("Entre para adicionar itens ao carrinho.") {
@@ -866,10 +943,21 @@ private fun SearchTabHost(
         },
         onToggleAlert = onOpenAlertSheet,
         onOpenMercadoLivreItem = { item ->
+            val asOffer = item.toAffiliateOffer()
             if (isSignedIn) {
-                mainViewModel.onTrackAffiliateClick(item.toAffiliateOffer(), isStoredCatalogOffer = false)
+                mainViewModel.onTrackAffiliateClick(asOffer, isStoredCatalogOffer = false)
             }
-            AffiliateUrlValidator.openSafeAffiliateLink(context, item.permalink)
+            onRequestStoreRedirect(
+                FrontMkStoreRedirectRequest(
+                    targetUrl = item.permalink,
+                    storeName = AffiliatePlatform.MERCADO_LIVRE.displayName,
+                    productTitle = item.title,
+                    promoPrice = item.price,
+                    discountPercent = item.discountPercent.toLong(),
+                    imageUrl = item.thumbnailUrl,
+                    platform = AffiliatePlatform.MERCADO_LIVRE
+                )
+            )
         },
         onToggleFavoriteMlItem = { item ->
             onRequireSignIn("Entre para salvar favoritos.") {
@@ -915,9 +1003,9 @@ private fun SavedTabHost(
     mainViewModel: MainAppViewModel,
     onAuthSuccess: () -> Unit,
     onExploreDeals: () -> Unit,
-    onOpenAlertSheet: (AffiliateOffer) -> Unit
+    onOpenAlertSheet: (AffiliateOffer) -> Unit,
+    onRequestStoreRedirect: (FrontMkStoreRedirectRequest) -> Unit
 ) {
-    val context = LocalContext.current
     val favorites by mainViewModel.favorites.collectAsStateWithLifecycle()
     val cartItems by mainViewModel.cartItems.collectAsStateWithLifecycle()
     val productAlerts by mainViewModel.productAlerts.collectAsStateWithLifecycle()
@@ -937,7 +1025,16 @@ private fun SavedTabHost(
         historyEntries = historyEntries,
         orders = userOrders,
         onAuthSuccess = onAuthSuccess,
-        onOpenUrl = { url -> AffiliateUrlValidator.openSafeAffiliateLink(context, url) },
+        onOpenUrl = { url ->
+            val detected = LinkPhotoExtractor.detectPlatform(url)
+            onRequestStoreRedirect(
+                FrontMkStoreRedirectRequest(
+                    targetUrl = url,
+                    storeName = detected?.displayName ?: "Loja Parceira",
+                    platform = detected
+                )
+            )
+        },
         onRemoveFavorite = { fav ->
             mainViewModel.onToggleFavorite(
                 AffiliateOffer(

@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -29,6 +30,11 @@ class OfferCutoutRepository @Inject constructor(
 ) {
     private val fileCache = ConcurrentHashMap<String, File>()
     private val sourceUrlCache = ConcurrentHashMap<String, String>()
+    private val missingCutoutTimestamps = ConcurrentHashMap<String, Long>()
+    private val inFlightCutouts = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<File?>>()
+    private val resolverScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
 
     private val cutoutsDir: File
         get() = File(context.filesDir, LOCAL_CUTOUTS_DIR).apply { mkdirs() }
@@ -49,57 +55,94 @@ class OfferCutoutRepository @Inject constructor(
     }
 
     /**
-     * Fast synchronous cache check for both `r2://<id>` and legacy `cutout://<id>` PNGs.
+     * Strictly O(1) memory-only cache lookup for `r2://<id>` and legacy `cutout://<id>` PNGs.
+     * Safe to invoke synchronously during Compose scroll composition (zero disk I/O on Main Thread).
      */
     fun peekCutoutFile(uri: String): File? {
         if (CloudflareR2MediaRepository.isR2Uri(uri)) {
             return r2MediaRepository.peekMediaFile(uri)
         }
         val id = extractLegacyCutoutId(uri) ?: return null
-        val mem = fileCache[id]
-        if (mem != null && mem.exists() && mem.length() > 0L) return mem
-        val disk = File(cutoutsDir, "$id.png")
-        if (disk.exists() && disk.length() > 0L) {
-            fileCache[id] = disk
-            return disk
+        return fileCache[id]
+    }
+
+    fun isKnownMissing(uri: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (CloudflareR2MediaRepository.isR2Uri(uri)) {
+            return r2MediaRepository.isKnownMissing(uri, nowMillis)
         }
-        return null
+        val id = extractLegacyCutoutId(uri) ?: return true
+        val failedAt = missingCutoutTimestamps[id] ?: return false
+        if (nowMillis - failedAt <= NEGATIVE_CACHE_TTL_MS) return true
+        missingCutoutTimestamps.remove(id)
+        return false
     }
 
     /**
-     * Resolves either `r2://<id>` or legacy `cutout://<id>` into a local PNG file.
+     * Resolves either `r2://<id>` or legacy `cutout://<id>` into a local PNG file on [Dispatchers.IO]
+     * with in-flight deduplication and TTL negative caching.
      */
     suspend fun resolveCutoutFile(uri: String): File? = withContext(Dispatchers.IO) {
         if (CloudflareR2MediaRepository.isR2Uri(uri)) {
             return@withContext r2MediaRepository.resolveMediaFile(uri)
         }
         val id = extractLegacyCutoutId(uri) ?: return@withContext null
-        peekCutoutFile(uri)?.let { return@withContext it }
+        val mem = fileCache[id]
+        if (mem != null && mem.exists() && mem.length() > 0L) return@withContext mem
 
-        try {
-            val snap = db.collection(COLLECTION_OFFER_CUTOUTS)
-                .document(id)
-                .get()
-                .await()
-            if (!snap.exists()) return@withContext null
-            val b64 = snap.getString("imageBase64").orEmpty()
-            if (b64.isBlank()) return@withContext null
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            if (bytes.isEmpty()) return@withContext null
-
-            val srcUrl = snap.getString("sourceImageUrl").orEmpty()
-            val localFile = writeLocalCutoutCache(id, bytes, srcUrl)
-            fileCache[id] = localFile
-            if (srcUrl.startsWith("https://")) {
-                sourceUrlCache[id] = srcUrl
-            }
-            localFile
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.d(TAG, "Failed to resolve legacy cutout $id: ${e.message}")
-            null
+        val disk = File(cutoutsDir, "$id.png")
+        if (disk.exists() && disk.length() > 0L) {
+            fileCache[id] = disk
+            missingCutoutTimestamps.remove(id)
+            return@withContext disk
         }
+
+        if (isKnownMissing(uri)) return@withContext null
+
+        inFlightCutouts[id]?.let { existing ->
+            return@withContext existing.await()
+        }
+
+        val deferred = resolverScope.async {
+            try {
+                val snap = db.collection(COLLECTION_OFFER_CUTOUTS)
+                    .document(id)
+                    .get()
+                    .await()
+                if (!snap.exists()) return@async null
+                val b64 = snap.getString("imageBase64").orEmpty()
+                if (b64.isBlank()) return@async null
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                if (bytes.isEmpty()) return@async null
+
+                val srcUrl = snap.getString("sourceImageUrl").orEmpty()
+                val localFile = writeLocalCutoutCache(id, bytes, srcUrl)
+                fileCache[id] = localFile
+                if (srcUrl.startsWith("https://")) {
+                    sourceUrlCache[id] = srcUrl
+                }
+                localFile
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(TAG, "Failed to resolve legacy cutout $id: ${e.message}")
+                null
+            } finally {
+                inFlightCutouts.remove(id)
+            }
+        }
+        val previous = inFlightCutouts.putIfAbsent(id, deferred)
+        if (previous != null) {
+            deferred.cancel()
+            return@withContext previous.await()
+        }
+
+        val resolved = deferred.await()
+        if (resolved == null) {
+            missingCutoutTimestamps[id] = System.currentTimeMillis()
+        } else {
+            missingCutoutTimestamps.remove(id)
+        }
+        resolved
     }
 
     /**
@@ -181,8 +224,13 @@ class OfferCutoutRepository @Inject constructor(
             return id.takeIf { VALID_CUTOUT_ID_REGEX.matches(it) }
         }
 
+        private const val NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000L
+
         fun peekGlobalCutoutFile(uri: String): File? =
             globalInstance?.peekCutoutFile(uri)
+
+        fun isKnownMissingGlobal(uri: String): Boolean =
+            globalInstance?.isKnownMissing(uri) ?: false
 
         suspend fun resolveGlobalCutoutFile(uri: String): File? =
             globalInstance?.resolveCutoutFile(uri)

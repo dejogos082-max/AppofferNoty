@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -71,15 +72,20 @@ import com.example.ui.theme.SapphireLight
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 
+private val OfferCardShape = RoundedCornerShape(16.dp)
+private val OfferPillShape = RoundedCornerShape(6.dp)
+private val OfferCouponShape = RoundedCornerShape(5.dp)
+private val FavoriteButtonBorderColor = Color(0xFFE4E8F0)
+private val FavoriteInactiveTint = Color(0xFF5B6472)
+
 /**
- * Compact Mercado Livre–style vertical offer widget card tailored for a 2-column Vitrine grid.
+ * Compact 2-column vertical offer widget card engineered for smooth 120Hz LazyVerticalGrid scrolling.
  *
- * Visual rhythm:
- * 1. Clean pure-white product photo stage (1.08:1) with top-left promo pill & floating circular favorite button.
- * 2. Fixed 2-line title for balanced row heights without expensive IntrinsicSize passes.
- * 3. Strikethrough original price slot + high-contrast Outfit promo price paired inline with emerald `% OFF`.
- * 4. Smart 1-line economy cue (active coupon chip, estimated 10x installment, or BRL savings).
- * 5. Compact store micro-badge + subtle stock urgency or active alert indicator.
+ * Optimizations:
+ * - Zero nested decorative Surfaces or idle RenderNode shadows (crisp borders + lightweight Box/Row chips).
+ * - Memorized BRL currency & economy strings keyed on offer values.
+ * - Bounded Coil decode size (420px) with crossfade disabled in fast-scrolling grid cells.
+ * - GPU press scale only activates while pressed; idle cards skip offscreen layer work.
  */
 @Composable
 fun MercadoLivreOfferWidgetCard(
@@ -91,41 +97,66 @@ fun MercadoLivreOfferWidgetCard(
     modifier: Modifier = Modifier,
     isSelected: Boolean = false
 ) {
-    val platform = offer.platformEnum()
+    val platform = remember(offer.platform) { offer.platformEnum() }
     val platformAccent = platformAccentColor(platform)
+
+    val originalPriceText = remember(offer.originalPrice, offer.promoPrice) {
+        if (offer.originalPrice > offer.promoPrice) Formatters.formatBrl(offer.originalPrice) else null
+    }
+    val promoPriceText = remember(offer.promoPrice) {
+        Formatters.formatBrl(offer.promoPrice)
+    }
+    val discountLabel = remember(offer.discountPercent) {
+        if (offer.discountPercent > 0L) "${offer.discountPercent}% OFF" else null
+    }
+    val economyText = remember(offer.couponCode, offer.promoPrice, offer.originalPrice, offer.category) {
+        when {
+            offer.couponCode.isNotBlank() -> null
+            offer.promoPrice >= 100.0 -> "em 10x ${Formatters.formatBrl(offer.promoPrice / 10.0)}"
+            offer.originalPrice > offer.promoPrice -> "Economize ${Formatters.formatBrl(offer.originalPrice - offer.promoPrice)}"
+            else -> offer.category
+        }
+    }
+    val isEconomyHighlight = offer.couponCode.isBlank() &&
+        (offer.promoPrice >= 100.0 || offer.originalPrice > offer.promoPrice)
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScaleState = animateFloatAsState(
+    val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.975f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "ml_widget_press_scale"
+        label = "offer_widget_press_scale"
     )
 
-    val cardShape = RoundedCornerShape(16.dp)
     val borderStroke = if (isSelected) {
         BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
     } else {
         BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f))
     }
 
+    val scaleModifier = if (pressScale != 1f) {
+        Modifier.graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+    } else {
+        Modifier
+    }
+
     Surface(
         onClick = onSelectDetail,
         interactionSource = interactionSource,
-        shape = cardShape,
+        shape = OfferCardShape,
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isSelected) 3.dp else 1.dp,
-        shadowElevation = if (isSelected) 4.dp else 1.5.dp,
+        tonalElevation = if (isSelected) 2.dp else 0.dp,
+        shadowElevation = if (isSelected) 3.dp else 0.dp,
         border = borderStroke,
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                val s = pressScaleState.value
-                scaleX = s
-                scaleY = s
-            }
+            .then(scaleModifier)
             .testTag("offer_card_${offer.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -142,6 +173,8 @@ fun MercadoLivreOfferWidgetCard(
                     contentDescription = offer.title,
                     contentScale = ContentScale.Fit,
                     fallbackIconSize = 36.dp,
+                    enableCrossfade = false,
+                    decodeSizePx = 420,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(12.dp)
@@ -149,43 +182,41 @@ fun MercadoLivreOfferWidgetCard(
 
                 // Conditional top-left promo pill ("RELÂMPAGO" or "OFERTA DO DIA")
                 if (offer.flashDeal) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 8.dp, top = 8.dp)
+                            .clip(OfferPillShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "RELÂMPAGO",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.3.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "RELÂMPAGO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.3.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1
+                        )
                     }
                 } else if (offer.discountPercent >= 30L) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = SapphireContainerLight,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 8.dp, top = 8.dp)
+                            .clip(OfferPillShape)
+                            .background(SapphireContainerLight)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "OFERTA DO DIA",
@@ -195,8 +226,7 @@ fun MercadoLivreOfferWidgetCard(
                                 letterSpacing = 0.25.sp
                             ),
                             color = SapphireLight,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            maxLines = 1
                         )
                     }
                 }
@@ -215,23 +245,22 @@ fun MercadoLivreOfferWidgetCard(
                         )
                         .testTag("favorite_button_${offer.id}")
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = PureWhiteSurface.copy(alpha = 0.94f),
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(0.7.dp, Color(0xFFE4E8F0)),
-                        modifier = Modifier.size(34.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(PureWhiteSurface.copy(alpha = 0.94f))
+                            .border(0.7.dp, FavoriteButtonBorderColor, CircleShape)
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            SpringAnimatedActionIcon(
-                                isActive = isFavorite,
-                                activeIcon = Icons.Filled.Favorite,
-                                inactiveIcon = Icons.Outlined.FavoriteBorder,
-                                contentDescription = favLabel,
-                                inactiveTint = Color(0xFF5B6472),
-                                iconSize = 18.dp
-                            )
-                        }
+                        SpringAnimatedActionIcon(
+                            isActive = isFavorite,
+                            activeIcon = Icons.Filled.Favorite,
+                            inactiveIcon = Icons.Outlined.FavoriteBorder,
+                            contentDescription = favLabel,
+                            inactiveTint = FavoriteInactiveTint,
+                            iconSize = 18.dp
+                        )
                     }
                 }
             }
@@ -267,9 +296,9 @@ fun MercadoLivreOfferWidgetCard(
                     modifier = Modifier.height(15.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (offer.originalPrice > offer.promoPrice) {
+                    if (originalPriceText != null) {
                         Text(
-                            text = Formatters.formatBrl(offer.originalPrice),
+                            text = originalPriceText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 textDecoration = TextDecoration.LineThrough
@@ -281,14 +310,14 @@ fun MercadoLivreOfferWidgetCard(
                     }
                 }
 
-                // Promo price + Mercado Livre green "% OFF" inline
+                // Promo price + emerald "% OFF" inline
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = Formatters.formatBrl(offer.promoPrice),
+                        text = promoPriceText,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = OutfitFontFamily,
                             fontSize = 17.sp,
@@ -300,9 +329,9 @@ fun MercadoLivreOfferWidgetCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (offer.discountPercent > 0L) {
+                    if (discountLabel != null) {
                         Text(
-                            text = "${offer.discountPercent}% OFF",
+                            text = discountLabel,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -321,72 +350,43 @@ fun MercadoLivreOfferWidgetCard(
                         .height(18.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    when {
-                        offer.couponCode.isNotBlank() -> {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = EmeraldContainerLight
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocalOffer,
-                                        contentDescription = null,
-                                        tint = EmeraldConversion,
-                                        modifier = Modifier.size(10.dp)
-                                    )
-                                    Text(
-                                        text = "Cupom ${offer.couponCode}",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = EmeraldConversion,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        offer.promoPrice >= 100.0 -> {
+                    if (offer.couponCode.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(OfferCouponShape)
+                                .background(EmeraldContainerLight)
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalOffer,
+                                contentDescription = null,
+                                tint = EmeraldConversion,
+                                modifier = Modifier.size(10.dp)
+                            )
                             Text(
-                                text = "em 10x ${Formatters.formatBrl(offer.promoPrice / 10.0)}",
+                                text = "Cupom ${offer.couponCode}",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                ).tabularNumbers(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
                                 color = EmeraldConversion,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        offer.originalPrice > offer.promoPrice -> {
-                            Text(
-                                text = "Economize ${Formatters.formatBrl(offer.originalPrice - offer.promoPrice)}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                ).tabularNumbers(),
-                                color = EmeraldConversion,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        else -> {
-                            Text(
-                                text = offer.category,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    } else if (economyText != null) {
+                        Text(
+                            text = economyText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (isEconomyHighlight) FontWeight.Medium else FontWeight.Normal
+                            ).tabularNumbers(),
+                            color = if (isEconomyHighlight) EmeraldConversion else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -440,34 +440,31 @@ private fun CompactPlatformMicroBadge(
     dotColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    Row(
+        modifier = modifier
+            .clip(OfferPillShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+            .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), OfferPillShape)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Text(
-                text = platform.displayName,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = platform.displayName,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -476,7 +473,7 @@ private fun CompactPlatformMicroBadge(
  */
 @Composable
 fun ShimmerOfferWidgetPlaceholder(modifier: Modifier = Modifier) {
-    val infinite = rememberInfiniteTransition(label = "ml_widget_shimmer")
+    val infinite = rememberInfiniteTransition(label = "offer_widget_shimmer")
     val shimmerXState = infinite.animateFloat(
         initialValue = -260f,
         targetValue = 760f,
@@ -484,7 +481,7 @@ fun ShimmerOfferWidgetPlaceholder(modifier: Modifier = Modifier) {
             animation = tween(durationMillis = 1150, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "ml_widget_shimmer_x"
+        label = "offer_widget_shimmer_x"
     )
 
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -502,7 +499,7 @@ fun ShimmerOfferWidgetPlaceholder(modifier: Modifier = Modifier) {
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = OfferCardShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
@@ -521,28 +518,28 @@ fun ShimmerOfferWidgetPlaceholder(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .height(13.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(OfferPillShape)
                         .then(shimmerDrawModifier)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.62f)
                         .height(13.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(OfferPillShape)
                         .then(shimmerDrawModifier)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.70f)
                         .height(18.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(OfferPillShape)
                         .then(shimmerDrawModifier)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.48f)
                         .height(14.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(OfferPillShape)
                         .then(shimmerDrawModifier)
                 )
             }

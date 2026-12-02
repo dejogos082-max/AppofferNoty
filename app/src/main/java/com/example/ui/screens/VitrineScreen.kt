@@ -26,6 +26,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -34,6 +37,8 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,18 +61,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
-import coil.compose.AsyncImage
-import com.example.core.designsystem.FrostedGlassCard
 import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
-import com.example.core.designsystem.StaggeredSpringReveal
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
@@ -159,21 +165,22 @@ fun VitrineScreen(
         if (selectedPlatform == null) liveOffers
         else liveOffers.filter { it.platform == selectedPlatform.name }
     }
-    val pagedSnapshot = pagedOffers.itemSnapshotList.items
-    val lookupPool = remember(pagedSnapshot, liveOffers, personalizedOffers, pinnedDeepLinkOffer) {
-        (pagedSnapshot + liveOffers + personalizedOffers + listOfNotNull(pinnedDeepLinkOffer))
+    // Only materialize paged snapshot when liveOffers is empty (offline cold start) to avoid extra work per page append
+    val fallbackPagedSnapshot = if (liveOffers.isEmpty()) pagedOffers.itemSnapshotList.items else emptyList()
+    val lookupPool = remember(fallbackPagedSnapshot, liveOffers, personalizedOffers, pinnedDeepLinkOffer) {
+        (fallbackPagedSnapshot + liveOffers + personalizedOffers + listOfNotNull(pinnedDeepLinkOffer))
             .associateBy { it.id }
     }
 
-    val flashOffers = remember(filteredLiveOffers, pagedSnapshot) {
-        val base = if (filteredLiveOffers.isNotEmpty()) filteredLiveOffers else pagedSnapshot
+    val flashOffers = remember(filteredLiveOffers, fallbackPagedSnapshot, remoteFlags.hotDealMinDiscount) {
+        val base = if (filteredLiveOffers.isNotEmpty()) filteredLiveOffers else fallbackPagedSnapshot
         base.filter { it.flashDeal || it.discountPercent >= remoteFlags.hotDealMinDiscount }
     }
-    val heroFlashOffers = remember(flashOffers, filteredLiveOffers, pagedSnapshot) {
+    val heroFlashOffers = remember(flashOffers, filteredLiveOffers, fallbackPagedSnapshot) {
         val primaryPool = when {
             flashOffers.isNotEmpty() -> flashOffers
             filteredLiveOffers.isNotEmpty() -> filteredLiveOffers
-            else -> pagedSnapshot
+            else -> fallbackPagedSnapshot
         }
         primaryPool
             .sortedWith(
@@ -212,60 +219,191 @@ fun VitrineScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Editorial Masthead
+                        // Refined Editorial Masthead + Quick Search Pill
                         item(
                             key = "vitrine_masthead",
                             span = { GridItemSpan(maxLineSpan) },
                             contentType = "masthead"
                         ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "FrontMK Offers",
-                                style = MaterialTheme.typography.displayMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            val totalLiveCount = maxOf(pagedOffers.itemCount, filteredLiveOffers.size)
+                            val primaryColor = MaterialTheme.colorScheme.primary
+                            val tertiaryColor = MaterialTheme.colorScheme.tertiary
+                            val emblemBrush = remember(primaryColor, tertiaryColor) {
+                                Brush.linearGradient(colors = listOf(primaryColor, tertiaryColor))
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (!isSignedIn) {
-                                    Surface(
-                                        onClick = onRequestSignIn,
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("vitrine_sign_in_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = "Entrar",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(13.dp))
+                                                .background(emblemBrush),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "MK",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontFamily = OutfitFontFamily,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = (-0.5).sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = "FrontMK Offers",
+                                                style = MaterialTheme.typography.headlineSmall.copy(
+                                                    fontFamily = OutfitFontFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isOfflineCacheMode) MaterialTheme.colorScheme.tertiary
+                                                            else MaterialTheme.colorScheme.secondary
+                                                        )
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        isOfflineCacheMode -> "Modo offline • catálogo salvo"
+                                                        totalLiveCount > 0 -> "$totalLiveCount ofertas verificadas ao vivo"
+                                                        else -> "Curadoria de ofertas em tempo real"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!isSignedIn) {
+                                            Surface(
+                                                onClick = onRequestSignIn,
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("vitrine_sign_in_button")
+                                            ) {
+                                                Text(
+                                                    text = "Entrar",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = onTriggerAlertSync,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .testTag("sync_alerts_button")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.NotificationsActive,
+                                                    contentDescription = "Verificar alertas de ofertas relâmpago",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                                IconButton(
-                                    onClick = onTriggerAlertSync,
+
+                                // Interactive Editorial Search Pill
+                                Surface(
+                                    onClick = onNavigateToSearch,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("sync_alerts_button")
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("vitrine_header_search_bar")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.NotificationsActive,
-                                        contentDescription = "Verificar alertas de ofertas relâmpago",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = "Buscar produtos",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Buscar ofertas, cupons ou lojas…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f))
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Tune,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "Filtros",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
 
                     // Offline SQLite Cache Banner
                     if (isOfflineCacheMode) {
@@ -588,18 +726,16 @@ fun VitrineScreen(
                                 contentType = { "ml_offer_widget_card" }
                             ) { index ->
                                 val offer = pagedOffers[index] ?: return@items
-                                StaggeredSpringReveal(index = index) {
-                                    MercadoLivreOfferWidgetCard(
-                                        offer = offer,
-                                        isFavorite = favoriteIds.contains(offer.id),
-                                        hasAlert = alertOfferIds.contains(offer.id),
-                                        isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                        onSelectDetail = {
-                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                        },
-                                        onToggleFavorite = { onToggleFavorite(offer) }
-                                    )
-                                }
+                                MercadoLivreOfferWidgetCard(
+                                    offer = offer,
+                                    isFavorite = favoriteIds.contains(offer.id),
+                                    hasAlert = alertOfferIds.contains(offer.id),
+                                    isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                    onSelectDetail = {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                    },
+                                    onToggleFavorite = { onToggleFavorite(offer) }
+                                )
                             }
 
                             // Paging 3 Append Loading / Error Footer
@@ -650,18 +786,16 @@ fun VitrineScreen(
                                 contentType = { "ml_offer_widget_card" }
                             ) { index ->
                                 val offer = filteredLiveOffers[index]
-                                StaggeredSpringReveal(index = index) {
-                                    MercadoLivreOfferWidgetCard(
-                                        offer = offer,
-                                        isFavorite = favoriteIds.contains(offer.id),
-                                        hasAlert = alertOfferIds.contains(offer.id),
-                                        isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                        onSelectDetail = {
-                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                        },
-                                        onToggleFavorite = { onToggleFavorite(offer) }
-                                    )
-                                }
+                                MercadoLivreOfferWidgetCard(
+                                    offer = offer,
+                                    isFavorite = favoriteIds.contains(offer.id),
+                                    hasAlert = alertOfferIds.contains(offer.id),
+                                    isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                    onSelectDetail = {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                    },
+                                    onToggleFavorite = { onToggleFavorite(offer) }
+                                )
                             }
                         }
 

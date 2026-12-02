@@ -17,6 +17,7 @@ import com.google.firebase.firestore.snapshots
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -229,6 +230,11 @@ class CloudflareR2MediaRepository @Inject constructor(
 ) {
     private val localFileCache = ConcurrentHashMap<String, File>()
     private val sourceUrlCache = ConcurrentHashMap<String, String>()
+    private val missingMediaTimestamps = ConcurrentHashMap<String, Long>()
+    private val inFlightResolutions = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<File?>>()
+    private val resolverScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
 
     private val mediaCacheDir: File
         get() = File(context.filesDir, LOCAL_MEDIA_CACHE_DIR).apply { mkdirs() }
@@ -412,17 +418,34 @@ class CloudflareR2MediaRepository @Inject constructor(
     }
 
     /**
-     * Synchronous cache lookup for `r2://<mediaId>` files already present on disk.
+     * Strictly O(1) memory-only cache lookup for `r2://<mediaId>` files.
+     * Safe to invoke synchronously during Compose scroll composition (zero disk I/O on Main Thread).
      */
     fun peekMediaFile(r2Uri: String): File? {
         val mediaId = CloudflareR2MediaValidator.extractMediaId(r2Uri) ?: return null
+        return localFileCache[mediaId]
+    }
+
+    /**
+     * Returns true if this `r2://<mediaId>` recently failed resolution within the negative-cache TTL,
+     * preventing duplicate Firestore/network lookups during grid recycling.
+     */
+    fun isKnownMissing(r2Uri: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val mediaId = CloudflareR2MediaValidator.extractMediaId(r2Uri) ?: return true
+        val failedAt = missingMediaTimestamps[mediaId] ?: return false
+        if (nowMillis - failedAt <= NEGATIVE_CACHE_TTL_MS) return true
+        missingMediaTimestamps.remove(mediaId)
+        return false
+    }
+
+    private fun lookupDiskCacheFile(mediaId: String): File? {
         val mem = localFileCache[mediaId]
         if (mem != null && mem.exists() && mem.length() > 0L) return mem
-
         for (ext in SUPPORTED_EXTENSIONS) {
             val disk = File(mediaCacheDir, "$mediaId.$ext")
             if (disk.exists() && disk.length() > 0L) {
                 localFileCache[mediaId] = disk
+                missingMediaTimestamps.remove(mediaId)
                 return disk
             }
         }
@@ -430,23 +453,50 @@ class CloudflareR2MediaRepository @Inject constructor(
     }
 
     /**
-     * Resolves an `r2://<mediaId>` URI into a local cached file.
-     * Read policy: works WITHOUT login by fetching public active metadata and downloading
-     * through the controlled Cloudflare Worker delivery endpoint.
+     * Resolves an `r2://<mediaId>` URI into a local cached file on [Dispatchers.IO]
+     * with in-flight deduplication and TTL negative caching.
      */
     suspend fun resolveMediaFile(r2Uri: String): File? = withContext(Dispatchers.IO) {
         val mediaId = CloudflareR2MediaValidator.extractMediaId(r2Uri) ?: return@withContext null
-        peekMediaFile(r2Uri)?.let { return@withContext it }
+        lookupDiskCacheFile(mediaId)?.let { return@withContext it }
+        if (isKnownMissing(r2Uri)) return@withContext null
 
-        try {
+        inFlightResolutions[mediaId]?.let { existing ->
+            return@withContext existing.await()
+        }
+
+        val deferred = resolverScope.async {
+            try {
+                resolveMediaFileNetwork(mediaId)
+            } finally {
+                inFlightResolutions.remove(mediaId)
+            }
+        }
+        val previous = inFlightResolutions.putIfAbsent(mediaId, deferred)
+        if (previous != null) {
+            deferred.cancel()
+            return@withContext previous.await()
+        }
+
+        val resolved = deferred.await()
+        if (resolved == null) {
+            missingMediaTimestamps[mediaId] = System.currentTimeMillis()
+        } else {
+            missingMediaTimestamps.remove(mediaId)
+        }
+        resolved
+    }
+
+    private suspend fun resolveMediaFileNetwork(mediaId: String): File? {
+        return try {
             val snap = db.collection(COLLECTION_MEDIA_ASSETS)
                 .document(mediaId)
                 .get()
                 .await()
-            if (!snap.exists()) return@withContext null
+            if (!snap.exists()) return null
 
             val asset = snap.toObject(MediaAssetRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: return@withContext null
+                ?: return null
 
             if (asset.sourceImageUrl.startsWith("https://")) {
                 sourceUrlCache[mediaId] = asset.sourceImageUrl
@@ -456,9 +506,9 @@ class CloudflareR2MediaRepository @Inject constructor(
                 ?: activeWorkerBaseUrl()?.let { base ->
                     if (asset.objectKey.isNotBlank()) "$base/media/object/${asset.objectKey}" else null
                 }
-                ?: return@withContext null
+                ?: return null
 
-            val downloaded = downloadFromWorkerWithRetry(downloadUrl) ?: return@withContext null
+            val downloaded = downloadFromWorkerWithRetry(downloadUrl) ?: return null
             val ext = CloudflareR2MediaValidator.extensionForMime(asset.mimeType) ?: "bin"
             val saved = writeLocalCacheFile(mediaId, ext, downloaded, asset.sourceImageUrl)
             localFileCache[mediaId] = saved
@@ -547,7 +597,7 @@ class CloudflareR2MediaRepository @Inject constructor(
             var syncedCount = 0
 
             for (asset in pending) {
-                val localFile = peekMediaFile(asset.r2Uri()) ?: continue
+                val localFile = lookupDiskCacheFile(asset.mediaId) ?: continue
                 val bytes = runCatching { localFile.readBytes() }.getOrNull() ?: continue
                 val uploadRes = uploadToWorkerWithRetry(
                     workerBaseUrl = workerBaseUrl,
@@ -729,6 +779,7 @@ class CloudflareR2MediaRepository @Inject constructor(
         const val R2_SCHEME = CloudflareR2MediaValidator.R2_SCHEME
         const val SYNC_STATUS_R2 = "SYNCED_R2"
         const val SYNC_STATUS_LOCAL_PENDING = "LOCAL_PENDING"
+        private const val NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000L
 
         private val SUPPORTED_EXTENSIONS = listOf("png", "jpg", "webp", "pdf")
 
