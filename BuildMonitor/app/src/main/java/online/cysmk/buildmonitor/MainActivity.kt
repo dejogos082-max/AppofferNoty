@@ -203,12 +203,10 @@ class MainActivity : Activity() {
         refreshHandler.postDelayed(refreshRunnable, 30_000L)
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent != null) {
-            setIntent(intent)
-            handleInstallIntent(intent)
-        }
+        setIntent(intent)
+        handleInstallIntent(intent)
     }
 
     private fun handleInstallIntent(source: Intent?) {
