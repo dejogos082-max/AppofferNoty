@@ -224,12 +224,30 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
     }
 
     private fun getJson(url: String): String {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .build()
-        return client.newCall(request).execute().use { response ->
+            .header("User-Agent", "MK-Build-Monitor-Android")
+        // Use the same encrypted, device-local GitHub token as the foreground app.
+        // This avoids exhausting the anonymous API quota during background checks.
+        val token = try {
+            val masterKey = androidx.security.crypto.MasterKey.Builder(applicationContext)
+                .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val prefs = androidx.security.crypto.EncryptedSharedPreferences.create(
+                applicationContext,
+                "github_credentials",
+                masterKey,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            prefs.getString("github_token", null)?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer ${token}")
+        return client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("GitHub HTTP ${response.code}")
             response.body?.string() ?: throw IOException("Empty GitHub response")
         }
