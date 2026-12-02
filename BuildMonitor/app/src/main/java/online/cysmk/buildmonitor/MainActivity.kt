@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var progressLabel: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var retryButton: Button
+    private lateinit var cancelButton: Button
     private var activeCall: okhttp3.Call? = null
     private var lastDownloadUrl: String? = null
     private var lastDownloadTag: String? = null
@@ -121,6 +122,12 @@ class MainActivity : Activity() {
         progressBox.addView(progressLabel)
         progressBox.addView(progressBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(12) })
         progressBox.addView(retryButton)
+        cancelButton = Button(this).apply {
+            text = "Cancelar download"
+            visibility = View.GONE
+            setOnClickListener { activeCall?.cancel() }
+        }
+        progressBox.addView(cancelButton)
         content.addView(progressBox, params(bottom = 14))
 
         content.addView(sectionTitle("VERSÕES PUBLICADAS"))
@@ -279,6 +286,7 @@ class MainActivity : Activity() {
         lastDownloadTag = tag
         progressBox.visibility = View.VISIBLE
         retryButton.visibility = View.GONE
+        cancelButton.visibility = View.VISIBLE
         progressBar.isIndeterminate = true
         progressLabel.text = "Iniciando download de " + tag + "…"
         val folder = apkFolder()
@@ -286,6 +294,15 @@ class MainActivity : Activity() {
         val safeTag = tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val finalFile = File(folder, "AppOffer-" + safeTag + ".apk")
         val tempFile = File(folder, "AppOffer-" + safeTag + ".apk.part")
+        if (finalFile.exists() && finalFile.length() > 0L) {
+            progressBar.isIndeterminate = false
+            progressBar.progress = 100
+            progressLabel.text = "Esta versão já está guardada localmente."
+            cancelButton.visibility = View.GONE
+            renderSavedApks()
+            showInstallPrompt(finalFile)
+            return
+        }
         activeCall?.cancel()
         io.execute {
             try {
@@ -330,6 +347,7 @@ class MainActivity : Activity() {
                     progressBar.progress = 100
                     progressLabel.text = "Download concluído  •  " + formatBytes(finalFile.length())
                     retryButton.visibility = View.GONE
+                    cancelButton.visibility = View.GONE
                     renderSavedApks()
                     showInstallPrompt(finalFile)
                 }
@@ -339,6 +357,7 @@ class MainActivity : Activity() {
                     progressBar.isIndeterminate = false
                     progressLabel.text = if (e.message == "Download cancelado") "Download cancelado" else "Erro no download: " + e.message
                     retryButton.visibility = View.VISIBLE
+                    cancelButton.visibility = View.GONE
                 }
             }
         }
