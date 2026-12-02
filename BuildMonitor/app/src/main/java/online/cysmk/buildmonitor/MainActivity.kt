@@ -400,6 +400,8 @@ class MainActivity : Activity() {
         io.shutdown()
         jksBytes?.fill(0)
         jksBytes = null
+        if (::storePasswordField.isInitialized) storePasswordField.text?.clear()
+        if (::keyPasswordField.isInitialized) keyPasswordField.text?.clear()
         super.onDestroy()
     }
 }
