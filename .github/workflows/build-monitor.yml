@@ -48,6 +48,15 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Restore stable debug signing key for update-compatible APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$GITHUB_WORKSPACE/.github/debug.keystore.base64"
+          mkdir -p "$HOME/.android"
+          base64 -d "$GITHUB_WORKSPACE/.github/debug.keystore.base64" > "$HOME/.android/debug.keystore"
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
+
       - name: Build APK Build Monitor
         run: gradle --no-daemon --stacktrace --max-workers=2 -p BuildMonitor assembleDebug
 
