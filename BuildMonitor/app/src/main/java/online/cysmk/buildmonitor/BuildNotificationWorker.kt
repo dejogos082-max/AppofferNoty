@@ -52,6 +52,8 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         var highestId = 0L
         for (i in 0 until runs.length()) {
             val item = runs.optJSONObject(i) ?: continue
+            if (item.optString("head_branch") != "main" || item.optString("event") == "pull_request") continue
+            if (!item.optString("path").endsWith("android-build.yml")) continue
             val id = item.optLong("id", 0L)
             if (id > highestId) {
                 highestId = id
