@@ -1,19 +1,27 @@
 package online.cysmk.buildmonitor
 
 import android.app.Activity
-import android.content.ContentValues
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
+import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.widget.*
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private val repo = "dejogos082-max/AppofferNoty"
@@ -22,194 +30,429 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var releases: LinearLayout
     private lateinit var runs: LinearLayout
+    private lateinit var saved: LinearLayout
+    private lateinit var progressBox: LinearLayout
+    private lateinit var progressLabel: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var retryButton: Button
+    private var activeCall: okhttp3.Call? = null
+    private var lastDownloadUrl: String? = null
+    private var lastDownloadTag: String? = null
+
+    private val bg = 0xFF0B1020.toInt()
+    private val panel = 0xFF151D31.toInt()
+    private val accent = 0xFF57D6FF.toInt()
+    private val white = 0xFFF2F6FF.toInt()
+    private val muted = 0xFFA9B7D0.toInt()
+    private val green = 0xFF69E6B1.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = 0
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            setBackgroundColor(bg)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
         }
-        root.addView(TextView(this).apply {
-            text = "APK Build • App Offer"
-            textSize = 25f
-            setPadding(0, 0, 0, 8)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(dp(20), dp(16) + bars.top, dp(20), dp(16) + bars.bottom)
+            insets
+        }
+
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(this).apply {
+            text = "MK  /  BUILD MONITOR"
+            textSize = 12f
+            letterSpacing = .16f
+            setTextColor(accent)
+            setPadding(0, dp(4), 0, dp(8))
         })
-        root.addView(TextView(this).apply {
-            text = "Versões públicas e histórico das compilações"
-            textSize = 15f
+        content.addView(TextView(this).apply {
+            text = "Builds sob controle."
+            textSize = 28f
+            setTextColor(white)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        content.addView(TextView(this).apply {
+            text = "App Offer • versões, histórico e instalação"
+            textSize = 14f
+            setTextColor(muted)
+            setPadding(0, dp(6), 0, dp(16))
         })
         status = TextView(this).apply {
-            text = "Carregando dados do GitHub…"
+            text = "Conectando ao GitHub…"
             textSize = 14f
-            setPadding(0, 12, 0, 12)
+            setTextColor(green)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(panel)
         }
-        root.addView(status)
-        root.addView(Button(this).apply {
-            text = "Atualizar"
+        content.addView(status, params(bottom = 12))
+        content.addView(Button(this).apply {
+            text = "⟳  Atualizar dados"
             setOnClickListener { loadData() }
-        })
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(sectionTitle("Versões para baixar"))
+        }, params(bottom = 12))
+
+        progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(panel)
+            visibility = View.GONE
+        }
+        progressLabel = TextView(this).apply { textSize = 14f; setTextColor(white) }
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+        }
+        retryButton = Button(this).apply {
+            text = "Tentar novamente"
+            visibility = View.GONE
+            setOnClickListener {
+                val url = lastDownloadUrl
+                val tag = lastDownloadTag
+                if (url != null && tag != null) downloadApk(url, tag)
+            }
+        }
+        progressBox.addView(progressLabel)
+        progressBox.addView(progressBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(12) })
+        progressBox.addView(retryButton)
+        content.addView(progressBox, params(bottom = 14))
+
+        content.addView(sectionTitle("VERSÕES PUBLICADAS"))
         releases = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(releases)
-        content.addView(sectionTitle("Compilações recentes"))
+        content.addView(sectionTitle("MINHAS VERSÕES"))
+        content.addView(TextView(this).apply {
+            text = "APK guardados neste dispositivo. Instale uma versão antiga para voltar atrás ou exclua-a para liberar espaço."
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, 0, 0, dp(8))
+        })
+        saved = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(saved)
+        content.addView(sectionTitle("BUILDS RECENTES"))
         runs = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(runs)
+        content.addView(Button(this).apply {
+            text = "Abrir GitHub Actions"
+            setOnClickListener { openUrl("https://github.com/" + repo + "/actions") }
+        }, params(top = 16))
+
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(Button(this).apply {
-            text = "Abrir GitHub Actions"
-            setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo/actions")))
-            }
-        })
         setContentView(root)
+
+        scheduleNotifications()
+        askNotificationPermission()
+        renderSavedApks()
         loadData()
+    }
+
+    private fun scheduleNotifications() {
+        val request = PeriodicWorkRequestBuilder<BuildNotificationWorker>(15, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            BuildNotificationWorker.WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+        )
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2201)
     }
 
     private fun sectionTitle(value: String) = TextView(this).apply {
         text = value
-        textSize = 19f
-        setPadding(0, 18, 0, 8)
+        textSize = 12f
+        letterSpacing = .12f
+        setTextColor(accent)
+        setPadding(0, dp(18), 0, dp(10))
     }
 
     private fun request(url: String): String {
-        val request = Request.Builder()
-            .url(url)
+        val request = Request.Builder().url(url)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .build()
+            .header("X-GitHub-Api-Version", "2022-11-28").build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("GitHub HTTP ${response.code}")
+            if (!response.isSuccessful) throw IOException("GitHub HTTP " + response.code)
             return response.body?.string() ?: throw IOException("Resposta vazia do GitHub")
         }
     }
 
     private fun loadData() {
-        status.text = "Atualizando versões e builds…"
+        status.text = "Sincronizando com o GitHub…"
         releases.removeAllViews()
         runs.removeAllViews()
         io.execute {
             try {
-                val releaseArray = JSONArray(request("https://api.github.com/repos/$repo/releases?per_page=20"))
-                val runArray = JSONObject(request("https://api.github.com/repos/$repo/actions/runs?per_page=15"))
+                val releaseArray = org.json.JSONArray(request("https://api.github.com/repos/" + repo + "/releases?per_page=20"))
+                val runArray = org.json.JSONObject(request("https://api.github.com/repos/" + repo + "/actions/runs?per_page=15"))
                     .getJSONArray("workflow_runs")
                 runOnUiThread {
-                    status.text = "${releaseArray.length()} versão(ões) publicada(s) • ${runArray.length()} compilações recentes"
-                    if (releaseArray.length() == 0) addMessage(releases, "Ainda não há versões publicadas. Quando uma compilação principal terminar com sucesso, o APK será publicado aqui.")
+                    status.text = releaseArray.length().toString() + " versões publicadas  •  " + runArray.length() + " builds recentes"
+                    if (releaseArray.length() == 0) addMessage(releases, "Nenhuma versão publicada ainda.")
                     for (i in 0 until releaseArray.length()) addRelease(releaseArray.getJSONObject(i))
                     if (runArray.length() == 0) addMessage(runs, "Nenhuma compilação encontrada.")
                     for (i in 0 until runArray.length()) addRun(runArray.getJSONObject(i))
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Não foi possível consultar o GitHub: ${e.message}" }
+                runOnUiThread { status.text = "Falha ao consultar GitHub: " + e.message }
             }
         }
     }
 
-    private fun addRelease(release: JSONObject) {
-        val assets = release.optJSONArray("assets") ?: JSONArray()
+    private fun addRelease(release: org.json.JSONObject) {
+        val assets = release.optJSONArray("assets") ?: org.json.JSONArray()
         var apkUrl: String? = null
         var apkSize = 0L
         for (i in 0 until assets.length()) {
             val asset = assets.getJSONObject(i)
-            if (asset.optString("name").equals("AppofferNoty.apk", true)) {
+            val name = asset.optString("name")
+            if (name.equals("AppofferNoty.apk", true) || name.endsWith(".apk", true)) {
                 apkUrl = asset.optString("browser_download_url")
                 apkSize = asset.optLong("size")
                 break
             }
         }
-        val card = card()
+        val card = makeCard()
         card.addView(TextView(this).apply {
             text = release.optString("name", release.optString("tag_name"))
             textSize = 17f
+            setTextColor(white)
+            setTypeface(null, android.graphics.Typeface.BOLD)
         })
         card.addView(TextView(this).apply {
-            text = "${release.optString("tag_name")} • ${release.optString("published_at").replace("T", " ").take(16)}" +
-                if (apkUrl != null) "\nAPK • ${formatBytes(apkSize)}" else "\nAPK não encontrado nesta versão"
-            textSize = 14f
-            setPadding(0, 5, 0, 8)
+            text = release.optString("tag_name") + "  •  " + release.optString("published_at").replace("T", " ").take(16) +
+                if (apkUrl != null) "\nAPK  •  " + formatBytes(apkSize) else "\nAPK não encontrado nesta versão"
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, dp(6), 0, dp(8))
         })
         if (apkUrl != null) {
             val url = apkUrl
             card.addView(Button(this).apply {
-                text = "Baixar APK"
+                text = "↓  Baixar e guardar"
                 setOnClickListener { downloadApk(url, release.optString("tag_name")) }
             })
         }
         card.addView(Button(this).apply {
             text = "Detalhes da versão"
-            setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.optString("html_url"))))
-            }
+            setOnClickListener { openUrl(release.optString("html_url")) }
         })
-        releases.addView(card)
-        addDivider(releases)
+        releases.addView(card, params(bottom = 10))
     }
 
-    private fun addRun(run: JSONObject) {
-        val card = card()
-        val conclusion = run.optString("conclusion").ifBlank { "em andamento" }
-        val state = run.optString("status")
-        val result = if (state == "completed") conclusion else state
+    private fun addRun(run: org.json.JSONObject) {
+        val card = makeCard()
+        val state = if (run.optString("status") == "completed") run.optString("conclusion") else run.optString("status")
+        val color = when (state) {
+            "success" -> green
+            "failure", "cancelled" -> 0xFFFF8292.toInt()
+            else -> accent
+        }
         card.addView(TextView(this).apply {
-            text = "#${run.optInt("run_number")} • ${run.optString("name")}\n$result • ${run.optString("created_at").replace("T", " ").take(16)}"
+            text = "#" + run.optInt("run_number") + "  •  " + run.optString("name")
             textSize = 15f
+            setTextColor(white)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        card.addView(TextView(this).apply {
+            text = state + "  •  " + run.optString("created_at").replace("T", " ").take(16)
+            textSize = 13f
+            setTextColor(color)
+            setPadding(0, dp(6), 0, dp(8))
         })
         card.addView(Button(this).apply {
-            text = "Ver logs e detalhes"
-            setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(run.optString("html_url"))))
-            }
+            text = "Abrir logs"
+            setOnClickListener { openUrl(run.optString("html_url")) }
         })
-        runs.addView(card)
-        addDivider(runs)
+        runs.addView(card, params(bottom = 10))
     }
 
     private fun downloadApk(url: String, tag: String) {
-        status.text = "Baixando APK $tag…"
+        lastDownloadUrl = url
+        lastDownloadTag = tag
+        progressBox.visibility = View.VISIBLE
+        retryButton.visibility = View.GONE
+        progressBar.isIndeterminate = true
+        progressLabel.text = "Iniciando download de " + tag + "…"
+        val folder = apkFolder()
+        folder.mkdirs()
+        val safeTag = tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val finalFile = File(folder, "AppOffer-" + safeTag + ".apk")
+        val tempFile = File(folder, "AppOffer-" + safeTag + ".apk.part")
+        activeCall?.cancel()
         io.execute {
             try {
-                val request = Request.Builder().url(url).build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("Download HTTP ${response.code}")
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, "AppOffer-${tag.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk")
-                        put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                        put(MediaStore.Downloads.RELATIVE_PATH, "Download/App Offer")
+                val call = client.newCall(Request.Builder().url(url).build())
+                activeCall = call
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("Download HTTP " + response.code)
+                    val body = response.body ?: throw IOException("Arquivo vazio")
+                    val total = body.contentLength()
+                    var downloaded = 0L
+                    val started = System.nanoTime()
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                if (call.isCanceled()) throw IOException("Download cancelado")
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                downloaded += count
+                                val percent = if (total > 0) ((downloaded * 100) / total).toInt() else 0
+                                val elapsed = (System.nanoTime() - started) / 1_000_000_000.0
+                                val speed = if (elapsed > 0) downloaded / elapsed else 0.0
+                                runOnUiThread {
+                                    progressBar.isIndeterminate = total <= 0
+                                    if (total > 0) progressBar.progress = percent
+                                    progressLabel.text = if (total > 0)
+                                        percent.toString() + "%  •  " + formatBytes(downloaded) + " / " + formatBytes(total) +
+                                            "\n" + formatBytes(speed.toLong()) + "/s"
+                                    else formatBytes(downloaded) + " baixados"
+                                }
+                            }
+                        }
                     }
-                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        ?: throw IOException("Não foi possível criar o arquivo em Downloads")
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        response.body?.byteStream()?.use { input -> input.copyTo(out) }
-                            ?: throw IOException("Arquivo APK vazio")
-                    } ?: throw IOException("Não foi possível gravar o APK")
                 }
-                runOnUiThread { status.text = "APK $tag salvo em Downloads/App Offer." }
+                if (!tempFile.renameTo(finalFile)) {
+                    tempFile.copyTo(finalFile, overwrite = true)
+                    tempFile.delete()
+                }
+                runOnUiThread {
+                    progressBar.isIndeterminate = false
+                    progressBar.progress = 100
+                    progressLabel.text = "Download concluído  •  " + formatBytes(finalFile.length())
+                    retryButton.visibility = View.GONE
+                    renderSavedApks()
+                    showInstallPrompt(finalFile)
+                }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Falha ao baixar: ${e.message}" }
+                tempFile.delete()
+                runOnUiThread {
+                    progressBar.isIndeterminate = false
+                    progressLabel.text = if (e.message == "Download cancelado") "Download cancelado" else "Erro no download: " + e.message
+                    retryButton.visibility = View.VISIBLE
+                }
             }
         }
     }
 
-    private fun card() = LinearLayout(this).apply {
+    private fun renderSavedApks() {
+        saved.removeAllViews()
+        val files = apkFolder().listFiles { file -> file.isFile && file.extension.equals("apk", true) }
+            ?.sortedByDescending { it.lastModified() } ?: emptyList()
+        if (files.isEmpty()) {
+            addMessage(saved, "Nenhum APK guardado localmente.")
+            return
+        }
+        for (file in files) {
+            val card = makeCard()
+            card.addView(TextView(this).apply {
+                text = file.nameWithoutExtension.removePrefix("AppOffer-")
+                textSize = 16f
+                setTextColor(white)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                val date = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date(file.lastModified()))
+                text = formatBytes(file.length()) + "  •  " + date
+                textSize = 13f
+                setTextColor(muted)
+                setPadding(0, dp(5), 0, dp(8))
+            })
+            card.addView(Button(this).apply {
+                text = "Instalar / voltar para esta versão"
+                setOnClickListener { showInstallPrompt(file) }
+            })
+            card.addView(Button(this).apply {
+                text = "Excluir do cache"
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Excluir APK?")
+                        .setMessage("O arquivo " + file.name + " será removido do armazenamento local.")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Excluir") { _, _ ->
+                            file.delete()
+                            renderSavedApks()
+                        }.show()
+                }
+            })
+            saved.addView(card, params(bottom = 10))
+        }
+    }
+
+    private fun showInstallPrompt(file: File) {
+        AlertDialog.Builder(this)
+            .setTitle("Instalar versão")
+            .setMessage("O Android abrirá o instalador para confirmar a instalação ou atualização do App Offer.")
+            .setNegativeButton("Agora não", null)
+            .setPositiveButton("Continuar") { _, _ -> installApk(file) }
+            .show()
+    }
+
+    private fun installApk(file: File) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+            Toast.makeText(this, "Autorize instalar apps desta fonte e toque em instalar novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Não foi possível abrir o instalador: " + e.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun apkFolder() = File(filesDir, "apk-cache")
+
+    private fun makeCard() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(14, 12, 14, 12)
+        setPadding(dp(14), dp(14), dp(14), dp(12))
+        setBackgroundColor(panel)
     }
 
     private fun addMessage(parent: LinearLayout, message: String) {
-        parent.addView(TextView(this).apply { text = message; textSize = 14f; setPadding(0, 8, 0, 12) })
+        parent.addView(TextView(this).apply {
+            text = message
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, dp(6), 0, dp(12))
+        })
     }
 
-    private fun addDivider(parent: LinearLayout) {
-        parent.addView(View(this).apply { setBackgroundColor(0xFFE0E0E0.toInt()) },
-            LinearLayout.LayoutParams(-1, 1))
+    private fun params(top: Int = 0, bottom: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply {
+        if (top > 0) topMargin = dp(top)
+        if (bottom > 0) bottomMargin = dp(bottom)
+    }
+
+    private fun openUrl(url: String) {
+        if (url.isNotBlank()) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
     private fun formatBytes(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
-        if (bytes < 1024 * 1024) return "${bytes / 1024} KB"
-        return String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        if (bytes < 1024) return bytes.toString() + " B"
+        if (bytes < 1024 * 1024) return (bytes / 1024).toString() + " KB"
+        if (bytes < 1024L * 1024L * 1024L) return String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        return String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        activeCall?.cancel()
+        io.shutdownNow()
+        super.onDestroy()
     }
 }
