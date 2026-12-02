@@ -1,0 +1,56 @@
+name: Publish APK Release
+
+on:
+  workflow_run:
+    workflows:
+      - Android Build
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK build artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: AppofferNoty-Android-${{ github.event.workflow_run.run_number }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          path: release-files
+
+      - name: Prepare public APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find release-files -type f -name 'app-debug.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" AppofferNoty.apk
+          test -s AppofferNoty.apk
+          sha256sum AppofferNoty.apk > AppofferNoty.apk.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-build-${{ github.event.workflow_run.run_number }}
+          name: App Offer APK Build #${{ github.event.workflow_run.run_number }}
+          body: |
+            APK gerado automaticamente pelo workflow Android Build.
+            Commit: ${{ github.event.workflow_run.head_sha }}
+            Build: ${{ github.event.workflow_run.html_url }}
+
+            O arquivo AppofferNoty.apk é destinado à instalação direta no Android.
+          files: |
+            AppofferNoty.apk
+            AppofferNoty.apk.sha256
+          make_latest: true
+          fail_on_unmatched_files: true
