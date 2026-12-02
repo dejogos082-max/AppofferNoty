@@ -1,4 +1,4 @@
-name: Publish APK Release
+name: Publish APK and AAB Release
 
 on:
   workflow_run:
@@ -19,7 +19,7 @@ jobs:
       github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Download APK build artifact
+      - name: Download Android build artifacts
         uses: actions/download-artifact@v5
         with:
           name: AppofferNoty-Android-${{ github.event.workflow_run.run_number }}
@@ -28,29 +28,37 @@ jobs:
           repository: ${{ github.repository }}
           path: release-files
 
-      - name: Prepare public APK
+      - name: Prepare public APK and AAB
         shell: bash
         run: |
           set -euo pipefail
           apk="$(find release-files -type f -name 'app-debug.apk' -print -quit)"
+          aab="$(find release-files -type f -name 'app-debug-unsigned.aab' -print -quit)"
           test -n "$apk"
+          test -n "$aab"
           cp "$apk" AppofferNoty.apk
+          cp "$aab" AppofferNoty.aab
           test -s AppofferNoty.apk
+          test -s AppofferNoty.aab
           sha256sum AppofferNoty.apk > AppofferNoty.apk.sha256
+          sha256sum AppofferNoty.aab > AppofferNoty.aab.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-build-${{ github.event.workflow_run.run_number }}
-          name: App Offer APK Build #${{ github.event.workflow_run.run_number }}
+          name: App Offer Android Build #${{ github.event.workflow_run.run_number }}
           body: |
-            APK gerado automaticamente pelo workflow Android Build.
+            APK e AAB gerados automaticamente pelo workflow Android Build.
             Commit: ${{ github.event.workflow_run.head_sha }}
             Build: ${{ github.event.workflow_run.html_url }}
 
-            O arquivo AppofferNoty.apk é destinado à instalação direta no Android.
+            AppofferNoty.apk: APK para instalação/testes.
+            AppofferNoty.aab: bundle de app para assinatura e envio à Play Console.
           files: |
             AppofferNoty.apk
             AppofferNoty.apk.sha256
+            AppofferNoty.aab
+            AppofferNoty.aab.sha256
           make_latest: true
           fail_on_unmatched_files: true
