@@ -249,7 +249,7 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
   if (!res.ok) {
     const errorBody = await res.text();
     if (res.status === 404) return [];
-    throw new Error("Firestore public read failed (HTTP " + res.status + ") for " + collectionPath + ": " + errorBody.slice(0, 300));
+    throw new Error("Firestore public read failed (HTTP " + res.status + ") for " + collectionPath);
   }
 
   const rows = await res.json();
