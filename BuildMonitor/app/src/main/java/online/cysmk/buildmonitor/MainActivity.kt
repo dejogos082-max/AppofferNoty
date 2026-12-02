@@ -389,7 +389,7 @@ class MainActivity : Activity() {
                             .append(job.optString("status"))
                         if (job.optString("conclusion").isNotBlank())
                             lines.append(" (").append(job.optString("conclusion")).append(")")
-                        lines.append("\\n")
+                        lines.append("\n")
                         val steps = job.optJSONArray("steps") ?: org.json.JSONArray()
                         for (j in 0 until steps.length()) {
                             val step = steps.optJSONObject(j) ?: continue
@@ -397,7 +397,7 @@ class MainActivity : Activity() {
                                 .append(": ").append(step.optString("status"))
                             if (step.optString("conclusion").isNotBlank())
                                 lines.append(" / ").append(step.optString("conclusion"))
-                            lines.append("\\n")
+                            lines.append("\n")
                         }
                     }
                     val detailText = if (lines.isEmpty()) "Ainda não há jobs disponíveis nesta execução." else lines.toString().trim()
