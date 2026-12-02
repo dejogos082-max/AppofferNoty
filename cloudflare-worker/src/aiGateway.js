@@ -16,8 +16,6 @@ const MAX_SYSTEM_CHARS = 3000;
 const ALLOWED_MODELS = [
   "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
 ];
 
 function jsonErr(message, status = 400) {
@@ -29,6 +27,44 @@ function jsonErr(message, status = 400) {
       "Cache-Control": "no-store",
     },
   });
+}
+
+async function readBodyLimited(request, maxBytes) {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declaredLength = Number(contentLength);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return { tooLarge: true, text: "" };
+    }
+  }
+
+  if (!request.body) return { tooLarge: false, text: "" };
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        return { tooLarge: true, text: "" };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { tooLarge: false, text: new TextDecoder().decode(bytes) };
 }
 
 function buildModelOrder(requestedModel) {
@@ -66,9 +102,13 @@ export async function handleAiChatRequest(request, env, authenticateFn) {
     );
   }
 
-  const rawText = await request.text();
-  if (!rawText || rawText.length > MAX_BODY_BYTES) {
-    return jsonErr("Request payload is empty or exceeds maximum allowed size.", 413);
+  const bodyRead = await readBodyLimited(request, MAX_BODY_BYTES);
+  if (bodyRead.tooLarge) {
+    return jsonErr("Request payload exceeds maximum allowed size.", 413);
+  }
+  const rawText = bodyRead.text;
+  if (!rawText) {
+    return jsonErr("Request payload is empty.", 400);
   }
 
   let body;
@@ -111,14 +151,22 @@ export async function handleAiChatRequest(request, env, authenticateFn) {
 
   for (const model of candidateModels) {
     const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const upstreamResponse = await fetch(upstreamUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": serverApiKey,
-      },
-      body: JSON.stringify(upstreamBody),
-    });
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(upstreamUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": serverApiKey,
+        },
+        body: JSON.stringify(upstreamBody),
+        signal: AbortSignal.timeout(45_000),
+      });
+    } catch {
+      lastStatus = 502;
+      lastErrorText = "Gemini request timed out or failed";
+      continue;
+    }
 
     if (upstreamResponse.status === 404) {
       lastStatus = 404;
@@ -128,8 +176,8 @@ export async function handleAiChatRequest(request, env, authenticateFn) {
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
       lastStatus = upstreamResponse.status || 502;
-      lastErrorText = (await upstreamResponse.text()).slice(0, 240);
-      return jsonErr(`Upstream AI gateway returned HTTP ${lastStatus}: ${lastErrorText}`, lastStatus);
+      lastErrorText = `Gemini returned HTTP ${lastStatus}`;
+      return jsonErr(`Upstream AI gateway returned HTTP ${lastStatus}.`, lastStatus >= 400 && lastStatus <= 599 ? lastStatus : 502);
     }
 
     // Stream clean normalized SSE chunks to the Android client
