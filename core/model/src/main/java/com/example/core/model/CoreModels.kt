@@ -16,7 +16,7 @@ data class RemoteFeatureFlags(
     val hotDealMinDiscount: Int = 25,
     val syncIntervalMinutes: Long = 30L,
     val riveBadgeUrl: String = "",
-    val r2MediaWorkerUrl: String = ""
+    val r2MediaWorkerUrl: String = "https://appoffer-media-api.frontmk-rafael.workers.dev"
 )
 
 @Serializable
