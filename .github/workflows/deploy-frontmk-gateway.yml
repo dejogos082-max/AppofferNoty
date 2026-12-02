@@ -2,9 +2,19 @@ name: Deploy App Offer FrontMK Gateway
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-frontmk-gateway.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: appoffer-worker-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -22,29 +32,37 @@ jobs:
       - name: Validate deployment secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || vars.GEMINI_API_KEY }}
         run: |
           [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_API_TOKEN"; exit 1; }
           [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_ACCOUNT_ID"; exit 1; }
-          [ -n "$GEMINI_API_KEY" ] || { echo "Missing GitHub Actions secret: GEMINI_API_KEY"; exit 1; }
+          [ -n "$GEMINI_API_KEY" ] || { echo "Missing GitHub Actions secret or variable: GEMINI_API_KEY"; exit 1; }
+          echo "::add-mask::$GEMINI_API_KEY"
 
       - name: Install Wrangler
         working-directory: cloudflare-worker
-        run: npm install --no-save wrangler
+        run: npm install --no-save wrangler@4
+
+      - name: Run Worker tests and validate Wrangler bundle
+        working-directory: cloudflare-worker
+        run: |
+          npm test
+          npx wrangler deploy --dry-run --outdir /tmp/appoffer-worker-build --config wrangler.toml
 
       - name: Configure server-side Gemini secret
         working-directory: cloudflare-worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || vars.GEMINI_API_KEY }}
         run: |
-          printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --name appoffer-media-api
+          echo "::add-mask::$GEMINI_API_KEY"
+          printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --name appoffer-media-api --config wrangler.toml
 
       - name: Deploy App Offer Worker
         working-directory: cloudflare-worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy --name appoffer-media-api
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --name appoffer-media-api --config wrangler.toml
