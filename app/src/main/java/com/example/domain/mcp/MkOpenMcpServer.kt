@@ -339,7 +339,7 @@ class MkOpenMcpServer @Inject constructor() {
     companion object {
         private const val TAG = "MkOpenMcpServer"
         const val MCP_PROTOCOL_VERSION = "2024-11-05"
-        const val DEFAULT_PUBLIC_MCP_PLACEHOLDER = "https://appoffer-media-worker.workers.dev/mcp"
+        const val DEFAULT_PUBLIC_MCP_PLACEHOLDER = "https://appoffer-media-api.frontmk-rafael.workers.dev/mcp"
 
         val EXPOSED_TOOL_SUMMARIES: List<Pair<String, String>> = listOf(
             "get_catalog_overview" to "Resumo completo do catálogo, totais e descontos",
