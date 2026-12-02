@@ -77,10 +77,10 @@ internal object ArtifactSigner {
                 val section = ByteArrayOutputStream()
                 writeLine(section, "Name: ${entry.name}")
                 writeLine(section, "SHA-256-Digest: ${Base64.getEncoder().encodeToString(digest)}")
-                writeLine(section, "")
-                val bytes = section.toByteArray()
-                manifest.write(bytes)
-                manifestSections.add(entry.name to bytes)
+                val sectionBytes = section.toByteArray()
+                manifest.write(sectionBytes)
+                writeLine(manifest, "")
+                manifestSections.add(entry.name to sectionBytes)
             }
         }
         val manifestBytes = manifest.toByteArray()
@@ -101,8 +101,11 @@ internal object ArtifactSigner {
         generator.addSignerInfoGenerator(JcaSignerInfoGeneratorBuilder(digestProvider).build(contentSigner, certificate))
         generator.addCertificates(JcaCertStore(m.chain))
         val cms = generator.generate(CMSProcessableByteArray(sfBytes), false).encoded
-        val blockExtension = if (certificate.publicKey.algorithm.equals("EC", true) ||
-            certificate.publicKey.algorithm.equals("ECDSA", true)) "EC" else "RSA"
+        val blockExtension = when (certificate.publicKey.algorithm.uppercase()) {
+            "EC", "ECDSA" -> "EC"
+            "DSA" -> "DSA"
+            else -> "RSA"
+        }
 
         ZipFile(input).use { zip ->
             ZipOutputStream(output.outputStream()).use { out ->
