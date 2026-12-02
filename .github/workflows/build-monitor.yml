@@ -24,6 +24,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      HAS_RELEASE_KEY: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -49,6 +50,7 @@ jobs:
           gradle-version: "9.3.1"
 
       - name: Restore stable debug signing key for update-compatible APKs
+        if: env.HAS_RELEASE_KEY == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -57,13 +59,51 @@ jobs:
           base64 -d "$GITHUB_WORKSPACE/.github/debug.keystore.base64" > "$HOME/.android/debug.keystore"
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
-      - name: Build APK Build Monitor
+      - name: Restore protected release signing key
+        if: env.HAS_RELEASE_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MK_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MK_RELEASE_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/frontmk-release.jks"
+          test -s "$RUNNER_TEMP/frontmk-release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/frontmk-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS"
+
+      - name: Build signed release APK
+        if: env.HAS_RELEASE_KEY == 'true'
+        env:
+          MK_RELEASE_STORE_FILE: ${{ runner.temp }}/frontmk-release.jks
+          MK_RELEASE_STORE_PASSWORD: ${{ secrets.MK_RELEASE_KEYSTORE_PASSWORD }}
+          MK_RELEASE_KEY_ALIAS: ${{ secrets.MK_RELEASE_KEY_ALIAS }}
+          MK_RELEASE_KEY_PASSWORD: ${{ secrets.MK_RELEASE_KEY_PASSWORD }}
+        run: gradle --no-daemon --stacktrace --max-workers=2 -p BuildMonitor assembleRelease
+
+      - name: Build debug APK fallback
+        if: env.HAS_RELEASE_KEY == 'false'
         run: gradle --no-daemon --stacktrace --max-workers=2 -p BuildMonitor assembleDebug
 
-      - name: Verify APK
+      - name: Verify release APK
+        if: env.HAS_RELEASE_KEY == 'true'
+        run: test -s BuildMonitor/app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify debug APK
+        if: env.HAS_RELEASE_KEY == 'false'
         run: test -s BuildMonitor/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload APK Build Monitor
+      - name: Upload signed release APK
+        if: env.HAS_RELEASE_KEY == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: APK-Build-Monitor
+          path: BuildMonitor/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload debug APK fallback
+        if: env.HAS_RELEASE_KEY == 'false'
         uses: actions/upload-artifact@v5
         with:
           name: APK-Build-Monitor
@@ -71,10 +111,3 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Export Android signing tools for release signing
-        uses: actions/upload-artifact@v5
-        with:
-          name: Android-signing-tools
-          path: ${{ env.ANDROID_SDK_ROOT }}/build-tools/36.0.0/
-          if-no-files-found: error
-          retention-days: 1
