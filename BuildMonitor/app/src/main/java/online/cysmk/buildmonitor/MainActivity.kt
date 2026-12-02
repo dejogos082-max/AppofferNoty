@@ -130,7 +130,7 @@ class MainActivity : Activity() {
         hint = hintText
         setText(value)
         textSize = 14f
-        singleLine = true
+        setSingleLine(true)
         setPadding(12, 8, 12, 8)
     }
 
