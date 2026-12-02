@@ -94,6 +94,6 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        manager.notify(runId.toInt(), notification)
+        manager.notify(runNumber.coerceAtLeast(1), notification)
     }
 }
