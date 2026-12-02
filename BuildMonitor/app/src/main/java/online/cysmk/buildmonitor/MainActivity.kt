@@ -267,14 +267,29 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleNotifications() {
-        val request = PeriodicWorkRequestBuilder<BuildNotificationWorker>(15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES)
-            .setConstraints(androidx.work.Constraints.Builder()
-                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-                .build())
+        val constraints = androidx.work.Constraints.Builder()
+            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+            .build()
+        val workManager = WorkManager.getInstance(this)
+
+        // Run a background check soon after the app is opened, even if it is then closed.
+        val immediate = androidx.work.OneTimeWorkRequestBuilder<BuildNotificationWorker>()
+            .setConstraints(constraints)
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            BuildNotificationWorker.WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
+        workManager.enqueueUniqueWork(
+            "${BuildNotificationWorker.WORK_NAME}-startup",
+            androidx.work.ExistingWorkPolicy.KEEP,
+            immediate
+        )
+
+        // Keep the periodic schedule stable; UPDATE on every launch could alter its timing.
+        val periodic = PeriodicWorkRequestBuilder<BuildNotificationWorker>(15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            BuildNotificationWorker.WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, periodic
         )
     }
 
