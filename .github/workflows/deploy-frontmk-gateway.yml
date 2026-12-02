@@ -32,11 +32,9 @@ jobs:
       - name: Validate deployment secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || vars.GEMINI_API_KEY }}
         run: |
           [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_API_TOKEN"; exit 1; }
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_ACCOUNT_ID"; exit 1; }
           [ -n "$GEMINI_API_KEY" ] || { echo "Missing GitHub Actions secret or variable: GEMINI_API_KEY"; exit 1; }
           echo "::add-mask::$GEMINI_API_KEY"
 
