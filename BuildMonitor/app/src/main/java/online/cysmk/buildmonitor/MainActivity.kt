@@ -62,7 +62,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
+            background = AuraBackgroundDrawable()
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -126,20 +126,8 @@ class MainActivity : Activity() {
         progressLabel = TextView(this).apply { textSize = 14f; setTextColor(white) }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(accent)
-            progressDrawable = LayerDrawable(arrayOf(
-                GradientDrawable().apply {
-                    setColor(0xFF252B48.toInt())
-                    cornerRadius = dp(12).toFloat()
-                },
-                ClipDrawable(GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(accent, cyan)
-                ).apply { cornerRadius = dp(12).toFloat() }, Gravity.START, ClipDrawable.HORIZONTAL)
-            )).apply {
-                setId(0, android.R.id.background)
-                setId(1, android.R.id.progress)
-            }
+            progressDrawable = AuraProgressDrawable()
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         }
         retryButton = Button(this).apply {
             text = "Tentar novamente"
