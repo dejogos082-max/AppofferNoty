@@ -119,23 +119,24 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         val cancelIntent = PendingIntent.getBroadcast(applicationContext, 5209,
             Intent(applicationContext, CancelApkDownloadReceiver::class.java).putExtra("work_name", uniqueName(tag)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(if (ongoing) "Baixando APK • $tag" else "APK baixado")
             .setContentText(detail)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setContentIntent(openIntent)
             .setOnlyAlertOnce(true)
             .setOngoing(ongoing)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setAutoCancel(!ongoing)
+            .setCategory(if (ongoing) NotificationCompat.CATEGORY_PROGRESS else NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setProgress(100, progress, indeterminate)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancelar", cancelIntent)
-            .build()
+        if (ongoing) builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancelar", cancelIntent)
+        return builder.build()
     }
 
     private fun showCompleted(tag: String, bytes: Long) {
-        manager.notify(NOTIFICATION_ID, buildNotification(100, tag, "Download concluído • ${formatBytes(bytes)}. Toque para abrir o app e instalar.", false, false))
+        manager.notify(NOTIFICATION_ID + 1, buildNotification(100, tag, "Download concluído • ${formatBytes(bytes)}. Toque para abrir o app e instalar.", false, false))
     }
 
     private fun createChannel() {
