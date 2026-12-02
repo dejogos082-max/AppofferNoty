@@ -268,7 +268,7 @@ function timingSafeEqualStrings(a, b) {
 export async function authenticateWriteRequest(request, env) {
   const presentedWorkerToken = (request.headers.get("x-worker-token") || "").trim();
   if (presentedWorkerToken.length > 0) {
-    const expectedWorkerToken = (env.R2_MEDIA_WORKER_TOKEN || env.MEDIA_UPLOAD_TOKEN || "").trim();
+    const expectedWorkerToken = (env.R2_MEDIA_WORKER_TOKEN || "").trim();
     if (expectedWorkerToken.length < 32) {
       return { ok: false, status: 401, error: "Worker service token is not enabled" };
     }
@@ -652,8 +652,7 @@ export default {
           readPolicy: "controlled-public-read",
           writePolicy: "firebase-auth-or-worker-token",
           workerTokenConfigured: Boolean(
-            (env.R2_MEDIA_WORKER_TOKEN || env.MEDIA_UPLOAD_TOKEN) &&
-              (env.R2_MEDIA_WORKER_TOKEN || env.MEDIA_UPLOAD_TOKEN).trim().length >= 32
+            env.R2_MEDIA_WORKER_TOKEN && env.R2_MEDIA_WORKER_TOKEN.trim().length >= 32
           ),
           aiGatewayConfigured: Boolean(
             env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length >= 10
