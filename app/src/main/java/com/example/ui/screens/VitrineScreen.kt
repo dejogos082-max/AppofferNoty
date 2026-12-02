@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,7 @@ import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,8 +100,11 @@ import com.example.ui.components.ShimmerOfferWidgetPlaceholder
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun VitrineScreen(
     isSignedIn: Boolean,
@@ -136,7 +141,10 @@ fun VitrineScreen(
     externalSelectedOffer: AffiliateOffer? = null,
     onConsumeExternalOffer: () -> Unit = {},
     mkCapturedEventsCount: Long = 0L,
-    onOpenMkIntelligence: (String?) -> Unit = {}
+    onOpenMkIntelligence: (String?) -> Unit = {},
+    lastUpdatedMillis: Long = 0L,
+    isRefreshing: Boolean = false,
+    onManualRefresh: () -> Unit = {}
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     var pinnedDeepLinkOffer by remember { mutableStateOf<AffiliateOffer?>(null) }
@@ -198,8 +206,15 @@ fun VitrineScreen(
     val isDualPane = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Expanded &&
         navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Expanded
 
-    LaunchedEffect(selectedOffer?.id) {
+    LaunchedEffect(selectedOffer?.id, selectedOffer?.promoPrice, selectedOffer?.updatedAt) {
         onInspectOffer(selectedOffer)
+    }
+
+    val updatedTimeFormatter = remember {
+        SimpleDateFormat("HH:mm", Locale.forLanguageTag("pt-BR"))
+    }
+    val formattedUpdatedTime = remember(lastUpdatedMillis) {
+        if (lastUpdatedMillis > 0L) updatedTimeFormatter.format(Date(lastUpdatedMillis)) else ""
     }
 
     ListDetailPaneScaffold(
@@ -210,6 +225,13 @@ fun VitrineScreen(
         value = navigator.scaffoldValue,
         listPane = {
             AnimatedPane {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = onManualRefresh,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("vitrine_pull_to_refresh")
+                ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val gridColumns = if (maxWidth >= 600.dp && !isDualPane) 3 else 2
                     LazyVerticalGrid(
@@ -219,18 +241,13 @@ fun VitrineScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Refined Editorial Masthead + Quick Search Pill
+                        // Clean Editorial Masthead (no app icon) + Subtle Sync Timestamp + Quick Search Pill
                         item(
                             key = "vitrine_masthead",
                             span = { GridItemSpan(maxLineSpan) },
                             contentType = "masthead"
                         ) {
                             val totalLiveCount = maxOf(pagedOffers.itemCount, filteredLiveOffers.size)
-                            val primaryColor = MaterialTheme.colorScheme.primary
-                            val tertiaryColor = MaterialTheme.colorScheme.tertiary
-                            val emblemBrush = remember(primaryColor, tertiaryColor) {
-                                Brush.linearGradient(colors = listOf(primaryColor, tertiaryColor))
-                            }
 
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -241,64 +258,48 @@ fun VitrineScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(13.dp))
-                                                .background(emblemBrush),
-                                            contentAlignment = Alignment.Center
+                                        Text(
+                                            text = "FrontMK Offers",
+                                            style = MaterialTheme.typography.headlineSmall.copy(
+                                                fontFamily = OutfitFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Text(
-                                                text = "MK",
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontFamily = OutfitFontFamily,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    letterSpacing = (-0.5).sp
-                                                ),
-                                                color = MaterialTheme.colorScheme.onPrimary
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isOfflineCacheMode) MaterialTheme.colorScheme.tertiary
+                                                        else MaterialTheme.colorScheme.secondary
+                                                    )
                                             )
-                                        }
-                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text(
-                                                text = "FrontMK Offers",
-                                                style = MaterialTheme.typography.headlineSmall.copy(
-                                                    fontFamily = OutfitFontFamily,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onBackground,
+                                                text = when {
+                                                    isOfflineCacheMode -> "Modo offline • catálogo salvo"
+                                                    totalLiveCount > 0 && formattedUpdatedTime.isNotBlank() ->
+                                                        "$totalLiveCount ofertas • Atualizado às $formattedUpdatedTime"
+                                                    totalLiveCount > 0 -> "$totalLiveCount ofertas verificadas"
+                                                    formattedUpdatedTime.isNotBlank() -> "Atualizado às $formattedUpdatedTime"
+                                                    else -> "Puxe para atualizar ofertas"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("vitrine_last_updated_label")
                                             )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (isOfflineCacheMode) MaterialTheme.colorScheme.tertiary
-                                                            else MaterialTheme.colorScheme.secondary
-                                                        )
-                                                )
-                                                Text(
-                                                    text = when {
-                                                        isOfflineCacheMode -> "Modo offline • catálogo salvo"
-                                                        totalLiveCount > 0 -> "$totalLiveCount ofertas verificadas ao vivo"
-                                                        else -> "Curadoria de ofertas em tempo real"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
                                         }
                                     }
 
@@ -839,6 +840,7 @@ fun VitrineScreen(
                     ) {
                         Spacer(Modifier.height(16.dp))
                     }
+                }
                 }
                 }
             }

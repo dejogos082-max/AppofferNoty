@@ -33,55 +33,117 @@ class MergePriceHistoryWithPrecedenceUseCase {
         maxWindowDays: Int = 90
     ): List<PriceHistoryPoint> {
         val windowStartMillis = nowMillis - (maxWindowDays.toLong() * DAY_MILLIS)
-        val mergedByDay = LinkedHashMap<Long, PriceHistoryPoint>()
 
-        // Layer 3 (lowest precedence): External background points within 90-day window
+        val validExternalByDay = LinkedHashMap<Long, PriceHistoryPoint>()
         externalPoints
             .filter { it.promoPrice > 0.0 && it.recordedAtMillis >= windowStartMillis && it.recordedAtMillis <= nowMillis + DAY_MILLIS }
             .sortedBy { it.recordedAtMillis }
             .forEach { ext ->
-                val dayBucket = ext.recordedAtMillis / DAY_MILLIS
-                mergedByDay[dayBucket] = ext.copy(offerId = offerId)
+                validExternalByDay[ext.recordedAtMillis / DAY_MILLIS] = ext.copy(offerId = offerId)
             }
 
-        // Layer 2: Local Room points override external points on the same calendar day
-        roomPoints
+        val validFirestoreByDay = firestorePoints
             .filter { it.promoPrice > 0.0 && it.recordedAtMillis > 0L }
             .sortedBy { it.recordedAtMillis }
-            .forEach { local ->
-                val dayBucket = local.recordedAtMillis / DAY_MILLIS
-                mergedByDay[dayBucket] = local
-            }
+            .groupBy { it.recordedAtMillis / DAY_MILLIS }
 
-        // Layer 1: Firestore / official app points override both Room and external points
-        firestorePoints
+        val validRoomByDay = roomPoints
             .filter { it.promoPrice > 0.0 && it.recordedAtMillis > 0L }
             .sortedBy { it.recordedAtMillis }
-            .forEach { remote ->
-                val dayBucket = remote.recordedAtMillis / DAY_MILLIS
-                mergedByDay[dayBucket] = remote
+            .groupBy { it.recordedAtMillis / DAY_MILLIS }
+
+        val anchorTimestamp = if (officialUpdatedAtMillis > 0L) officialUpdatedAtMillis else nowMillis
+        val anchorDay = anchorTimestamp / DAY_MILLIS
+        val todayBucket = nowMillis / DAY_MILLIS
+        val effectiveAnchorMillis = if (todayBucket >= anchorDay) nowMillis else anchorTimestamp
+        val effectiveAnchorDay = effectiveAnchorMillis / DAY_MILLIS
+
+        val authoritativeDays = buildSet {
+            addAll(validFirestoreByDay.keys)
+            addAll(validRoomByDay.keys)
+            if (officialPromoPrice > 0.0) add(effectiveAnchorDay)
+        }
+
+        val timeline = ArrayList<PriceHistoryPoint>()
+
+        // Layer 3 (lowest precedence): External 90-day points ONLY on days without any app record
+        for ((day, extPoint) in validExternalByDay) {
+            if (day !in authoritativeDays) {
+                timeline.add(extPoint)
+            }
+        }
+
+        // Layer 1 & 2: Preserve genuine same-day price changes from Firestore and non-colliding Room records
+        // Firestore strictly overrides Room whenever timestamps collide within 5 seconds (e.g. mirrored or same-instant points)
+        val appDays = (validFirestoreByDay.keys + validRoomByDay.keys).sorted()
+        for (day in appDays) {
+            val fsDay = validFirestoreByDay[day].orEmpty()
+            val roomDay = validRoomByDay[day].orEmpty()
+            val combinedForDay = ArrayList<PriceHistoryPoint>(fsDay.size + roomDay.size)
+            combinedForDay.addAll(fsDay)
+            for (local in roomDay) {
+                val collidesWithFirestore = fsDay.any { fsPt ->
+                    kotlin.math.abs(fsPt.recordedAtMillis - local.recordedAtMillis) <= 5_000L
+                }
+                if (!collidesWithFirestore) {
+                    combinedForDay.add(local)
+                }
+            }
+            combinedForDay.sortBy { it.recordedAtMillis }
+
+            val chosenForDay = ArrayList<PriceHistoryPoint>()
+            for (pt in combinedForDay) {
+                val prev = chosenForDay.lastOrNull()
+                if (prev == null || kotlin.math.abs(prev.promoPrice - pt.promoPrice) > 0.01) {
+                    chosenForDay.add(pt)
+                } else {
+                    chosenForDay[chosenForDay.lastIndex] = pt
+                }
             }
 
-        // Anchor current day with the offer's official promoPrice so app/official link ALWAYS prevails
+            timeline.addAll(chosenForDay)
+        }
+
+        timeline.sortBy { it.recordedAtMillis }
+
+        // Anchor current official price WITHOUT erasing earlier distinct-price edits from the same day
         if (officialPromoPrice > 0.0) {
-            val anchorTimestamp = if (officialUpdatedAtMillis > 0L) officialUpdatedAtMillis else nowMillis
-            val anchorDay = anchorTimestamp / DAY_MILLIS
-            val todayBucket = nowMillis / DAY_MILLIS
-            val effectiveAnchorMillis = if (todayBucket >= anchorDay) nowMillis else anchorTimestamp
-            val effectiveAnchorDay = effectiveAnchorMillis / DAY_MILLIS
+            val latest = timeline.lastOrNull()
+            val safeOfficialOriginal = officialOriginalPrice.coerceAtLeast(officialPromoPrice)
+            val anchorMillis = if (latest != null && effectiveAnchorMillis <= latest.recordedAtMillis) {
+                latest.recordedAtMillis + 1L
+            } else {
+                effectiveAnchorMillis
+            }
 
-            mergedByDay[effectiveAnchorDay] = PriceHistoryPoint(
+            val officialPoint = PriceHistoryPoint(
                 id = "${offerId}_official_current",
                 offerId = offerId,
                 promoPrice = officialPromoPrice,
-                originalPrice = officialOriginalPrice.coerceAtLeast(officialPromoPrice),
+                originalPrice = safeOfficialOriginal,
                 discountPercent = officialDiscountPercent,
                 source = "OFFICIAL_APP",
-                recordedAtMillis = effectiveAnchorMillis
+                recordedAtMillis = if (latest != null &&
+                    (latest.recordedAtMillis / DAY_MILLIS) == effectiveAnchorDay &&
+                    kotlin.math.abs(latest.promoPrice - officialPromoPrice) <= 0.01
+                ) {
+                    latest.recordedAtMillis
+                } else {
+                    anchorMillis
+                }
             )
+
+            if (latest != null &&
+                (latest.recordedAtMillis / DAY_MILLIS) == effectiveAnchorDay &&
+                kotlin.math.abs(latest.promoPrice - officialPromoPrice) <= 0.01
+            ) {
+                timeline[timeline.lastIndex] = officialPoint
+            } else {
+                timeline.add(officialPoint)
+            }
         }
 
-        return mergedByDay.values.sortedBy { it.recordedAtMillis }
+        return timeline.sortedBy { it.recordedAtMillis }
     }
 
     fun resolveOfferContext(

@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.util.Log
 import com.example.data.firestore.OperationType
 import com.example.data.firestore.handleFirestoreError
 import com.example.data.model.AccountStatus
@@ -263,6 +264,29 @@ class LumeFirestoreRepository @Inject constructor(
         )
     }
 
+    /**
+     * One-shot fetch of active catalog offers used by the Vitrine's controlled refresh cycle
+     * (first entry, 1-minute background tick, pull-to-refresh, and post-mutation reload) to avoid
+     * continuous real-time snapshot recompositions during scrolling.
+     */
+    suspend fun fetchActiveOffersOnce(userId: String? = null): Result<List<AffiliateOffer>> {
+        val path = "offers"
+        return try {
+            val snap = db.collection("offers")
+                .whereEqualTo("active", true)
+                .get()
+                .await()
+            val items = snap.toObjects(AffiliateOffer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logStreamError(e, OperationType.LIST, path, userId)
+            Result.failure(e)
+        }
+    }
+
     fun observeAllOffersAdmin(userId: String): Flow<List<AffiliateOffer>> = flow {
         require(userId.isNotBlank())
         val path = "offers"
@@ -335,6 +359,9 @@ class LumeFirestoreRepository @Inject constructor(
                     source = "ADMIN_CREATE",
                     offerActive = offer.active
                 )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Failed to persist cloud price_history snapshot on create (${docRef.id}): ${err.message}")
             }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -353,21 +380,27 @@ class LumeFirestoreRepository @Inject constructor(
             require(AffiliateUrlValidator.isSafeHttpsUrl(offer.affiliateUrl)) {
                 "O link afiliado deve ser uma URL HTTPS válida."
             }
-            val discount = if (offer.originalPrice > offer.promoPrice) {
-                (((offer.originalPrice - offer.promoPrice) / offer.originalPrice) * 100.0).roundToLong().coerceIn(0L, 99L)
+            val safeOriginal = offer.originalPrice.coerceAtLeast(offer.promoPrice).coerceIn(0.01, 1_000_000.0)
+            val safePromo = offer.promoPrice.coerceIn(0.01, safeOriginal)
+            val discount = if (safeOriginal > safePromo) {
+                (((safeOriginal - safePromo) / safeOriginal) * 100.0).roundToLong().coerceIn(0L, 99L)
             } else {
                 offer.discountPercent.coerceIn(0L, 99L)
             }
             val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
             val safeVideo = FrontMkProductVideoParser.normalizeCanonicalUrl(offer.videoUrl)
+
+            // Snapshot previous price before overwriting so legacy offers or first edits immediately get a real 2-point curve
+            val previousOffer = runCatching { fetchOfferByIdOnce(offer.id) }.getOrNull()
+
             db.collection("offers").document(offer.id).update(
                 mapOf(
                     "title" to offer.title.trim().take(160),
                     "description" to offer.description.trim().take(600),
                     "platform" to AffiliatePlatform.fromRaw(offer.platform).name,
                     "category" to offer.category.trim().ifBlank { "Tecnologia" }.take(60),
-                    "originalPrice" to offer.originalPrice.coerceIn(0.01, 1_000_000.0),
-                    "promoPrice" to offer.promoPrice.coerceIn(0.01, offer.originalPrice),
+                    "originalPrice" to safeOriginal,
+                    "promoPrice" to safePromo,
                     "discountPercent" to discount,
                     "imageUrl" to safeImage,
                     "videoUrl" to safeVideo,
@@ -384,14 +417,54 @@ class LumeFirestoreRepository @Inject constructor(
                 )
             ).await()
             runCatching {
+                if (previousOffer != null &&
+                    previousOffer.promoPrice > 0.0 &&
+                    kotlin.math.abs(previousOffer.promoPrice - safePromo) > 0.01
+                ) {
+                    val existingHistory = db.collection("offers")
+                        .document(offer.id)
+                        .collection("price_history")
+                        .get()
+                        .await()
+                        .toObjects(PriceHistorySnapshot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.recordedAt ?: Timestamp(0, 0) }
+                    val latestRecorded = existingHistory.lastOrNull()
+                    val needsPreviousBaseline = latestRecorded == null ||
+                        kotlin.math.abs(latestRecorded.promoPrice - previousOffer.promoPrice) > 0.01
+                    if (needsPreviousBaseline) {
+                        val safeMaxPastMillis = System.currentTimeMillis() - 10_000L
+                        val rawPrevMillis = previousOffer.updatedAt?.toDate()?.time
+                            ?: previousOffer.createdAt?.toDate()?.time
+                            ?: (safeMaxPastMillis - 50_000L)
+                        val baselineMillis = rawPrevMillis.coerceAtMost(safeMaxPastMillis).coerceAtLeast(1_000L)
+                        val prevOrig = previousOffer.originalPrice.coerceAtLeast(previousOffer.promoPrice)
+                        val prevDiscount = if (prevOrig > previousOffer.promoPrice) {
+                            (((prevOrig - previousOffer.promoPrice) / prevOrig) * 100.0).roundToLong().coerceIn(0L, 99L)
+                        } else {
+                            previousOffer.discountPercent.coerceIn(0L, 99L)
+                        }
+                        recordPriceHistorySnapshot(
+                            offerId = offer.id,
+                            promoPrice = previousOffer.promoPrice,
+                            originalPrice = prevOrig,
+                            discountPercent = prevDiscount,
+                            source = "SYNC",
+                            offerActive = offer.active,
+                            recordedAtOverride = Timestamp(java.util.Date(baselineMillis))
+                        )
+                    }
+                }
                 recordPriceHistorySnapshot(
                     offerId = offer.id,
-                    promoPrice = offer.promoPrice.coerceIn(0.01, offer.originalPrice),
-                    originalPrice = offer.originalPrice.coerceIn(0.01, 1_000_000.0),
+                    promoPrice = safePromo,
+                    originalPrice = safeOriginal,
                     discountPercent = discount,
                     source = "ADMIN_UPDATE",
                     offerActive = offer.active
                 )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Failed to persist cloud price_history snapshot on update (${offer.id}): ${err.message}")
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -408,7 +481,8 @@ class LumeFirestoreRepository @Inject constructor(
         originalPrice: Double,
         discountPercent: Long,
         source: String,
-        offerActive: Boolean
+        offerActive: Boolean,
+        recordedAtOverride: Timestamp? = null
     ) {
         if (offerId.isBlank() || promoPrice <= 0.0) return
         val safeOriginal = originalPrice.coerceAtLeast(promoPrice).coerceAtMost(1_000_000.0)
@@ -421,7 +495,7 @@ class LumeFirestoreRepository @Inject constructor(
                 "discountPercent" to discountPercent.coerceIn(0L, 99L),
                 "source" to source,
                 "offerActive" to offerActive,
-                "recordedAt" to FieldValue.serverTimestamp()
+                "recordedAt" to (recordedAtOverride ?: FieldValue.serverTimestamp())
             )
         ).await()
     }
@@ -495,6 +569,24 @@ class LumeFirestoreRepository @Inject constructor(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (active) {
+                runCatching {
+                    val refreshed = fetchOfferByIdOnce(offerId)
+                    if (refreshed != null && refreshed.promoPrice > 0.0) {
+                        recordPriceHistorySnapshot(
+                            offerId = offerId,
+                            promoPrice = refreshed.promoPrice,
+                            originalPrice = refreshed.originalPrice.coerceAtLeast(refreshed.promoPrice),
+                            discountPercent = refreshed.discountPercent,
+                            source = "ADMIN_UPDATE",
+                            offerActive = true
+                        )
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(TAG, "Failed to record active price snapshot on activation ($offerId): ${err.message}")
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1553,5 +1645,9 @@ class LumeFirestoreRepository @Inject constructor(
         if (exceptionToLog != null && (expectedUid.isNullOrBlank() || auth.currentUser?.uid == expectedUid)) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
+    }
+
+    private companion object {
+        const val TAG = "LumeFirestoreRepository"
     }
 }

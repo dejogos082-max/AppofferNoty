@@ -47,18 +47,19 @@ class LumeOfertasApp : Application(), Configuration.Provider, ImageLoaderFactory
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.30)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_image_cache"))
-                    .maxSizeBytes(100L * 1024L * 1024L)
+                    .directory(cacheDir.resolve("frontmk_offer_image_cache"))
+                    .maxSizeBytes(250L * 1024L * 1024L)
                     .build()
             }
             .allowHardware(true)
+            .allowRgb565(false)
             .respectCacheHeaders(false)
-            .crossfade(120)
+            .crossfade(false)
             .build()
     }
 

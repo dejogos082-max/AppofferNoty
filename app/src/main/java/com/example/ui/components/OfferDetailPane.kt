@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -302,6 +304,21 @@ fun OfferDetailPane(
                     }
                 }
 
+                // Adaptive Inline Action Block (positioned directly below price & savings)
+                FrontMkInlineActionSection(
+                    storeDisplayName = offer.platformEnum().displayName,
+                    inStock = offer.stockCount > 0,
+                    isInCart = isInCart,
+                    hasAlert = hasAlert,
+                    activeTargetPrice = activeTargetPrice,
+                    primaryCtaColor = primaryCtaColor,
+                    isDarkTheme = isDarkTheme,
+                    onOpenAffiliate = onOpenAffiliate,
+                    onAddToCart = onAddToCart,
+                    onToggleAlert = onToggleAlert,
+                    onRegisterOrder = onRegisterOrder
+                )
+
                 // Interactive Coupon Card (preserved when couponCode exists)
                 if (offer.couponCode.isNotBlank()) {
                     Surface(
@@ -532,89 +549,170 @@ fun OfferDetailPane(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(116.dp))
             }
         }
+    }
+}
 
-        // 5. Sticky Bottom Action Dock (Primary Pill CTA + 3 Secondary Pills matching screenshots)
+@Composable
+private fun FrontMkInlineActionSection(
+    storeDisplayName: String,
+    inStock: Boolean,
+    isInCart: Boolean,
+    hasAlert: Boolean,
+    activeTargetPrice: Double?,
+    primaryCtaColor: Color,
+    isDarkTheme: Boolean,
+    onOpenAffiliate: () -> Unit,
+    onAddToCart: () -> Unit,
+    onToggleAlert: () -> Unit,
+    onRegisterOrder: () -> Unit
+) {
+    val alertLabel = when {
+        hasAlert && activeTargetPrice != null && activeTargetPrice > 0.0 -> "Alvo Ativo"
+        hasAlert -> "Alerta ON"
+        else -> "Alertar Preço"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_inline_actions_container"),
+        contentAlignment = Alignment.Center
+    ) {
         Surface(
-            color = MaterialTheme.colorScheme.background,
-            shadowElevation = if (isDarkTheme) 0.dp else 8.dp,
-            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (isDarkTheme) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            tonalElevation = if (isDarkTheme) 2.dp else 1.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkTheme) 0.55f else 0.72f)
+            )
         ) {
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(14.dp)
             ) {
-                Button(
-                    onClick = onOpenAffiliate,
-                    enabled = offer.stockCount > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("detail_open_offer_button"),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = primaryCtaColor,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Ir para ${offer.platformEnum().displayName}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
+                val isCompactWidth = maxWidth < 336.dp
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    DetailCompactPillButton(
-                        icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
-                        label = if (isInCart) "No Carrinho" else "Carrinho",
-                        active = isInCart,
-                        enabled = offer.stockCount > 0,
-                        onClick = onAddToCart,
+                    Button(
+                        onClick = onOpenAffiliate,
+                        enabled = inStock,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("detail_add_cart_button")
-                    )
-
-                    val alertLabel = when {
-                        hasAlert && activeTargetPrice != null && activeTargetPrice > 0.0 -> "Alvo Ativo"
-                        hasAlert -> "Alerta ON"
-                        else -> "Alertar Preço"
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("detail_open_offer_button"),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = primaryCtaColor,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (inStock) "Ir para $storeDisplayName" else "Oferta esgotada",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    DetailCompactPillButton(
-                        icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                        label = alertLabel,
-                        active = hasAlert,
-                        enabled = true,
-                        onClick = onToggleAlert,
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .testTag("detail_alert_button")
-                    )
 
-                    DetailCompactPillButton(
-                        icon = Icons.Filled.ShoppingBag,
-                        label = "Registrar Pedido",
-                        active = false,
-                        enabled = true,
-                        onClick = onRegisterOrder,
-                        modifier = Modifier
-                            .weight(1.22f)
-                            .testTag("detail_register_order_button")
-                    )
+                    if (isCompactWidth) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DetailCompactPillButton(
+                                    icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                                    label = if (isInCart) "No Carrinho" else "Carrinho",
+                                    active = isInCart,
+                                    enabled = inStock,
+                                    onClick = onAddToCart,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("detail_add_cart_button")
+                                )
+                                DetailCompactPillButton(
+                                    icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                    label = alertLabel,
+                                    active = hasAlert,
+                                    enabled = true,
+                                    onClick = onToggleAlert,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("detail_alert_button")
+                                )
+                            }
+                            DetailCompactPillButton(
+                                icon = Icons.Filled.ShoppingBag,
+                                label = "Registrar Pedido",
+                                active = false,
+                                enabled = true,
+                                onClick = onRegisterOrder,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("detail_register_order_button")
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DetailCompactPillButton(
+                                icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                                label = if (isInCart) "No Carrinho" else "Carrinho",
+                                active = isInCart,
+                                enabled = inStock,
+                                onClick = onAddToCart,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("detail_add_cart_button")
+                            )
+                            DetailCompactPillButton(
+                                icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                label = alertLabel,
+                                active = hasAlert,
+                                enabled = true,
+                                onClick = onToggleAlert,
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("detail_alert_button")
+                            )
+                            DetailCompactPillButton(
+                                icon = Icons.Filled.ShoppingBag,
+                                label = "Registrar Pedido",
+                                active = false,
+                                enabled = true,
+                                onClick = onRegisterOrder,
+                                modifier = Modifier
+                                    .weight(1.22f)
+                                    .testTag("detail_register_order_button")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1230,7 +1328,7 @@ private fun DetailCompactPillButton(
             contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
         ),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        modifier = modifier.height(44.dp)
+        modifier = modifier.height(48.dp)
     ) {
         Icon(
             imageVector = icon,

@@ -20,10 +20,12 @@ import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.remote.LinkPreviewUiState
 import com.example.data.repository.CloudflareR2MediaRepository
+import com.example.data.repository.FrontMkCatalogRefreshSignal
 import com.example.data.repository.LumeFirestoreRepository
 import com.example.data.repository.MediaAssetRecord
 import com.example.data.repository.MediaFolder
 import com.example.data.repository.OfferCutoutRepository
+import com.example.data.repository.OfflineCacheRepository
 import com.example.domain.imaging.BackgroundRemovalUiState
 import com.example.domain.imaging.LocalBackgroundRemover
 import com.example.util.AffiliateUrlValidator
@@ -56,6 +58,8 @@ import javax.inject.Inject
 class AdminViewModel @Inject constructor(
     private val firestoreRepository: LumeFirestoreRepository,
     private val offersPagingRepository: OffersPagingRepository,
+    private val offlineCacheRepository: OfflineCacheRepository,
+    private val catalogRefreshSignal: FrontMkCatalogRefreshSignal,
     private val linkPhotoExtractor: LinkPhotoExtractor,
     private val localBackgroundRemover: LocalBackgroundRemover,
     private val offerCutoutRepository: OfferCutoutRepository,
@@ -385,19 +389,73 @@ class AdminViewModel @Inject constructor(
                     offerToPersist
                 }
 
-                val result = if (resolvedOffer.id.isBlank()) {
-                    firestoreRepository.createOfferAdmin(resolvedOffer).map { Unit }
+                val isCreating = resolvedOffer.id.isBlank()
+                val previousOffer = if (!isCreating) {
+                    (allOffers.value as? UiState.Success)?.data?.firstOrNull { it.id == resolvedOffer.id }
                 } else {
-                    firestoreRepository.updateOfferAdmin(resolvedOffer)
+                    null
                 }
-                result.onSuccess {
+                val persistedIdResult: Result<String> = if (isCreating) {
+                    firestoreRepository.createOfferAdmin(resolvedOffer)
+                } else {
+                    firestoreRepository.updateOfferAdmin(resolvedOffer).map { resolvedOffer.id }
+                }
+                persistedIdResult.onSuccess { persistedId ->
+                    // Dual-write previous baseline + new price immediately to local Room so Price History updates right away
+                    runCatching {
+                        val nowMillis = System.currentTimeMillis()
+                        if (previousOffer != null &&
+                            previousOffer.promoPrice > 0.0 &&
+                            kotlin.math.abs(previousOffer.promoPrice - resolvedOffer.promoPrice) > 0.01
+                        ) {
+                            val prevOrig = previousOffer.originalPrice.coerceAtLeast(previousOffer.promoPrice)
+                            val prevDiscount = if (prevOrig > previousOffer.promoPrice && prevOrig > 0.0) {
+                                (((prevOrig - previousOffer.promoPrice) / prevOrig) * 100.0)
+                                    .toInt()
+                                    .coerceIn(0, 99)
+                            } else {
+                                previousOffer.discountPercent.toInt().coerceIn(0, 99)
+                            }
+                            val prevTs = (previousOffer.updatedAt?.toDate()?.time
+                                ?: previousOffer.createdAt?.toDate()?.time
+                                ?: (nowMillis - 60_000L))
+                                .coerceAtMost(nowMillis - 10_000L)
+                                .coerceAtLeast(1_000L)
+                            offlineCacheRepository.recordPricePoint(
+                                offerId = persistedId,
+                                promoPrice = previousOffer.promoPrice,
+                                originalPrice = prevOrig,
+                                discountPercent = prevDiscount,
+                                source = "SYNC",
+                                recordedAtMillis = prevTs
+                            )
+                        }
+                        val computedDiscount = if (resolvedOffer.originalPrice > resolvedOffer.promoPrice && resolvedOffer.originalPrice > 0.0) {
+                            (((resolvedOffer.originalPrice - resolvedOffer.promoPrice) / resolvedOffer.originalPrice) * 100.0)
+                                .toInt()
+                                .coerceIn(0, 99)
+                        } else {
+                            resolvedOffer.discountPercent.toInt().coerceIn(0, 99)
+                        }
+                        offlineCacheRepository.recordPricePoint(
+                            offerId = persistedId,
+                            promoPrice = resolvedOffer.promoPrice,
+                            originalPrice = resolvedOffer.originalPrice.coerceAtLeast(resolvedOffer.promoPrice),
+                            discountPercent = computedDiscount,
+                            source = if (isCreating) "ADMIN_CREATE" else "ADMIN_UPDATE",
+                            recordedAtMillis = nowMillis
+                        )
+                    }
+                    // Immediately notify Vitrine to refresh the catalog after admin save
+                    catalogRefreshSignal.notifyCatalogMutated(if (isCreating) "admin_create" else "admin_update")
+
                     _adminFeedback.tryEmit(
                         when {
-                            confirmedCutoutFile != null && resolvedOffer.id.isBlank() ->
+                            confirmedCutoutFile != null && isCreating ->
                                 "Produto publicado com imagem sem fundo!"
                             confirmedCutoutFile != null ->
                                 "Produto atualizado com imagem sem fundo!"
-                            resolvedOffer.id.isBlank() ->
+                            isCreating ->
                                 "Oferta publicada no catálogo!"
                             else ->
                                 "Oferta atualizada!"
@@ -457,6 +515,7 @@ class AdminViewModel @Inject constructor(
             firestoreRepository.updateOfferStockAdmin(offerId, newStock)
                 .onSuccess {
                     runCatching { offersPagingRepository.updateCachedStock(offerId, newStock) }
+                    catalogRefreshSignal.notifyCatalogMutated("admin_stock")
                     _adminFeedback.tryEmit("Estoque atualizado para $newStock un.")
                 }
                 .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao ajustar estoque") }
@@ -468,6 +527,7 @@ class AdminViewModel @Inject constructor(
             firestoreRepository.toggleOfferActiveAdmin(offerId, active)
                 .onSuccess {
                     runCatching { offersPagingRepository.updateCachedActive(offerId, active) }
+                    catalogRefreshSignal.notifyCatalogMutated("admin_toggle_active")
                     _adminFeedback.tryEmit(if (active) "Oferta ativada" else "Oferta pausada")
                 }
                 .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao alterar status") }
@@ -479,6 +539,7 @@ class AdminViewModel @Inject constructor(
             firestoreRepository.deleteOfferAdmin(offerId)
                 .onSuccess {
                     runCatching { offersPagingRepository.deleteCachedOffer(offerId) }
+                    catalogRefreshSignal.notifyCatalogMutated("admin_delete")
                     _adminFeedback.tryEmit("Oferta removida do catálogo")
                 }
                 .onFailure { _adminFeedback.tryEmit(it.message ?: "Erro ao excluir oferta") }

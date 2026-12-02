@@ -116,20 +116,96 @@ class OfflineCacheRepository @Inject constructor(
 
     suspend fun mirrorPriceSnapshots(offerId: String, snapshots: List<PriceHistorySnapshot>) {
         if (snapshots.isEmpty()) return
-        val entities = snapshots.map { snap ->
+        val entities = snapshots.mapNotNull { snap ->
+            if (snap.promoPrice <= 0.0) return@mapNotNull null
             val ts = snap.recordedAt?.toDate()?.time ?: System.currentTimeMillis()
-            val key = snap.id.ifBlank { "${offerId}_${ts}" }
+            val key = snap.id.ifBlank { "${offerId}_cloud_${ts}" }
             PriceHistorySnapshotEntity(
                 snapshotKey = key,
                 offerId = offerId,
                 promoPrice = snap.promoPrice,
-                originalPrice = snap.originalPrice,
-                discountPercent = snap.discountPercent.toInt(),
-                source = snap.source,
+                originalPrice = snap.originalPrice.coerceAtLeast(snap.promoPrice),
+                discountPercent = snap.discountPercent.toInt().coerceIn(0, 99),
+                source = snap.source.ifBlank { "SYNC" },
                 recordedAtMillis = ts
             )
         }
-        priceHistoryDao.upsertAll(entities)
+        if (entities.isNotEmpty()) {
+            priceHistoryDao.upsertAll(entities)
+        }
+    }
+
+    /**
+     * Explicitly persists a verified price point (e.g. ADMIN_CREATE, ADMIN_UPDATE, or SYNC) into
+     * local Room storage so Price History updates immediately even before cloud echo or while offline.
+     */
+    suspend fun recordPricePoint(
+        offerId: String,
+        promoPrice: Double,
+        originalPrice: Double,
+        discountPercent: Int,
+        source: String,
+        recordedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        if (offerId.isBlank() || promoPrice <= 0.0) return
+        val existing = priceHistoryDao.getForOfferOnce(offerId)
+        val last = existing.lastOrNull()
+        val samePrice = last != null && kotlin.math.abs(last.promoPrice - promoPrice) <= 0.01
+        val isDuplicateBurst = samePrice && (recordedAtMillis - (last?.recordedAtMillis ?: 0L)) < 5_000L
+        if (source == "SYNC" && samePrice) return
+        if (isDuplicateBurst) return
+
+        val safeTimestamp = if (last != null && recordedAtMillis <= last.recordedAtMillis) {
+            last.recordedAtMillis + 1L
+        } else {
+            recordedAtMillis
+        }
+
+        priceHistoryDao.upsert(
+            PriceHistorySnapshotEntity(
+                snapshotKey = "${offerId}_${source.lowercase()}_${safeTimestamp}",
+                offerId = offerId,
+                promoPrice = promoPrice,
+                originalPrice = originalPrice.coerceAtLeast(promoPrice),
+                discountPercent = discountPercent.coerceIn(0, 99),
+                source = source,
+                recordedAtMillis = safeTimestamp
+            )
+        )
+    }
+
+    /**
+     * Scans a freshly fetched catalog snapshot and records a new SYNC price point for every offer
+     * whose promoPrice changed compared to its latest stored snapshot (or has no baseline yet).
+     */
+    suspend fun syncDetectedPriceChanges(
+        offers: List<com.example.data.model.AffiliateOffer>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (offers.isEmpty()) return
+        for (offer in offers) {
+            if (offer.id.isBlank() || offer.promoPrice <= 0.0) continue
+            val existing = priceHistoryDao.getForOfferOnce(offer.id)
+            val last = existing.lastOrNull()
+            if (last == null || kotlin.math.abs(last.promoPrice - offer.promoPrice) > 0.01) {
+                val ts = if (last != null && nowMillis <= last.recordedAtMillis) {
+                    last.recordedAtMillis + 1L
+                } else {
+                    nowMillis
+                }
+                priceHistoryDao.upsert(
+                    PriceHistorySnapshotEntity(
+                        snapshotKey = "${offer.id}_sync_${ts}",
+                        offerId = offer.id,
+                        promoPrice = offer.promoPrice,
+                        originalPrice = offer.originalPrice.coerceAtLeast(offer.promoPrice),
+                        discountPercent = offer.discountPercent.toInt().coerceIn(0, 99),
+                        source = "SYNC",
+                        recordedAtMillis = ts
+                    )
+                )
+            }
+        }
     }
 
     suspend fun recordLocalBaselinePriceIfMissing(
@@ -138,23 +214,13 @@ class OfflineCacheRepository @Inject constructor(
         originalPrice: Double,
         discountPercent: Int
     ) {
-        if (offerId.isBlank() || promoPrice <= 0.0) return
-        val existing = priceHistoryDao.getForOfferOnce(offerId)
-        val last = existing.lastOrNull()
-        if (last == null || kotlin.math.abs(last.promoPrice - promoPrice) > 0.01) {
-            val now = System.currentTimeMillis()
-            priceHistoryDao.upsert(
-                PriceHistorySnapshotEntity(
-                    snapshotKey = "${offerId}_local_${now}",
-                    offerId = offerId,
-                    promoPrice = promoPrice,
-                    originalPrice = originalPrice.coerceAtLeast(promoPrice),
-                    discountPercent = discountPercent.coerceIn(0, 99),
-                    source = "SYNC",
-                    recordedAtMillis = now
-                )
-            )
-        }
+        recordPricePoint(
+            offerId = offerId,
+            promoPrice = promoPrice,
+            originalPrice = originalPrice,
+            discountPercent = discountPercent,
+            source = "SYNC"
+        )
     }
 
     fun observeStats(): Flow<OfflineCacheStats> = combine(

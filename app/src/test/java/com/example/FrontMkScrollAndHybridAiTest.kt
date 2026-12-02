@@ -1,10 +1,13 @@
 package com.example
 
 import com.example.core.database.CachedOfferEntity
+import com.example.core.model.PriceHistoryPoint
+import com.example.data.cache.FrontMkProductImagePreloader
 import com.example.data.paging.computeOfferCacheDiff
 import com.example.domain.intelligence.MkGeminiBackendChannel
 import com.example.domain.intelligence.MkGeminiCloudBridge
 import com.example.domain.intelligence.MkGeminiTransportMode
+import com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase
 import com.example.ui.components.FrontMkImageNegativeCache
 import com.example.ui.components.FrontMkRedirectTimerMath
 import org.junit.Assert.assertEquals
@@ -170,5 +173,138 @@ class FrontMkScrollAndHybridAiTest {
 
         assertEquals(0, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 6_500L))
         assertEquals(0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 6_500L), 0.001f)
+    }
+
+    @Test
+    fun priceHistoryMerge_preservesMultipleSameDayDistinctPriceEditsChronologically() {
+        val useCase = MergePriceHistoryWithPrecedenceUseCase()
+        val dayMs = MergePriceHistoryWithPrecedenceUseCase.DAY_MILLIS
+        val dayStart = 20_500L * dayMs + 3_600_000L
+        val firestorePoints = listOf(
+            PriceHistoryPoint(
+                id = "fs_1",
+                offerId = "offer_99",
+                promoPrice = 500.0,
+                originalPrice = 600.0,
+                discountPercent = 17,
+                recordedAtMillis = dayStart + 60_000L,
+                source = "FIRESTORE"
+            ),
+            PriceHistoryPoint(
+                id = "fs_2",
+                offerId = "offer_99",
+                promoPrice = 420.0,
+                originalPrice = 600.0,
+                discountPercent = 30,
+                recordedAtMillis = dayStart + 120_000L,
+                source = "FIRESTORE"
+            )
+        )
+        val localPoints = listOf(
+            PriceHistoryPoint(
+                id = "local_3",
+                offerId = "offer_99",
+                promoPrice = 380.0,
+                originalPrice = 600.0,
+                discountPercent = 37,
+                recordedAtMillis = dayStart + 180_000L,
+                source = "ADMIN_UPDATE"
+            )
+        )
+
+        val merged = useCase.mergeHistory(
+            offerId = "offer_99",
+            officialPromoPrice = 380.0,
+            officialOriginalPrice = 600.0,
+            officialDiscountPercent = 37,
+            officialUpdatedAtMillis = dayStart + 240_000L,
+            firestorePoints = firestorePoints,
+            roomPoints = localPoints,
+            externalPoints = emptyList(),
+            nowMillis = dayStart + 300_000L,
+            maxWindowDays = 90
+        )
+
+        assertEquals(listOf(500.0, 420.0, 380.0), merged.map { it.promoPrice })
+        assertEquals("OFFICIAL_APP", merged.last().source)
+    }
+
+    @Test
+    fun priceHistoryMerge_preservesEarlierRoomBaselineWhenLaterFirestoreEditOccursSameDay() {
+        val useCase = MergePriceHistoryWithPrecedenceUseCase()
+        val dayMs = MergePriceHistoryWithPrecedenceUseCase.DAY_MILLIS
+        val dayStart = 20_500L * dayMs + 3_600_000L
+        val roomPoints = listOf(
+            PriceHistoryPoint(
+                id = "room_baseline",
+                offerId = "offer_100",
+                promoPrice = 500.0,
+                originalPrice = 600.0,
+                discountPercent = 17,
+                recordedAtMillis = dayStart + 60_000L,
+                source = "SYNC"
+            )
+        )
+        val firestorePoints = listOf(
+            PriceHistoryPoint(
+                id = "fs_edit",
+                offerId = "offer_100",
+                promoPrice = 420.0,
+                originalPrice = 600.0,
+                discountPercent = 30,
+                recordedAtMillis = dayStart + 300_000L,
+                source = "ADMIN_UPDATE"
+            )
+        )
+
+        val merged = useCase.mergeHistory(
+            offerId = "offer_100",
+            officialPromoPrice = 420.0,
+            officialOriginalPrice = 600.0,
+            officialDiscountPercent = 30,
+            officialUpdatedAtMillis = dayStart + 300_000L,
+            firestorePoints = firestorePoints,
+            roomPoints = roomPoints,
+            externalPoints = emptyList(),
+            nowMillis = dayStart + 360_000L,
+            maxWindowDays = 90
+        )
+
+        assertEquals(listOf(500.0, 420.0), merged.map { it.promoPrice })
+        assertEquals("OFFICIAL_APP", merged.last().source)
+    }
+
+    @Test
+    fun productImagePreloader_deduplicatesAndSkipsFailedAndCachedUrls() {
+        val negativeCache = FrontMkImageNegativeCache(ttlMillis = 60_000L, maxEntries = 10)
+        negativeCache.markFailed("https://cdn.frontmk.example/broken.jpg", nowMillis = 1_000L)
+
+        val alreadyCached = setOf(
+            FrontMkProductImagePreloader.canonicalDiskCacheKey("https://cdn.frontmk.example/already.jpg")
+        )
+
+        val selected = FrontMkProductImagePreloader.selectHttpsUrlsToPrefetch(
+            rawUrls = listOf(
+                "https://cdn.frontmk.example/prod1.jpg",
+                "  https://cdn.frontmk.example/prod1.jpg  ",
+                "https://cdn.frontmk.example/broken.jpg",
+                "https://cdn.frontmk.example/already.jpg",
+                "cutout://local-asset",
+                "http://insecure.example/a.jpg",
+                "",
+                "https://cdn.frontmk.example/prod2.jpg"
+            ),
+            negativeCache = negativeCache,
+            alreadyCachedKeys = alreadyCached,
+            nowMillis = 2_000L
+        )
+
+        assertEquals(
+            listOf(
+                "https://cdn.frontmk.example/prod1.jpg",
+                "https://cdn.frontmk.example/prod2.jpg"
+            ),
+            selected
+        )
     }
 }

@@ -29,8 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.example.data.cache.FrontMkProductImagePreloader
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.OfferCutoutRepository
@@ -193,6 +195,8 @@ fun SmartOfferImage(
                 ImageRequest.Builder(context)
                     .data(localModel)
                     .precision(Precision.INEXACT)
+                    .allowHardware(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
                     .apply {
                         if (decodeSizePx > 0) size(decodeSizePx, decodeSizePx)
                         if (enableCrossfade) crossfade(120) else crossfade(false)
@@ -218,6 +222,10 @@ fun SmartOfferImage(
             val remoteRequest = remember(context, effectiveUrl, enableCrossfade, decodeSizePx) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
+                    .diskCacheKey(FrontMkProductImagePreloader.canonicalDiskCacheKey(effectiveUrl))
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .allowHardware(true)
                     .precision(Precision.INEXACT)
                     .apply {
                         if (decodeSizePx > 0) size(decodeSizePx, decodeSizePx)

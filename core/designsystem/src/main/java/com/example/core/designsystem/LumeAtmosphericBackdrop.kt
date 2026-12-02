@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -195,6 +196,8 @@ fun LumeAtmosphericBackdrop(
         label = "backdrop_bottom_x"
     )
 
+    val brushCache = remember { AtmosphericBrushCache() }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -203,71 +206,173 @@ fun LumeAtmosphericBackdrop(
                 val baseMid = baseMidState.value
                 val baseBottom = baseBottomState.value
                 val primaryCore = primaryCoreState.value
+                val primaryMid = primaryMidState.value
                 val secondaryCore = secondaryCoreState.value
+                val secondaryMid = secondaryMidState.value
                 val bottomMistCore = bottomMistCoreState.value
+                val w = size.width
+                val h = size.height
 
                 // Fast-path solid fill when all base colors match (PURE_WHITE_MINIMAL)
                 if (baseTop == baseMid && baseMid == baseBottom) {
                     drawRect(color = baseTop)
                 } else {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to baseTop,
-                            0.52f to baseMid,
-                            1f to baseBottom
-                        )
-                    )
+                    val baseBrush = brushCache.verticalBase(baseTop, baseMid, baseBottom, h)
+                    drawRect(brush = baseBrush)
                 }
 
                 val maxDim = size.maxDimension.coerceAtLeast(1f)
 
                 if (primaryCore.alpha > 0.002f) {
-                    val primaryCenter = Offset(size.width * primaryXState.value, size.height * primaryYState.value)
+                    val primaryCenter = Offset(w * primaryXState.value, h * primaryYState.value)
                     val primaryRadius = maxDim * 0.52f
+                    val primaryBrush = brushCache.primaryHalo(
+                        core = primaryCore,
+                        mid = primaryMid,
+                        center = primaryCenter,
+                        radius = primaryRadius
+                    )
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to primaryCore,
-                            0.48f to primaryMidState.value,
-                            1f to Color.Transparent,
-                            center = primaryCenter,
-                            radius = primaryRadius
-                        ),
+                        brush = primaryBrush,
                         radius = primaryRadius,
                         center = primaryCenter
                     )
                 }
 
                 if (secondaryCore.alpha > 0.002f) {
-                    val secondaryCenter = Offset(size.width * secondaryXState.value, size.height * 0.44f)
+                    val secondaryCenter = Offset(w * secondaryXState.value, h * 0.44f)
                     val secondaryRadius = maxDim * 0.46f
+                    val secondaryBrush = brushCache.secondaryHalo(
+                        core = secondaryCore,
+                        mid = secondaryMid,
+                        center = secondaryCenter,
+                        radius = secondaryRadius
+                    )
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to secondaryCore,
-                            0.46f to secondaryMidState.value,
-                            1f to Color.Transparent,
-                            center = secondaryCenter,
-                            radius = secondaryRadius
-                        ),
+                        brush = secondaryBrush,
                         radius = secondaryRadius,
                         center = secondaryCenter
                     )
                 }
 
                 if (bottomMistCore.alpha > 0.002f) {
-                    val bottomCenter = Offset(size.width * bottomXState.value, size.height * 0.94f)
+                    val bottomCenter = Offset(w * bottomXState.value, h * 0.94f)
                     val bottomRadius = maxDim * 0.44f
+                    val bottomBrush = brushCache.bottomMist(
+                        core = bottomMistCore,
+                        center = bottomCenter,
+                        radius = bottomRadius
+                    )
                     drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to bottomMistCore,
-                            0.55f to bottomMistCore.copy(alpha = bottomMistCore.alpha * 0.25f),
-                            1f to Color.Transparent,
-                            center = bottomCenter,
-                            radius = bottomRadius
-                        ),
+                        brush = bottomBrush,
                         radius = bottomRadius,
                         center = bottomCenter
                     )
                 }
             }
     )
+}
+
+private class AtmosphericBrushCache {
+    private var baseTop = Color.Unspecified
+    private var baseMid = Color.Unspecified
+    private var baseBottom = Color.Unspecified
+    private var baseHeight = -1f
+    private var baseBrush: Brush? = null
+
+    private var pCore = Color.Unspecified
+    private var pMid = Color.Unspecified
+    private var pCenter = Offset.Unspecified
+    private var pRadius = -1f
+    private var pBrush: Brush? = null
+
+    private var sCore = Color.Unspecified
+    private var sMid = Color.Unspecified
+    private var sCenter = Offset.Unspecified
+    private var sRadius = -1f
+    private var sBrush: Brush? = null
+
+    private var bCore = Color.Unspecified
+    private var bCenter = Offset.Unspecified
+    private var bRadius = -1f
+    private var bBrush: Brush? = null
+
+    fun verticalBase(top: Color, mid: Color, bottom: Color, height: Float): Brush {
+        val cached = baseBrush
+        if (cached != null && baseTop == top && baseMid == mid && baseBottom == bottom && baseHeight == height) {
+            return cached
+        }
+        val created = Brush.verticalGradient(
+            0f to top,
+            0.52f to mid,
+            1f to bottom,
+            startY = 0f,
+            endY = height
+        )
+        baseTop = top
+        baseMid = mid
+        baseBottom = bottom
+        baseHeight = height
+        baseBrush = created
+        return created
+    }
+
+    fun primaryHalo(core: Color, mid: Color, center: Offset, radius: Float): Brush {
+        val cached = pBrush
+        if (cached != null && pCore == core && pMid == mid && pCenter == center && pRadius == radius) {
+            return cached
+        }
+        val created = Brush.radialGradient(
+            0f to core,
+            0.48f to mid,
+            1f to Color.Transparent,
+            center = center,
+            radius = radius
+        )
+        pCore = core
+        pMid = mid
+        pCenter = center
+        pRadius = radius
+        pBrush = created
+        return created
+    }
+
+    fun secondaryHalo(core: Color, mid: Color, center: Offset, radius: Float): Brush {
+        val cached = sBrush
+        if (cached != null && sCore == core && sMid == mid && sCenter == center && sRadius == radius) {
+            return cached
+        }
+        val created = Brush.radialGradient(
+            0f to core,
+            0.46f to mid,
+            1f to Color.Transparent,
+            center = center,
+            radius = radius
+        )
+        sCore = core
+        sMid = mid
+        sCenter = center
+        sRadius = radius
+        sBrush = created
+        return created
+    }
+
+    fun bottomMist(core: Color, center: Offset, radius: Float): Brush {
+        val cached = bBrush
+        if (cached != null && bCore == core && bCenter == center && bRadius == radius) {
+            return cached
+        }
+        val created = Brush.radialGradient(
+            0f to core,
+            0.55f to core.copy(alpha = core.alpha * 0.25f),
+            1f to Color.Transparent,
+            center = center,
+            radius = radius
+        )
+        bCore = core
+        bCenter = center
+        bRadius = radius
+        bBrush = created
+        return created
+    }
 }

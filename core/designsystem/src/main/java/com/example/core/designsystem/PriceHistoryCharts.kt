@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,7 +75,8 @@ fun PriceHistoryInteractiveChart(
     modifier: Modifier = Modifier
 ) {
     val sorted = remember(points) { points.sortedBy { it.recordedAtMillis } }
-    var selectedIndex by remember(sorted.size) {
+    val latestPoint = sorted.lastOrNull()
+    var selectedIndex by remember(sorted.size, latestPoint?.id, latestPoint?.promoPrice) {
         mutableIntStateOf((sorted.size - 1).coerceAtLeast(0))
     }
 
@@ -83,7 +85,7 @@ fun PriceHistoryInteractiveChart(
         drawProgress.snapTo(0f)
         drawProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
         )
     }
 
@@ -168,7 +170,7 @@ fun PriceHistoryInteractiveChart(
             return
         }
 
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(176.dp)
@@ -189,117 +191,120 @@ fun PriceHistoryInteractiveChart(
                     }
                 }
                 .padding(horizontal = 16.dp, vertical = 18.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@Canvas
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val minVal = sorted.minOf { it.promoPrice }
+                    val maxVal = sorted.maxOf { it.promoPrice }
+                    val span = (maxVal - minVal).coerceAtLeast(maxVal * 0.08).coerceAtLeast(1.0)
+                    val paddedMin = (minVal - span * 0.15).coerceAtLeast(0.0)
+                    val paddedMax = maxVal + span * 0.15
+                    val range = (paddedMax - paddedMin).coerceAtLeast(1.0)
 
-            val minVal = sorted.minOf { it.promoPrice }
-            val maxVal = sorted.maxOf { it.promoPrice }
-            val span = (maxVal - minVal).coerceAtLeast(maxVal * 0.08).coerceAtLeast(1.0)
-            val paddedMin = (minVal - span * 0.15).coerceAtLeast(0.0)
-            val paddedMax = maxVal + span * 0.15
-            val range = (paddedMax - paddedMin).coerceAtLeast(1.0)
-
-            // Horizontal subtle grid lines
-            for (i in 0..3) {
-                val y = h * (i / 3f)
-                drawLine(
-                    color = gridColor,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-
-            // Compute coordinates
-            val coords = sorted.mapIndexed { idx, pt ->
-                val x = if (sorted.size == 1) w / 2f else (idx.toFloat() / sorted.lastIndex) * w
-                val normY = ((pt.promoPrice - paddedMin) / range).toFloat().coerceIn(0f, 1f)
-                val y = h - (normY * h)
-                Offset(x, y)
-            }
-
-            // Dashed all-time-low reference line
-            val minNormY = ((minVal - paddedMin) / range).toFloat().coerceIn(0f, 1f)
-            val minLineY = h - (minNormY * h)
-            drawLine(
-                color = lowLineColor.copy(alpha = 0.7f),
-                start = Offset(0f, minLineY),
-                end = Offset(w, minLineY),
-                strokeWidth = 1.5.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-            )
-
-            // Build smooth cubic Bezier curve
-            val visibleCount = ((coords.size - 1) * drawProgress.value).coerceAtLeast(0f)
-            val maxIdx = visibleCount.toInt().coerceIn(0, coords.lastIndex)
-
-            val strokePath = Path()
-            val fillPath = Path()
-
-            strokePath.moveTo(coords[0].x, coords[0].y)
-            fillPath.moveTo(coords[0].x, h)
-            fillPath.lineTo(coords[0].x, coords[0].y)
-
-            for (i in 0 until maxIdx) {
-                val p0 = coords[i]
-                val p1 = coords[i + 1]
-                val controlX = (p0.x + p1.x) / 2f
-                strokePath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
-                fillPath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
-            }
-
-            val lastCoord = coords[maxIdx]
-            fillPath.lineTo(lastCoord.x, h)
-            fillPath.close()
-
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        lineColor.copy(alpha = 0.26f),
-                        lineColor.copy(alpha = 0.02f)
-                    )
-                )
-            )
-
-            drawPath(
-                path = strokePath,
-                color = lineColor,
-                style = Stroke(
-                    width = 3.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-
-            // Points + active scrubber line
-            coords.forEachIndexed { idx, offset ->
-                if (idx <= maxIdx) {
-                    val isSelected = idx == selectedIndex
-                    if (isSelected) {
-                        drawLine(
-                            color = lineColor.copy(alpha = 0.4f),
-                            start = Offset(offset.x, 0f),
-                            end = Offset(offset.x, h),
-                            strokeWidth = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                        )
-                        drawCircle(
-                            color = lineColor.copy(alpha = 0.22f),
-                            radius = 11.dp.toPx(),
-                            center = offset
-                        )
+                    val coords = sorted.mapIndexed { idx, pt ->
+                        val x = if (sorted.size == 1) w / 2f else (idx.toFloat() / sorted.lastIndex) * w
+                        val normY = ((pt.promoPrice - paddedMin) / range).toFloat().coerceIn(0f, 1f)
+                        val y = h - (normY * h)
+                        Offset(x, y)
                     }
-                    drawCircle(
-                        color = if (isSelected) lineColor else lineColor.copy(alpha = 0.75f),
-                        radius = if (isSelected) 5.dp.toPx() else 3.dp.toPx(),
-                        center = offset
+                    val minNormY = ((minVal - paddedMin) / range).toFloat().coerceIn(0f, 1f)
+                    val minLineY = h - (minNormY * h)
+
+                    val gridStrokePx = 1.dp.toPx()
+                    val lowStrokePx = 1.5.dp.toPx()
+                    val lowDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    val scrubDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    val curveStroke = Stroke(
+                        width = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
                     )
+                    val areaBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            lineColor.copy(alpha = 0.26f),
+                            lineColor.copy(alpha = 0.02f)
+                        ),
+                        startY = 0f,
+                        endY = h
+                    )
+                    val haloRadius = 11.dp.toPx()
+                    val activeDotRadius = 5.dp.toPx()
+                    val normalDotRadius = 3.dp.toPx()
+                    val strokePath = Path()
+                    val fillPath = Path()
+
+                    onDrawBehind {
+                        if (w <= 0f || h <= 0f || coords.isEmpty()) return@onDrawBehind
+
+                        for (i in 0..3) {
+                            val y = h * (i / 3f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(w, y),
+                                strokeWidth = gridStrokePx
+                            )
+                        }
+
+                        drawLine(
+                            color = lowLineColor.copy(alpha = 0.7f),
+                            start = Offset(0f, minLineY),
+                            end = Offset(w, minLineY),
+                            strokeWidth = lowStrokePx,
+                            pathEffect = lowDash
+                        )
+
+                        val visibleCount = ((coords.size - 1) * drawProgress.value).coerceAtLeast(0f)
+                        val maxIdx = visibleCount.toInt().coerceIn(0, coords.lastIndex)
+
+                        strokePath.reset()
+                        fillPath.reset()
+                        strokePath.moveTo(coords[0].x, coords[0].y)
+                        fillPath.moveTo(coords[0].x, h)
+                        fillPath.lineTo(coords[0].x, coords[0].y)
+
+                        for (i in 0 until maxIdx) {
+                            val p0 = coords[i]
+                            val p1 = coords[i + 1]
+                            val controlX = (p0.x + p1.x) / 2f
+                            strokePath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
+                            fillPath.cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
+                        }
+
+                        val lastCoord = coords[maxIdx]
+                        fillPath.lineTo(lastCoord.x, h)
+                        fillPath.close()
+
+                        drawPath(path = fillPath, brush = areaBrush)
+                        drawPath(path = strokePath, color = lineColor, style = curveStroke)
+
+                        coords.forEachIndexed { idx, offset ->
+                            if (idx <= maxIdx) {
+                                val isSelected = idx == selectedIndex
+                                if (isSelected) {
+                                    drawLine(
+                                        color = lineColor.copy(alpha = 0.4f),
+                                        start = Offset(offset.x, 0f),
+                                        end = Offset(offset.x, h),
+                                        strokeWidth = lowStrokePx,
+                                        pathEffect = scrubDash
+                                    )
+                                    drawCircle(
+                                        color = lineColor.copy(alpha = 0.22f),
+                                        radius = haloRadius,
+                                        center = offset
+                                    )
+                                }
+                                drawCircle(
+                                    color = if (isSelected) lineColor else lineColor.copy(alpha = 0.75f),
+                                    radius = if (isSelected) activeDotRadius else normalDotRadius,
+                                    center = offset
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-        }
+        )
 
         // Caption hint
         Row(

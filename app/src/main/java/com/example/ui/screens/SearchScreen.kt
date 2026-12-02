@@ -163,7 +163,7 @@ fun SearchScreen(
     val isDualPane = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Expanded &&
         navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Expanded
 
-    LaunchedEffect(selectedOffer?.id) {
+    LaunchedEffect(selectedOffer?.id, selectedOffer?.promoPrice, selectedOffer?.updatedAt) {
         onInspectOffer(selectedOffer)
     }
 

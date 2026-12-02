@@ -42,7 +42,9 @@ import com.example.data.model.OfferCategory
 import com.example.data.model.mergeOfferCategories
 import com.example.data.paging.OffersPagingRepository
 import com.example.data.remote.RemoteConfigRepository
+import com.example.data.cache.FrontMkProductImagePreloader
 import com.example.data.repository.CloudflareR2MediaRepository
+import com.example.data.repository.FrontMkCatalogRefreshSignal
 import com.example.data.repository.LumeFirestoreRepository
 import com.example.data.repository.MarketIntelligenceRepository
 import com.example.data.repository.MediaFolder
@@ -85,6 +87,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -107,6 +110,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 enum class OfferSortOption(val label: String) {
@@ -179,6 +183,8 @@ class MainAppViewModel @Inject constructor(
     private val rankPersonalizedFeed: RankPersonalizedFeedUseCase,
     private val evaluateTargetPriceAlerts: EvaluateTargetPriceAlertsUseCase,
     private val r2MediaRepository: CloudflareR2MediaRepository,
+    private val productImagePreloader: FrontMkProductImagePreloader,
+    private val catalogRefreshSignal: FrontMkCatalogRefreshSignal,
     private val auth: FirebaseAuth,
     private val workManager: WorkManager,
     private val notificationHelper: PromoNotificationHelper
@@ -234,11 +240,24 @@ class MainAppViewModel @Inject constructor(
     val lastCacheSyncMillis: StateFlow<Long?> = offersPagingRepository.lastSyncedAtMillis
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    // Controlled Vitrine Refresh Engine (1st entry + silent 60s foreground tick + manual pull-to-refresh + admin edits)
+    private val _offersState = MutableStateFlow<UiState<List<AffiliateOffer>>>(UiState.Loading)
+    val offersState: StateFlow<UiState<List<AffiliateOffer>>> = _offersState.asStateFlow()
+
+    private val _vitrineLastUpdatedMillis = MutableStateFlow(0L)
+    val vitrineLastUpdatedMillis: StateFlow<Long> = _vitrineLastUpdatedMillis.asStateFlow()
+
+    private val _isVitrineRefreshing = MutableStateFlow(false)
+    val isVitrineRefreshing: StateFlow<Boolean> = _isVitrineRefreshing.asStateFlow()
+
+    private val _isVitrineForegroundActive = MutableStateFlow(true)
+    private val vitrineRefreshMutex = kotlinx.coroutines.sync.Mutex()
+
     // Deep link target offer state
     private val _deepLinkOffer = MutableStateFlow<AffiliateOffer?>(null)
     val deepLinkOffer: StateFlow<AffiliateOffer?> = _deepLinkOffer.asStateFlow()
 
-    // Currently inspected offer for Price History Comparator
+    // Currently inspected offer for Price History Comparator (auto-synced with latest catalog price)
     private val _inspectedOffer = MutableStateFlow<AffiliateOffer?>(null)
     private val _inspectedProductMarket = MutableStateFlow<Pair<String, ProductMarketSnapshot?>?>(null)
 
@@ -343,8 +362,99 @@ class MainAppViewModel @Inject constructor(
                 }
             }
         }
+        // Controlled Vitrine Refresh lifecycle:
+        // 1) Instant cold-frame render from local SQLite Room cache
+        // 2) Single cloud fetch on first entry
+        // 3) Silent 60-second foreground polling (zero real-time listener churn during scroll)
+        // 4) Immediate refresh on admin catalog mutations
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
+            }
+            if (cached.isNotEmpty() && _offersState.value !is UiState.Success) {
+                _offersState.value = UiState.Success(cached)
+                productImagePreloader.prefetchAllOffers(cached)
+            }
+            refreshVitrineOffers(manual = false, reason = "initial_entry")
+        }
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(VITRINE_REFRESH_INTERVAL_MS)
+                if (_isVitrineForegroundActive.value) {
+                    refreshVitrineOffers(manual = false, reason = "periodic_60s")
+                }
+            }
+        }
+        viewModelScope.launch {
+            catalogRefreshSignal.events.collect { reason ->
+                refreshVitrineOffers(manual = false, reason = reason)
+            }
+        }
         loadMercadoLivreCategories()
         searchMercadoLivreLive("ofertas tecnologia", null)
+    }
+
+    fun setVitrineForegroundActive(active: Boolean) {
+        val wasInactive = !_isVitrineForegroundActive.value
+        _isVitrineForegroundActive.value = active
+        if (active && wasInactive) {
+            val elapsed = System.currentTimeMillis() - _vitrineLastUpdatedMillis.value
+            if (elapsed >= VITRINE_REFRESH_INTERVAL_MS) {
+                refreshVitrineOffers(manual = false, reason = "foreground_resume")
+            }
+        }
+    }
+
+    fun refreshVitrineOffers(manual: Boolean = false, reason: String = "manual") {
+        viewModelScope.launch {
+            if (!vitrineRefreshMutex.tryLock()) return@launch
+            try {
+                if (manual) {
+                    _isVitrineRefreshing.value = true
+                }
+                val uid = activeUid.value.ifBlank { null }
+                val fetchResult = withContext(Dispatchers.IO) {
+                    firestoreRepository.fetchActiveOffersOnce(uid)
+                }
+                fetchResult.onSuccess { freshOffers ->
+                    val currentList = (_offersState.value as? UiState.Success)?.data
+                    if (currentList != freshOffers) {
+                        _offersState.value = UiState.Success(freshOffers)
+                    } else if (_offersState.value !is UiState.Success) {
+                        _offersState.value = UiState.Success(freshOffers)
+                    }
+                    _vitrineLastUpdatedMillis.value = System.currentTimeMillis()
+
+                    // Off-main-thread Room incremental cache mirror + automatic price-change logging + disk image preloading
+                    withContext(Dispatchers.IO) {
+                        runCatching { offersPagingRepository.mirrorActiveOffersToCache(freshOffers) }
+                        runCatching { offlineCacheRepository.syncDetectedPriceChanges(freshOffers) }
+                    }
+                    productImagePreloader.prefetchAllOffers(freshOffers)
+                }.onFailure { error ->
+                    val root = unwrapOrRethrow(error)
+                    Log.w(TAG, "Controlled Vitrine refresh ($reason) failed; falling back to Room cache", root)
+                    if (_offersState.value !is UiState.Success) {
+                        val cached = withContext(Dispatchers.IO) {
+                            runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
+                        }
+                        if (cached.isNotEmpty()) {
+                            _offersState.value = UiState.Success(cached)
+                            productImagePreloader.prefetchAllOffers(cached)
+                        } else {
+                            _offersState.value = UiState.Error(root.message ?: "Falha ao carregar ofertas")
+                        }
+                    } else if (manual) {
+                        _snackbarMessages.tryEmit("Sem conexão agora • exibindo catálogo salvo")
+                    }
+                }
+            } finally {
+                if (manual) {
+                    _isVitrineRefreshing.value = false
+                }
+                vitrineRefreshMutex.unlock()
+            }
+        }
     }
 
     fun syncAuthUser(uid: String?) {
@@ -374,25 +484,7 @@ class MainAppViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    val offersState: StateFlow<UiState<List<AffiliateOffer>>> = activeUid
-        .flatMapLatest { uid ->
-            firestoreRepository.observeActiveOffers(uid.ifBlank { null })
-                .onEach { liveOffers ->
-                    runCatching { offersPagingRepository.mirrorActiveOffersToCache(liveOffers) }
-                }
-                .map<List<AffiliateOffer>, UiState<List<AffiliateOffer>>> { UiState.Success(it) }
-                .catch { error ->
-                    val root = unwrapOrRethrow(error)
-                    Log.w(TAG, "Firestore offers stream error; falling back to Room cache", root)
-                    val cached = runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
-                    if (cached.isNotEmpty()) {
-                        emit(UiState.Success(cached))
-                    } else {
-                        emit(UiState.Error(root.message ?: "Falha ao carregar ofertas"))
-                    }
-                }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    // offersState is now managed by the controlled refresh engine (initial entry + 60s + manual pull-to-refresh)
 
     val availableCategories: StateFlow<List<OfferCategory>> = activeUid
         .flatMapLatest { uid ->
@@ -531,9 +623,19 @@ class MainAppViewModel @Inject constructor(
         ranked.mapNotNull { byId[it.offerId] }.take(8)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    // Keeps the inspected offer continuously synchronized with the latest catalog price/fields
+    private val activeInspectedOffer: StateFlow<AffiliateOffer?> = combine(
+        _inspectedOffer,
+        offersState
+    ) { inspected, catalogState ->
+        if (inspected == null) return@combine null
+        val liveMatch = (catalogState as? UiState.Success)?.data?.firstOrNull { it.id == inspected.id }
+        liveMatch ?: inspected
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
     // Real-Time & Offline Price History Comparator stream for the currently inspected offer.
     // Official app & affiliate-link prices ALWAYS prevail over silent background data.
-    val inspectedPriceHistory: StateFlow<List<PriceHistoryPoint>> = _inspectedOffer
+    val inspectedPriceHistory: StateFlow<List<PriceHistoryPoint>> = activeInspectedOffer
         .flatMapLatest { offer ->
             val id = offer?.id.orEmpty()
             if (id.isBlank()) return@flatMapLatest flowOf(emptyList())
@@ -541,7 +643,9 @@ class MainAppViewModel @Inject constructor(
                 firestoreRepository.observePriceHistory(id)
                     .onEach { snaps ->
                         if (snaps.isNotEmpty()) {
-                            runCatching { offlineCacheRepository.mirrorPriceSnapshots(id, snaps) }
+                            withContext(Dispatchers.IO) {
+                                runCatching { offlineCacheRepository.mirrorPriceSnapshots(id, snaps) }
+                            }
                         }
                     },
                 offlineCacheRepository.observeCachedPriceHistory(id),
@@ -578,7 +682,7 @@ class MainAppViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val inspectedPriceStats: StateFlow<PriceHistoryStats> = combine(
-        _inspectedOffer,
+        activeInspectedOffer,
         inspectedPriceHistory
     ) { offer, points ->
         val currentPrice = offer?.promoPrice ?: 0.0
@@ -590,7 +694,7 @@ class MainAppViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PriceHistoryStats())
 
     val inspectedMarketContext: StateFlow<OfferMarketContext?> = combine(
-        _inspectedOffer,
+        activeInspectedOffer,
         _inspectedProductMarket,
         marketIntelligenceRepository.marketIndicators
     ) { offer, bgEntry, indicators ->
@@ -1761,6 +1865,7 @@ class MainAppViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "MainAppVM"
+        const val VITRINE_REFRESH_INTERVAL_MS = 60_000L
 
         fun buildAnalyticsModel(
             events: List<AnalyticsEvent>,

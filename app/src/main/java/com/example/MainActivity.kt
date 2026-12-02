@@ -7,6 +7,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -126,11 +130,41 @@ class MainActivity : ComponentActivity() {
                 AndroidColor.TRANSPARENT
             )
         )
+        configureEndToEndGpuPipeline()
         setContent {
             LumeOfertasRoot(
                 incomingDeepLinkUri = incomingDeepLinkUri.value,
                 onDeepLinkConsumed = { incomingDeepLinkUri.value = null }
             )
+        }
+    }
+
+    /**
+     * Enables full hardware-accelerated GPU rendering across the Activity window and selects the
+     * highest native refresh rate matching the display's current resolution (e.g., 120Hz on S23)
+     * so scrolling, transitions, and animations remain consistently fluid.
+     */
+    @Suppress("DEPRECATION")
+    private fun configureEndToEndGpuPipeline() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = bestMode.modeId
+                window.attributes = attrs
+            }
         }
     }
 
@@ -716,7 +750,25 @@ private fun VitrineTabHost(
     onOpenMkIntelligence: (String?) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, mainViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mainViewModel.setVitrineForegroundActive(true)
+                Lifecycle.Event.ON_PAUSE -> mainViewModel.setVitrineForegroundActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mainViewModel.setVitrineForegroundActive(false)
+        }
+    }
+
     val offersState by mainViewModel.offersState.collectAsStateWithLifecycle()
+    val vitrineLastUpdatedMillis by mainViewModel.vitrineLastUpdatedMillis.collectAsStateWithLifecycle()
+    val isVitrineRefreshing by mainViewModel.isVitrineRefreshing.collectAsStateWithLifecycle()
     val vitrinePagedOffers = mainViewModel.vitrinePagedOffers.collectAsLazyPagingItems()
     val isOfflineCacheMode by mainViewModel.isOfflineCacheMode.collectAsStateWithLifecycle()
     val remoteFlags by mainViewModel.remoteFlags.collectAsStateWithLifecycle()
@@ -807,7 +859,10 @@ private fun VitrineTabHost(
         externalSelectedOffer = deepLinkOffer,
         onConsumeExternalOffer = mainViewModel::consumeDeepLinkOffer,
         mkCapturedEventsCount = mkCapturedEventsCount,
-        onOpenMkIntelligence = onOpenMkIntelligence
+        onOpenMkIntelligence = onOpenMkIntelligence,
+        lastUpdatedMillis = vitrineLastUpdatedMillis,
+        isRefreshing = isVitrineRefreshing,
+        onManualRefresh = { mainViewModel.refreshVitrineOffers(manual = true, reason = "pull_to_refresh") }
     )
 }
 
