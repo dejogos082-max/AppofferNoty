@@ -87,7 +87,7 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
                 tempFile.delete()
             }
             setProgress(workDataOf(KEY_PROGRESS to 100, KEY_DOWNLOADED to finalFile.length(), KEY_TOTAL to finalFile.length(), KEY_TAG to tag))
-            showCompleted(tag, finalFile.length())
+            showCompleted(tag, finalFile.length(), finalFile.absolutePath)
             return Result.success(workDataOf("apk_path" to finalFile.absolutePath, KEY_TAG to tag))
         } catch (e: InterruptedException) {
             tempFile.delete()
