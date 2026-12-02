@@ -210,9 +210,14 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleNotifications() {
-        val request = PeriodicWorkRequestBuilder<BuildNotificationWorker>(15, TimeUnit.MINUTES).build()
+        val request = PeriodicWorkRequestBuilder<BuildNotificationWorker>(15, TimeUnit.MINUTES, 5, TimeUnit.MINUTES)
+            .setConstraints(androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build())
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            BuildNotificationWorker.WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+            BuildNotificationWorker.WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
         )
     }
 
