@@ -312,7 +312,7 @@ test("Security: rejects spoofed MIME magic bytes, oversized payloads, and path t
 
 test("Service token (X-Worker-Token): authorizes server-side upload/list/delete, rejects invalid token, never leaks", async () => {
   const testSecret = crypto.randomBytes(32).toString("hex");
-  const env = { ...makeEnv(), R2_MEDIA_WORKER_TOKEN: testSecret };
+  const env = { ...makeEnv(), MEDIA_UPLOAD_TOKEN: testSecret };
 
   // Health reports boolean only and never exposes the secret value
   const healthRes = await worker.fetch(new Request("https://media.example.workers.dev/health"), env);
