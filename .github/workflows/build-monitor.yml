@@ -24,7 +24,12 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      HAS_RELEASE_KEY: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' }}
+      HAS_RELEASE_KEY: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' && secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' && secrets.MK_RELEASE_KEY_ALIAS != '' && secrets.MK_RELEASE_KEY_PASSWORD != '' }}
+      HAS_ANY_RELEASE_SECRET: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' || secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' || secrets.MK_RELEASE_KEY_ALIAS != '' || secrets.MK_RELEASE_KEY_PASSWORD != '' }}
+      HAS_KEYSTORE_BASE64: ${{ secrets.MK_RELEASE_KEYSTORE_BASE64 != '' }}
+      HAS_STORE_PASSWORD: ${{ secrets.MK_RELEASE_KEYSTORE_PASSWORD != '' }}
+      HAS_KEY_ALIAS: ${{ secrets.MK_RELEASE_KEY_ALIAS != '' }}
+      HAS_KEY_PASSWORD: ${{ secrets.MK_RELEASE_KEY_PASSWORD != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -48,6 +53,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+
+      - name: Validate release signing secrets
+        if: env.HAS_ANY_RELEASE_SECRET == 'true' && env.HAS_RELEASE_KEY == 'false'
+        shell: bash
+        run: |
+          echo "One or more release signing Secrets are missing:"
+          [[ "$HAS_KEYSTORE_BASE64" == "true" ]] || echo "- MK_RELEASE_KEYSTORE_BASE64"
+          [[ "$HAS_STORE_PASSWORD" == "true" ]] || echo "- MK_RELEASE_KEYSTORE_PASSWORD"
+          [[ "$HAS_KEY_ALIAS" == "true" ]] || echo "- MK_RELEASE_KEY_ALIAS"
+          [[ "$HAS_KEY_PASSWORD" == "true" ]] || echo "- MK_RELEASE_KEY_PASSWORD"
+          exit 1
 
       - name: Restore stable debug signing key for update-compatible APKs
         if: env.HAS_RELEASE_KEY == 'false'
