@@ -496,7 +496,7 @@ class MainActivity : Activity() {
                             .append(job.optString("status"))
                         if (job.optString("conclusion").isNotBlank())
                             lines.append(" (").append(job.optString("conclusion")).append(")")
-                        lines.append("\\n")
+                        lines.append("\n")
                         val steps = job.optJSONArray("steps") ?: org.json.JSONArray()
                         for (j in 0 until steps.length()) {
                             val step = steps.optJSONObject(j) ?: continue
