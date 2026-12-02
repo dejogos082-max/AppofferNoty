@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private var activeCall: okhttp3.Call? = null
     private var lastDownloadUrl: String? = null
     private var lastDownloadTag: String? = null
+    private var promptedInstallPath: String? = null
     private var downloadWorkLiveData: LiveData<List<WorkInfo>>? = null
     private var downloadWorkObserver: Observer<List<WorkInfo>>? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -196,8 +197,26 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        handleInstallIntent(intent)
         refreshHandler.removeCallbacks(refreshRunnable)
         refreshHandler.postDelayed(refreshRunnable, 30_000L)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleInstallIntent(intent)
+        }
+    }
+
+    private fun handleInstallIntent(source: Intent?) {
+        val path = source?.getStringExtra("install_apk_path") ?: return
+        source.removeExtra("install_apk_path")
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L || promptedInstallPath == path) return
+        promptedInstallPath = path
+        window.decorView.post { if (!isFinishing && !isDestroyed) showInstallPrompt(file) }
     }
 
     override fun onPause() {
@@ -336,6 +355,7 @@ class MainActivity : Activity() {
             text = "Detalhes da versão"
             setOnClickListener { openUrl(release.optString("html_url")) }
         })
+        styleButtons(card)
         releases.addView(card, params(bottom = 10))
     }
 
@@ -373,6 +393,7 @@ class MainActivity : Activity() {
             text = "Abrir logs"
             setOnClickListener { openUrl(run.optString("html_url")) }
         })
+        styleButtons(card)
         runs.addView(card, params(bottom = 10))
 
         if (runId > 0L && (runStatus == "in_progress" || runStatus == "queued")) {
@@ -481,6 +502,13 @@ class MainActivity : Activity() {
                     cancelButton.visibility = View.GONE
                     retryButton.visibility = View.GONE
                     renderSavedApks()
+                    val apkPath = info.outputData.getString("apk_path")
+                        ?: File(apkFolder(), "AppOffer-${(info.outputData.getString(ApkDownloadWorker.KEY_TAG) ?: lastDownloadTag ?: "").replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk").absolutePath
+                    val downloadedApk = File(apkPath)
+                    if (hasWindowFocus() && downloadedApk.exists() && downloadedApk.length() > 0L && promptedInstallPath != apkPath) {
+                        promptedInstallPath = apkPath
+                        showInstallPrompt(downloadedApk)
+                    }
                 }
                 androidx.work.WorkInfo.State.CANCELLED -> {
                     progressBar.isIndeterminate = false
@@ -549,6 +577,7 @@ class MainActivity : Activity() {
                         }.show()
                 }
             })
+            styleButtons(card)
             saved.addView(card, params(bottom = 10))
         }
     }
