@@ -60,12 +60,14 @@ import com.example.domain.intelligence.MkIntelligenceIntentParser
 import com.example.domain.intelligence.MkIntelligenceUiState
 import com.example.domain.intelligence.MkIntentPriority
 import com.example.domain.intelligence.MkKnowledgePackTier
-import com.example.domain.intelligence.MkLocalModelId
 import com.example.domain.intelligence.MkLocalModelManager
 import com.example.domain.intelligence.MkLocalToolOrchestrator
-import com.example.domain.intelligence.MkPerformanceProfile
 import com.example.domain.intelligence.MkReasoningDisplayMode
 import com.example.domain.intelligence.MkSourceMode
+import com.example.domain.mcp.McpCatalogSnapshot
+import com.example.domain.mcp.McpEndpointTestResult
+import com.example.domain.mcp.McpLocalMirrorStatus
+import com.example.domain.mcp.MkOpenMcpServer
 import com.example.domain.intelligence.MkThinkingStep
 import com.example.domain.usecases.AnalyzePriceHistoryUseCase
 import com.example.domain.usecases.BuildSearchSuggestionsUseCase
@@ -166,6 +168,7 @@ class MainAppViewModel @Inject constructor(
     private val mkMemoryRepository: MkMemoryRepository,
     private val mkLocalModelManager: MkLocalModelManager,
     private val mkLocalToolOrchestrator: MkLocalToolOrchestrator,
+    private val mkOpenMcpServer: MkOpenMcpServer,
     private val themePreferencesRepository: ThemePreferencesRepository,
     private val remoteConfigRepository: RemoteConfigRepository,
     private val parseOfferDeepLink: ParseOfferDeepLinkUseCase,
@@ -208,11 +211,18 @@ class MainAppViewModel @Inject constructor(
     private val _mkIntelligenceState = MutableStateFlow(createInitialMkState())
     val mkIntelligenceState: StateFlow<MkIntelligenceUiState> = _mkIntelligenceState.asStateFlow()
 
-    // Remote Config, App Check, and Room Offline Cache states
+    // Remote Config, App Check, Open MCP, and Room Offline Cache states
     val remoteFlags: StateFlow<RemoteFeatureFlags> = remoteConfigRepository.flags
     val remoteConfigDiagnostics: StateFlow<RemoteConfigDiagnostics> = remoteConfigRepository.diagnostics
     val appCheckStatus: StateFlow<AppCheckStatusInfo> = LumeOfertasApp.appCheckStatus
     val isOfflineCacheMode: StateFlow<Boolean> = offersPagingRepository.isOfflineMode
+
+    val mcpMirrorStatus: StateFlow<McpLocalMirrorStatus> = mkOpenMcpServer.mirrorStatus
+    private val _mcpTestResult = MutableStateFlow<McpEndpointTestResult?>(null)
+    val mcpTestResult: StateFlow<McpEndpointTestResult?> = _mcpTestResult.asStateFlow()
+    private val _isTestingMcp = MutableStateFlow(false)
+    val isTestingMcp: StateFlow<Boolean> = _isTestingMcp.asStateFlow()
+    private var latestAppPreferences: com.example.data.local.AppPreferences = com.example.data.local.AppPreferences()
 
     val cachedOffersCount: StateFlow<Int> = offersPagingRepository.cachedOfferCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
@@ -314,11 +324,21 @@ class MainAppViewModel @Inject constructor(
                 _mkIntelligenceState.update {
                     it.copy(
                         localModelStatus = modelStatus.copy(
-                            exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount(),
                             distilledKnowledgeCount = maxOf(modelStatus.distilledKnowledgeCount, distilledCount)
                         ),
                         isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
                     )
+                }
+            }
+        }
+        // Keep latest preferences & optional local MCP mirror synced
+        viewModelScope.launch {
+            themePreferencesRepository.preferencesFlow.collect { prefs ->
+                latestAppPreferences = prefs
+                if (prefs.localMcpMirrorEnabled) {
+                    mkOpenMcpServer.startLocalMirror()
+                } else {
+                    mkOpenMcpServer.stopLocalMirror()
                 }
             }
         }
@@ -659,6 +679,27 @@ class MainAppViewModel @Inject constructor(
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    init {
+        // Keep Open MCP Server snapshot synced AFTER offersState, availableCategories & activeCampaigns are initialized
+        viewModelScope.launch {
+            combine(
+                offersState,
+                availableCategories,
+                activeCampaigns,
+                _mkIntelligenceState.map { it.globalMemories }.distinctUntilChanged()
+            ) { offersUi, cats, camps, memories ->
+                McpCatalogSnapshot(
+                    offers = (offersUi as? UiState.Success)?.data.orEmpty(),
+                    categories = cats,
+                    campaigns = camps,
+                    globalMemories = memories
+                )
+            }.collect { snapshot ->
+                mkOpenMcpServer.updateCatalogSnapshot(snapshot)
+            }
+        }
+    }
 
     val filteredCatalogOffers: StateFlow<List<AffiliateOffer>> = combine(
         offersState,
@@ -1130,7 +1171,42 @@ class MainAppViewModel @Inject constructor(
         _snackbarMessages.tryEmit("Verificação de ofertas relâmpago e pedidos agendada via WorkManager")
     }
 
-    // --- MK Intelligence Deep Thinking, Local LiteRT-LM Model & Unlimited Memory Actions ---
+    // --- Open MCP & Settings Actions ---
+
+    fun emitSnackbarMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    fun toggleLocalMcpMirror(enabled: Boolean) {
+        viewModelScope.launch {
+            themePreferencesRepository.setLocalMcpMirrorEnabled(enabled)
+            if (enabled) {
+                mkOpenMcpServer.startLocalMirror()
+                _snackbarMessages.tryEmit("Espelho MCP local iniciado na porta 8787.")
+            } else {
+                mkOpenMcpServer.stopLocalMirror()
+                _snackbarMessages.tryEmit("Espelho MCP local desativado.")
+            }
+        }
+    }
+
+    fun testMcpEndpoint(endpointUrl: String) {
+        if (_isTestingMcp.value) return
+        viewModelScope.launch {
+            _isTestingMcp.value = true
+            val res = mkOpenMcpServer.testMcpEndpointLive(endpointUrl)
+            _mcpTestResult.value = res
+            _isTestingMcp.value = false
+            _snackbarMessages.tryEmit(res.message)
+        }
+    }
+
+    override fun onCleared() {
+        mkOpenMcpServer.stopLocalMirror()
+        super.onCleared()
+    }
+
+    // --- MK Intelligence Deep Thinking (Firebase AI Logic + Gemini) & Unlimited Memory Actions ---
 
     private var activeMkGenerationJob: kotlinx.coroutines.Job? = null
 
@@ -1140,40 +1216,6 @@ class MainAppViewModel @Inject constructor(
 
     fun selectMkReasoningDisplayMode(mode: MkReasoningDisplayMode) {
         _mkIntelligenceState.update { it.copy(reasoningDisplayMode = mode) }
-    }
-
-    fun selectMkLocalModel(model: MkLocalModelId) {
-        mkLocalModelManager.selectModel(model)
-    }
-
-    fun downloadMkLocalModel(model: MkLocalModelId) {
-        mkLocalModelManager.downloadModel(model)
-    }
-
-    fun enableAutoMkLocalModelSelection() {
-        mkLocalModelManager.enableAutoModelSelection()
-        _snackbarMessages.tryEmit("Modo automático ativado: melhor modelo local escolhido conforme a RAM.")
-    }
-
-    fun cancelMkLocalModelDownload() {
-        mkLocalModelManager.cancelModelDownload()
-    }
-
-    fun deleteMkLocalModel(model: MkLocalModelId) {
-        mkLocalModelManager.deleteInstalledModel(model)
-    }
-
-    fun selectMkPerformanceProfile(profile: MkPerformanceProfile) {
-        mkLocalModelManager.selectPerformanceProfile(profile)
-    }
-
-    fun releaseMkLocalModelMemory() {
-        mkLocalModelManager.releaseMemory()
-        _snackbarMessages.tryEmit("Memória RAM do modelo local liberada.")
-    }
-
-    fun ensureMkLocalModelAutoDownload() {
-        mkLocalModelManager.ensureAutoDownloadIfNeeded()
     }
 
     fun cancelMkActiveGeneration() {
@@ -1222,15 +1264,12 @@ class MainAppViewModel @Inject constructor(
             state.copy(
                 messages = state.messages.map { msg ->
                     if (msg.id == messageId) msg.copy(userFeedback = feedbackCode) else msg
-                },
-                localModelStatus = state.localModelStatus.copy(
-                    exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
-                )
+                }
             )
         }
         _snackbarMessages.tryEmit(
             if (isPositive) {
-                "Feedback registrado! A MK reforçou esse conhecimento na memória local."
+                "Feedback registrado! A MK reforçou esse conhecimento na memória."
             } else {
                 "Feedback registrado! Envie no chat como prefere para a MK corrigir na memória."
             }
@@ -1261,15 +1300,8 @@ class MainAppViewModel @Inject constructor(
                 isExplicitCorrection = false
             )
                 .onSuccess { (_, conflictNote) ->
-                    _mkIntelligenceState.update { s ->
-                        s.copy(
-                            localModelStatus = s.localModelStatus.copy(
-                                exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
-                            )
-                        )
-                    }
                     _snackbarMessages.tryEmit(
-                        conflictNote ?: "Conhecimento salvo na memória local da MK Intelligence."
+                        conflictNote ?: "Conhecimento salvo na memória da MK Intelligence."
                     )
                 }
                 .onFailure { err ->
@@ -1591,17 +1623,17 @@ class MainAppViewModel @Inject constructor(
                     id = "mk_welcome",
                     isUser = false,
                     text = buildString {
-                        appendLine("Olá! Sou a **MK Intelligence**, sua inteligência híbrida (Local Offline + Gemini) aqui no FrontMK Offers.")
-                        appendLine("• Conversa natural: você pode bater papo, tirar dúvidas de qualquer assunto ou pedir conselhos sem que eu fique buscando produtos à toa.")
-                        appendLine("• Ofertas sob demanda: quando você pedir um produto, preço ou promoção, eu pesquiso e comparo as melhores opções reais para você.")
+                        appendLine("Olá! Sou a **MK Intelligence**, conectada ao **Firebase AI Logic (Gemini)** aqui no FrontMK Offers.")
+                        appendLine("• Escolha automática: eu seleciono sozinha as melhores fontes, categorias, busca na web e ofertas do catálogo conforme o que você pedir.")
+                        appendLine("• Conversa livre & compras: pode bater papo, perguntar a hora/notícias ou pedir promoções reais.")
                         append("Sobre o que você quer conversar ou pesquisar agora?")
                     },
                     intentSummary = null,
                     followUpPrompts = listOf(
                         "Olá, tudo bem?",
-                        "Quero o melhor notebook com a melhor promoção",
+                        "Quero o melhor notebook em promoção",
                         "Celular custo-benefício até R$ 2.000",
-                        "Me explique algo interessante sobre tecnologia"
+                        "O que tem de melhor no catálogo hoje?"
                     ),
                     usedNativeCxx = MetricsNativeBridge.isNativeCxxActive,
                     modelBackendLabel = backendLabel
@@ -1620,6 +1652,7 @@ class MainAppViewModel @Inject constructor(
         }
         val profile = userProfile.value ?: return
         if (!profile.promoAlertsEnabled) return
+        if (!latestAppPreferences.shouldDispatchNotification(isUrgent = false)) return
         val userSegment = profile.segmentEnum()
 
         campaigns.forEach { campaign ->
@@ -1641,10 +1674,11 @@ class MainAppViewModel @Inject constructor(
     private fun handleOrderStatusNotifications(orders: List<TrackedOrder>) {
         val profile = userProfile.value
         val alertsEnabled = profile?.orderAlertsEnabled != false
+        val allowNow = latestAppPreferences.shouldDispatchNotification(isUrgent = false)
         orders.forEach { order ->
             val previous = seenOrderStatusMap[order.id]
             seenOrderStatusMap[order.id] = order.status
-            if (previous != null && previous != order.status && alertsEnabled) {
+            if (previous != null && previous != order.status && alertsEnabled && allowNow) {
                 notificationHelper.showNotification(
                     channelId = PromoNotificationHelper.CHANNEL_ORDERS,
                     notificationId = 3200 + (order.id.hashCode() and 0xFF),

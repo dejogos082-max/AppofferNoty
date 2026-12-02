@@ -34,10 +34,13 @@ class DealsSyncWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val uid = auth.currentUser?.uid ?: return Result.success()
+        val appPrefs = prefsRepository.getPreferencesOnce()
+        val nowMs = System.currentTimeMillis()
+        if (!appPrefs.notificationsMasterEnabled) return Result.success()
+
         val profile = firestoreRepository.fetchUserProfileOnce(uid)
         val userSegment = profile?.segmentEnum() ?: CustomerSegment.GENERAL
-        val lastNotifiedMs = prefsRepository.getLastNotifiedMillis()
-        val nowMs = System.currentTimeMillis()
+        val lastNotifiedMs = appPrefs.lastNotifiedTimestampMillis
 
         val snapshot = firestoreRepository.fetchWorkerSyncSnapshot()
         val activeOffers = snapshot.activeOffers
@@ -45,9 +48,10 @@ class DealsSyncWorker @AssistedInject constructor(
         val campaigns = snapshot.campaigns
         val orders = snapshot.orders
         val productAlerts = snapshot.productAlerts
+        var dispatchedAny = false
 
         // Check watched product alerts (target price reached, price drop, flash deal, or low stock)
-        if (productAlerts.isNotEmpty()) {
+        if (productAlerts.isNotEmpty() && appPrefs.priceDropAlertsEnabled && appPrefs.shouldDispatchNotification(isUrgent = true, nowMillis = nowMs)) {
             val offerById = activeOffers.associateBy { it.id }
             val triggeredPair = productAlerts.firstNotNullOfOrNull { alert ->
                 val live = offerById[alert.offerId] ?: return@firstNotNullOfOrNull null
@@ -75,10 +79,11 @@ class DealsSyncWorker @AssistedInject constructor(
                     title = "Alerta de Preço • ${live.platformEnum().displayName}",
                     body = "${live.title}: $reason"
                 )
+                dispatchedAny = true
             }
         }
 
-        if (profile?.flashAlertsEnabled != false) {
+        if (profile?.flashAlertsEnabled != false && appPrefs.shouldDispatchNotification(isUrgent = true, nowMillis = nowMs)) {
             val newestFlash = flashOffers
                 .filter { offer ->
                     val createdMs = offer.createdAt?.toDate()?.time ?: 0L
@@ -94,10 +99,11 @@ class DealsSyncWorker @AssistedInject constructor(
                     title = "Relâmpago ${newestFlash.discountPercent}% OFF • ${newestFlash.platformEnum().displayName}",
                     body = "${newestFlash.title} por ${Formatters.formatBrl(newestFlash.promoPrice)} (${newestFlash.stockCount} un. restantes)"
                 )
+                dispatchedAny = true
             }
         }
 
-        if (profile?.promoAlertsEnabled != false) {
+        if (profile?.promoAlertsEnabled != false && appPrefs.shouldDispatchNotification(isUrgent = false, nowMillis = nowMs)) {
             val matchingCampaign = campaigns.firstOrNull { campaign ->
                 val createdMs = campaign.createdAt?.toDate()?.time ?: 0L
                 createdMs > lastNotifiedMs &&
@@ -110,10 +116,11 @@ class DealsSyncWorker @AssistedInject constructor(
                     title = matchingCampaign.title,
                     body = matchingCampaign.message
                 )
+                dispatchedAny = true
             }
         }
 
-        if (profile?.orderAlertsEnabled != false) {
+        if (profile?.orderAlertsEnabled != false && appPrefs.shouldDispatchNotification(isUrgent = false, nowMillis = nowMs)) {
             val updatedOrder = orders.firstOrNull { order ->
                 val updatedMs = order.updatedAt?.toDate()?.time ?: 0L
                 updatedMs > lastNotifiedMs
@@ -125,10 +132,13 @@ class DealsSyncWorker @AssistedInject constructor(
                     title = "Pedido ${updatedOrder.statusEnum().displayName}",
                     body = "${updatedOrder.offerTitle}: ${updatedOrder.trackingNote.ifBlank { updatedOrder.statusEnum().displayName }}"
                 )
+                dispatchedAny = true
             }
         }
 
-        prefsRepository.updateLastNotifiedMillis(nowMs)
+        if (dispatchedAny) {
+            prefsRepository.updateLastNotifiedMillis(nowMs)
+        }
         return Result.success()
     }
 

@@ -168,6 +168,23 @@ class MkLocalToolOrchestrator @Inject constructor(
             )
         }
 
+        // 0B. Autonomous Source & Category Selection (AI decides sources & categories automatically without HUD controls)
+        val autonomousRouting = selectAutonomousSourceAndCategory(
+            rawQuery = rawQuery,
+            parsedIntent = parsedIntent,
+            convIntent = convIntent,
+            liveMercadoLivreCount = liveMercadoLivreItems.size,
+            availableCategoryNames = categoryNames
+        )
+        val effectiveSourceMode = autonomousRouting.sourceMode
+        if (convIntent != MkConversationalIntentType.FREE_CHAT_OR_GREETING || !isGreetingOnly) {
+            steps += MkThinkingStep(
+                id = "step_auto_routing",
+                title = "Fontes e categorias escolhidas automaticamente",
+                detail = autonomousRouting.explanation
+            )
+        }
+
         steps += MkThinkingStep(
             id = "step_nlu",
             title = "Compreensão da conversa",
@@ -325,7 +342,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                         rawQuery = rawQuery.ifBlank { "celular smartphone" },
                         catalogOffers = catalogOffers,
                         liveMercadoLivreItems = liveMercadoLivreItems,
-                        sourceMode = sourceMode,
+                        sourceMode = effectiveSourceMode,
                         favoriteOffers = favoriteOffers,
                         interestCategories = interestCategories,
                         categoryNames = categoryNames,
@@ -361,7 +378,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                         rawQuery = rawQuery,
                         catalogOffers = catalogOffers,
                         liveMercadoLivreItems = liveMercadoLivreItems,
-                        sourceMode = sourceMode,
+                        sourceMode = effectiveSourceMode,
                         favoriteOffers = favoriteOffers,
                         interestCategories = interestCategories,
                         categoryNames = categoryNames,
@@ -432,7 +449,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                     rawQuery = upgradedQuery,
                     catalogOffers = catalogOffers,
                     liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = sourceMode,
+                    sourceMode = effectiveSourceMode,
                     favoriteOffers = favoriteOffers,
                     interestCategories = interestCategories,
                     categoryNames = categoryNames,
@@ -460,7 +477,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                     rawQuery = giftQuery,
                     catalogOffers = catalogOffers,
                     liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = sourceMode,
+                    sourceMode = effectiveSourceMode,
                     favoriteOffers = favoriteOffers,
                     interestCategories = interestCategories,
                     categoryNames = categoryNames,
@@ -487,7 +504,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                     rawQuery = rawQuery,
                     catalogOffers = catalogOffers,
                     liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = sourceMode,
+                    sourceMode = effectiveSourceMode,
                     favoriteOffers = favoriteOffers,
                     interestCategories = interestCategories,
                     categoryNames = categoryNames,
@@ -536,33 +553,10 @@ class MkLocalToolOrchestrator @Inject constructor(
             MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
         )
 
-        val modelStatus = localModelManager.status.value
-        val hasRealLocalModel = localModelManager.isRealLocalModelLoaded()
-
-        val groundedPrompt = buildSuperContextPromptForLocalLlm(
-            userQuery = rawQuery,
-            convIntent = convIntent,
-            dateTimeSnapshot = dateTimeSnapshot,
-            isOfflineNow = isOfflineNow,
-            catalogMap = catalogMap,
-            recommendations = recommendationsToDisplay,
-            recentProducts = recentRankedProducts,
-            webSearchResult = webSearchResult,
-            thinkingSteps = steps,
-            executedTools = executedTools,
-            semanticMemories = semanticMemories,
-            previousMessages = previousMessages,
-            preferencesContext = preferencesContextText,
-            priceHistoryContext = priceHistoryContextText,
-            comparisonContext = comparisonContextText,
-            contradictionNote = contradictionNote,
-            maxContextTokens = modelStatus.performanceProfile.maxContextTokens,
-            variationSeed = turnVariationCounter
-        )
-
         val liveContextSummaryForCloud = buildString {
             appendLine("Data e hora exatas agora: ${dateTimeSnapshot.compactHeaderLine}")
             appendLine("Status da internet: ${if (isOfflineNow) "Offline" else "Online"}")
+            appendLine("Roteamento automático da MK: ${autonomousRouting.explanation}")
             appendLine("Mapa completo do catálogo: ${catalogMap.compactContextBlock}")
             if (steps.isNotEmpty()) {
                 appendLine("Resumo do Pensamento deste turno:")
@@ -600,67 +594,13 @@ class MkLocalToolOrchestrator @Inject constructor(
             null
         }
 
-        val previousAssistantReplies = previousMessages
-            .filter { !it.isUser && it.id != "mk_welcome" && it.text.isNotBlank() }
-            .takeLast(3)
-            .map { MkRichResponseFormatter.toCleanPlainText(it.text) }
-
         val genStartMs = System.currentTimeMillis()
         var firstTokenLatencyMs = 0L
         val responseBuilder = StringBuilder()
         var usedBackendLabel = ""
 
-        // ROUTE 1 (LOCAL-FIRST, 0 CLOUD TOKENS): Real native LiteRT-LM on-device model (clean per-turn KV cache + anti-loop)
-        if (hasRealLocalModel) {
-            onThinkingUpdate("Gerando no modelo local (${modelStatus.selectedModel.shortName})…", steps.toList(), executedTools.toList())
-            var capturedModelThink: String? = null
-            val liteRtStream = localModelManager.streamFromLiteRtLmOrNull(
-                promptWithContext = groundedPrompt,
-                previousAssistantReplies = previousAssistantReplies,
-                userQuery = rawQuery,
-                onExtractedThinkBlock = { extracted ->
-                    capturedModelThink = extracted
-                }
-            )
-            if (liteRtStream != null) {
-                try {
-                    liteRtStream.collect { tokenChunk ->
-                        if (tokenChunk.startsWith(MkLocalModelManager.REPLACE_STREAM_MARKER)) {
-                            val replacement = tokenChunk.removePrefix(MkLocalModelManager.REPLACE_STREAM_MARKER)
-                            responseBuilder.clear()
-                            responseBuilder.append(replacement)
-                            onPartialTokenStream(
-                                MkRichResponseFormatter.sanitizeConversationalJargon(responseBuilder.toString())
-                            )
-                        } else {
-                            if (firstTokenLatencyMs == 0L) {
-                                firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
-                            }
-                            responseBuilder.append(tokenChunk)
-                            onPartialTokenStream(
-                                MkRichResponseFormatter.sanitizeConversationalJargon(responseBuilder.toString())
-                            )
-                        }
-                    }
-                    if (!capturedModelThink.isNullOrBlank()) {
-                        steps += MkThinkingStep(
-                            id = "step_model_internal_think",
-                            title = "Raciocínio interno (${modelStatus.selectedModel.shortName})",
-                            detail = capturedModelThink!!.take(600)
-                        )
-                    }
-                    if (responseBuilder.isNotBlank()) {
-                        usedBackendLabel = "${modelStatus.activeBackend} • 0 tokens"
-                    }
-                } catch (_: Exception) {
-                    // Fall through to Gemini cloud if online
-                }
-            }
-        }
-
-        // ROUTE 2 (REAL GEMINI VIA FIREBASE AI LOGIC + TEACHER → STUDENT DISTILLATION):
-        // Used when local .litertlm is still downloading or not loaded yet and device is online
-        if (responseBuilder.isBlank() && !isOfflineNow) {
+        // ROUTE 1 (FIREBASE AI LOGIC — GEMINI EXCLUSIVE):
+        if (!isOfflineNow) {
             onThinkingUpdate("Conversando com Gemini (Firebase AI Logic)…", steps.toList(), executedTools.toList())
             val geminiResult = geminiCloudBridge.streamResponse(
                 userMessage = rawQuery,
@@ -680,7 +620,6 @@ class MkLocalToolOrchestrator @Inject constructor(
             when (geminiResult) {
                 is MkGeminiTurnResult.Success -> {
                     responseBuilder.append(geminiResult.fullText)
-                    // Teacher → Student: distill Gemini knowledge into local Room memory + JSONL
                     val distillCategory = batch?.parsedIntent?.detectedCategory
                         ?: parsedIntent.detectedCategory
                         ?: if (isShoppingIntent) "Ofertas" else "Conhecimento Geral"
@@ -698,33 +637,25 @@ class MkLocalToolOrchestrator @Inject constructor(
                         distilledKnowledgeTotal = distilledCount,
                         activeGeminiModelLabel = geminiResult.activeModelDisplayLabel
                     )
-                    usedBackendLabel = if (!isGreetingOnly) {
-                        "${geminiResult.activeModelDisplayLabel} • Ensinou a MK"
-                    } else {
-                        "${geminiResult.activeModelDisplayLabel} (Firebase AI)"
-                    }
+                    usedBackendLabel = "${geminiResult.activeModelDisplayLabel} • Firebase AI"
                 }
                 is MkGeminiTurnResult.Failure -> {
-                    // Transparent error surfacing (never silently pretend Gemini worked)
                     responseBuilder.append(geminiResult.userFacingMessage)
-                    usedBackendLabel = "Firebase AI Logic (Indisponível)"
+                    usedBackendLabel = "Firebase AI Logic (Atenção)"
                 }
             }
         }
 
-        // ROUTE 3 (TRUE OFFLINE HONEST NOTICE): Only if device is offline AND .litertlm hasn't finished downloading yet
+        // ROUTE 2 (OFFLINE NOTICE): Honest message when device has no internet connection
         if (responseBuilder.isBlank()) {
-            val honestOfflineNotice = buildHonestOfflineWaitingResponse(
+            val honestOfflineNotice = buildHonestOfflineNotice(
                 rawQuery = rawQuery,
                 convIntent = convIntent,
-                recommendations = recommendationsToDisplay,
-                isDownloading = modelStatus.isDownloading,
-                downloadPercent = (modelStatus.downloadProgress * 100f).roundToInt(),
-                modelName = modelStatus.selectedModel.shortName
+                recommendations = recommendationsToDisplay
             )
             responseBuilder.append(honestOfflineNotice)
             onPartialTokenStream(honestOfflineNotice)
-            usedBackendLabel = "Offline • Aguardando .litertlm"
+            usedBackendLabel = "Sem conexão"
         }
 
         val finalResponseText = MkRichResponseFormatter.sanitizeConversationalJargon(
@@ -737,11 +668,7 @@ class MkLocalToolOrchestrator @Inject constructor(
         steps += MkThinkingStep(
             id = "step_generation_done",
             title = "Resposta concluída ($usedBackendLabel)",
-            detail = if (usedBackendLabel.contains("0 tokens")) {
-                "Respondido localmente sem gastar tokens na nuvem (${updatedModelStatus.lastTokensPerSecond} tok/s)."
-            } else {
-                "Respondido via $usedBackendLabel (${updatedModelStatus.lastTokensPerSecond} tok/s)."
-            }
+            detail = "Respondido via $usedBackendLabel (${updatedModelStatus.lastTokensPerSecond} tok/s)."
         )
 
         val followUps = buildContextualFollowUps(
@@ -770,34 +697,23 @@ class MkLocalToolOrchestrator @Inject constructor(
         )
     }
 
-    private fun buildHonestOfflineWaitingResponse(
+    private fun buildHonestOfflineNotice(
         rawQuery: String,
         convIntent: MkConversationalIntentType,
-        recommendations: List<MkRankedProduct>,
-        isDownloading: Boolean,
-        downloadPercent: Int,
-        modelName: String
+        recommendations: List<MkRankedProduct>
     ): String = buildString {
         if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING && isPureGreeting(MkIntelligenceIntentParser.normalizeText(rawQuery))) {
-            appendLine("Olá! Que bom falar com você por aqui.")
-            appendLine("• Modo offline atual: o aparelho está sem internet e os pesos neurais do $modelName ainda não foram baixados completamente.")
-            appendLine("• Próximo passo: assim que você conectar à internet, eu baixo o modelo local automaticamente uma única vez e passo a conversar livremente até em Modo Avião.")
-            append("Enquanto isso, quer que eu pesquise alguma oferta já salva no catálogo offline?")
+            appendLine("Olá! Que bom ver você por aqui.")
+            appendLine("• Conexão necessária: a MK Intelligence usa o Gemini via Firebase AI Logic, que precisa de internet ativa para responder.")
+            append("Assim que o aparelho voltar a ficar online, mande sua mensagem que eu respondo na hora!")
         } else if (recommendations.isNotEmpty()) {
             val top = recommendations.first().offer
-            appendLine("Você está sem internet no momento, mas já encontrei **${recommendations.size} oferta(s)** salvas no catálogo offline, com destaque para **${top.title}** por **${Formatters.formatBrl(top.promoPrice)}**.")
-            appendLine("• Modelo neural local: o arquivo real de **$modelName** ainda precisa de uma conexão única para concluir o download.")
-            append("Quer ver os detalhes dessa oferta ou conectar à internet para ativar a IA completa?")
+            appendLine("Você está sem internet agora, mas encontrei **${recommendations.size} oferta(s)** salvas no cache do catálogo, com destaque para **${top.title}** por **${Formatters.formatBrl(top.promoPrice)}**.")
+            append("Conecte-se à internet para ativar a análise completa da MK Intelligence com Gemini.")
         } else {
-            val statusPart = if (isDownloading) {
-                "o download dos pesos reais de **$modelName** está em **$downloadPercent%** e pausou sem conexão."
-            } else {
-                "os pesos neurais reais de **$modelName** ainda não foram baixados para o armazenamento do aparelho."
-            }
-            appendLine("No momento você está sem internet e $statusPart")
-            appendLine("• Transparência: prefiro não simular respostas artificiais quando o modelo neural local ainda não foi baixado.")
-            appendLine("• Como ativar: conecte-se à internet para conversar agora mesmo com o Gemini e concluir o download único do modelo local offline.")
-            append("Assim que a conexão voltar, quer que eu retome o download automaticamente?")
+            appendLine("Você está sem conexão com a internet no momento.")
+            appendLine("• A MK Intelligence funciona conectada ao **Firebase AI Logic (Gemini)** para trazer respostas atualizadas, busca na web e análise completa do catálogo.")
+            append("Reconecte o Wi-Fi ou dados móveis e tente novamente.")
         }
     }
 
@@ -1642,6 +1558,68 @@ class MkLocalToolOrchestrator @Inject constructor(
                 else ->
                     MkConversationalIntentType.FREE_CHAT_OR_GREETING
             }
+        }
+
+        data class AutonomousRoutingDecision(
+            val sourceMode: MkSourceMode,
+            val selectedCategory: String?,
+            val explanation: String
+        )
+
+        /**
+         * Autonomously chooses the best data source and catalog category for the user's message
+         * without requiring manual source/category HUD controls.
+         */
+        fun selectAutonomousSourceAndCategory(
+            rawQuery: String,
+            parsedIntent: MkParsedIntent,
+            convIntent: MkConversationalIntentType,
+            liveMercadoLivreCount: Int,
+            availableCategoryNames: List<String>
+        ): AutonomousRoutingDecision {
+            val norm = MkIntelligenceIntentParser.normalizeText(rawQuery)
+            val chosenMode = when {
+                norm.contains("maior desconto") ||
+                    norm.contains("desconto") ||
+                    norm.contains("relampago") ||
+                    norm.contains("liquidacao") ||
+                    norm.contains("queima") ||
+                    parsedIntent.priority == MkIntentPriority.HIGHEST_DISCOUNT ||
+                    parsedIntent.priority == MkIntentPriority.FLASH_URGENT ||
+                    parsedIntent.flashOnly -> MkSourceMode.CATALOG_MAX_DISCOUNT
+
+                norm.contains("mercado livre") ||
+                    norm.contains("ml") ||
+                    norm.contains("ao vivo") ||
+                    (liveMercadoLivreCount > 0 && parsedIntent.coreKeywords.isNotEmpty()) -> MkSourceMode.CATALOG_PLUS_ML
+
+                else -> MkSourceMode.ALL_SOURCES
+            }
+
+            val chosenCategory = parsedIntent.detectedCategory
+                ?: availableCategoryNames.firstOrNull { cat ->
+                    val normCat = MkIntelligenceIntentParser.normalizeText(cat)
+                    normCat.length >= 4 && norm.contains(normCat)
+                }
+
+            val catText = chosenCategory ?: "Todas (seleção dinâmica)"
+            val modeText = when (chosenMode) {
+                MkSourceMode.CATALOG_MAX_DISCOUNT -> "Maiores Descontos & Relâmpago"
+                MkSourceMode.CATALOG_PLUS_ML -> "Catálogo + Mercado Livre ao vivo"
+                MkSourceMode.ALL_SOURCES -> "Todas as Fontes + Memória"
+            }
+
+            val explanation = if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING) {
+                "Modo conversa livre detectado • Fontes de compras em espera."
+            } else {
+                "Fonte automática: $modeText • Categoria: $catText."
+            }
+
+            return AutonomousRoutingDecision(
+                sourceMode = chosenMode,
+                selectedCategory = chosenCategory,
+                explanation = explanation
+            )
         }
     }
 }

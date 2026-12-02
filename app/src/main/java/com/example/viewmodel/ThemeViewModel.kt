@@ -3,6 +3,7 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppPreferences
+import com.example.data.local.NotificationFrequency
 import com.example.data.local.ThemePreferencesRepository
 import com.example.ui.theme.LumeAccentPreset
 import com.example.ui.theme.LumeThemeMode
@@ -40,6 +41,54 @@ class ThemeViewModel @Inject constructor(
     fun setMercadoLivreToken(token: String) {
         viewModelScope.launch {
             prefsRepository.setMercadoLivreToken(token)
+        }
+    }
+
+    fun setNotificationsMasterEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setNotificationsMasterEnabled(enabled)
+        }
+    }
+
+    fun setNotificationFrequency(frequency: NotificationFrequency) {
+        viewModelScope.launch {
+            prefsRepository.setNotificationFrequency(frequency)
+        }
+    }
+
+    fun setQuietHours(enabled: Boolean, startHour: Int, endHour: Int) {
+        viewModelScope.launch {
+            prefsRepository.setQuietHours(enabled, startHour, endHour)
+        }
+    }
+
+    fun setPriceDropAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setPriceDropAlertsEnabled(enabled)
+        }
+    }
+
+    fun setPrivacyIdConsent(granted: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setPrivacyIdConsent(granted)
+        }
+    }
+
+    fun regeneratePrivacyId() {
+        viewModelScope.launch {
+            prefsRepository.regeneratePrivacyId()
+        }
+    }
+
+    fun setPublicMcpServerUrl(url: String) {
+        viewModelScope.launch {
+            prefsRepository.setPublicMcpServerUrl(url)
+        }
+    }
+
+    fun setLocalMcpMirrorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setLocalMcpMirrorEnabled(enabled)
         }
     }
 }

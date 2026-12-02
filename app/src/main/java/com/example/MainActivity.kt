@@ -74,6 +74,7 @@ import com.example.ui.screens.MkIntelligenceScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SavedAndOrdersScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VitrineScreen
 import com.example.ui.theme.LumeOfertasTheme
 import com.example.ui.theme.resolveAtmosphericPalette
@@ -224,6 +225,7 @@ private fun LumeOfertasAppShell(
     val isSignedIn = !currentUid.isNullOrBlank()
     var activeTab by remember { mutableStateOf(MainTab.VITRINE) }
     var showAdminArea by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
 
     // Contextual on-demand Google Sign-In prompt for guest-restricted actions
     var signInPromptReason by remember { mutableStateOf<String?>(null) }
@@ -331,6 +333,9 @@ private fun LumeOfertasAppShell(
     val mlCategories by mainViewModel.mlCategories.collectAsStateWithLifecycle()
     val mlLiveState by mainViewModel.mlLiveState.collectAsStateWithLifecycle()
     val mkIntelligenceState by mainViewModel.mkIntelligenceState.collectAsStateWithLifecycle()
+    val mcpMirrorStatus by mainViewModel.mcpMirrorStatus.collectAsStateWithLifecycle()
+    val mcpTestResult by mainViewModel.mcpTestResult.collectAsStateWithLifecycle()
+    val isTestingMcp by mainViewModel.isTestingMcp.collectAsStateWithLifecycle()
 
     val productAlertsByOfferId = remember(productAlerts) { productAlerts.associateBy { it.offerId } }
     val liveOffersById = remember(offersState) {
@@ -353,6 +358,44 @@ private fun LumeOfertasAppShell(
     val isAdminUnlocked by adminViewModel.isAdminUnlocked.collectAsStateWithLifecycle()
     val isVerifyingPin by adminViewModel.isVerifyingPin.collectAsStateWithLifecycle()
     val pinError by adminViewModel.pinError.collectAsStateWithLifecycle()
+
+    if (showSettingsScreen) {
+        val defaultWorkerBaseUrl = remoteFlags.r2MediaWorkerUrl.ifBlank { BuildConfig.R2_MEDIA_WORKER_URL }
+        SettingsScreen(
+            appPreferences = appPreferences,
+            userProfile = userProfile,
+            notificationsPermitted = notificationsGranted,
+            defaultWorkerBaseUrl = defaultWorkerBaseUrl,
+            mcpMirrorStatus = mcpMirrorStatus,
+            mcpTestResult = mcpTestResult,
+            isTestingMcp = isTestingMcp,
+            onBack = { showSettingsScreen = false },
+            onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onSetNotificationsMasterEnabled = themeViewModel::setNotificationsMasterEnabled,
+            onSetNotificationFrequency = themeViewModel::setNotificationFrequency,
+            onSetQuietHours = themeViewModel::setQuietHours,
+            onSetPriceDropAlertsEnabled = themeViewModel::setPriceDropAlertsEnabled,
+            onUpdateAlertPreferences = { flash, orders, promos ->
+                if (Firebase.auth.currentUser != null) {
+                    mainViewModel.onUpdateAlertPreferences(flash, orders, promos)
+                } else {
+                    mainViewModel.emitSnackbarMessage("Entre na sua conta pelo Perfil para sincronizar alertas na nuvem.")
+                }
+            },
+            onSetPrivacyIdConsent = themeViewModel::setPrivacyIdConsent,
+            onRegeneratePrivacyId = themeViewModel::regeneratePrivacyId,
+            onSetPublicMcpUrl = themeViewModel::setPublicMcpServerUrl,
+            onToggleLocalMcpMirror = mainViewModel::toggleLocalMcpMirror,
+            onTestMcpEndpoint = mainViewModel::testMcpEndpoint,
+            onShowMessage = mainViewModel::emitSnackbarMessage,
+            snackbarHostState = snackbarHostState
+        )
+        return
+    }
 
     if (showAdminArea && isSignedIn) {
         if (!isAdminUnlocked) {
@@ -587,20 +630,14 @@ private fun LumeOfertasAppShell(
 
                         MainTab.MK_AI -> MkIntelligenceScreen(
                             state = mkIntelligenceState,
-                            availableCategories = availableCategories,
                             favoriteIds = favoriteIds,
                             cartItemIds = cartItemIds,
                             alertOfferIds = alertOfferIds,
                             onSubmitQuery = mainViewModel::submitMkQuery,
-                            onSelectSourceMode = mainViewModel::selectMkSourceMode,
-                            onToggleQuickChip = mainViewModel::toggleMkQuickFilterChip,
-                            onClearQuickChips = mainViewModel::clearMkQuickFilterChips,
                             onTeachPreference = mainViewModel::teachMkPreference,
                             onDeletePersonalMemory = mainViewModel::deleteMkPersonalMemory,
                             onSelectKnowledgePackTier = mainViewModel::selectMkKnowledgePackTier,
                             onClearKnowledgePack = mainViewModel::clearMkKnowledgePack,
-                            onUpdateGuidedFilter = mainViewModel::updateMkGuidedFilter,
-                            onRunGuidedAssistant = mainViewModel::runMkGuidedAssistant,
                             onResetConversation = mainViewModel::resetMkConversation,
                             onOpenRecommendation = { offer, isLiveMl ->
                                 mainViewModel.onMkRecommendationClicked(offer, isLiveMl)
@@ -625,15 +662,7 @@ private fun LumeOfertasAppShell(
                             },
                             onCancelGeneration = mainViewModel::cancelMkActiveGeneration,
                             onSelectReasoningDisplayMode = mainViewModel::selectMkReasoningDisplayMode,
-                            onSubmitMessageFeedback = mainViewModel::submitMkMessageFeedback,
-                            onSelectLocalModel = mainViewModel::selectMkLocalModel,
-                            onEnableAutoLocalModel = mainViewModel::enableAutoMkLocalModelSelection,
-                            onDownloadLocalModel = mainViewModel::downloadMkLocalModel,
-                            onCancelModelDownload = mainViewModel::cancelMkLocalModelDownload,
-                            onDeleteLocalModel = mainViewModel::deleteMkLocalModel,
-                            onSelectPerformanceProfile = mainViewModel::selectMkPerformanceProfile,
-                            onReleaseModelMemory = mainViewModel::releaseMkLocalModelMemory,
-                            onEnsureAutoDownload = mainViewModel::ensureMkLocalModelAutoDownload
+                            onSubmitMessageFeedback = mainViewModel::submitMkMessageFeedback
                         )
 
                         MainTab.SEARCH -> SearchScreen(
@@ -808,6 +837,9 @@ private fun LumeOfertasAppShell(
                                 ) {
                                     showAdminArea = true
                                 }
+                            },
+                            onOpenSettings = {
+                                showSettingsScreen = true
                             },
                             onSignOut = {
                                 signOutUser(credentialManager, scope)

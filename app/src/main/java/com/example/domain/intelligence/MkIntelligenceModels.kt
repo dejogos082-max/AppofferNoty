@@ -50,10 +50,6 @@ enum class MkBudgetTier(
     ABOVE_5000("Acima de R$ 5.000", 5000.0, 0.0)
 }
 
-/**
- * Automatic quick-filter chips that translate directly into natural-language
- * refinements over the catalog.
- */
 data class MkQuickFilterChip(
     val id: String,
     val label: String,
@@ -127,7 +123,7 @@ object MkDefaultQuickFilterChips {
 }
 
 /**
- * Human-readable reasoning step displayed inside the collapsible "Pensamento 💭" panel.
+ * Human-readable reasoning step displayed inside the collapsible "Pensamento" panel.
  */
 data class MkThinkingStep(
     val id: String,
@@ -159,7 +155,7 @@ data class MkGlobalMemoryItem(
  */
 data class MkPersonalMemoryItem(
     val id: String = "",
-    val memoryType: String = "PREFERENCE", // PREFERENCE | TAUGHT_FACT | QUERY_OUTCOME | CATEGORY_AFFINITY
+    val memoryType: String = "PREFERENCE",
     val title: String = "",
     val content: String = "",
     val category: String = "",
@@ -170,8 +166,7 @@ data class MkPersonalMemoryItem(
 )
 
 /**
- * On-demand expandable knowledge capacity tiers (up to 500 MB stored on device).
- * Presented with clean, user-friendly names without technical jargon.
+ * Expandable semantic memory capacity tiers stored on device for fast matching.
  */
 enum class MkKnowledgePackTier(
     val targetMb: Int,
@@ -229,157 +224,6 @@ data class MkRankedProduct(
 )
 
 /**
- * Real on-device open LLM model catalog (4 verified public `.litertlm` repositories hosted by
- * Hugging Face `litert-community`, executed natively by LiteRT-LM on GPU OpenCL / CPU XNNPACK).
- */
-enum class MkLocalModelId(
-    val id: String,
-    val displayName: String,
-    val shortName: String,
-    val family: String,
-    val quantization: String,
-    val hfRepoId: String,
-    val fallbackHfRepos: List<String>,
-    val fileName: String,
-    val approxSizeBytes: Long,
-    val minRecommendedRamMb: Int,
-    val downloadUrl: String,
-    val expectedSha256: String,
-    val description: String,
-    val reasoningStyleLabel: String,
-    val isPublicUngated: Boolean = true
-) {
-    QWEN_2_5_1_5B_INT8(
-        id = "qwen_2_5_1_5b_litertlm",
-        displayName = "Qwen 2.5 1.5B Instruct (LiteRT-LM)",
-        shortName = "Qwen 2.5 1.5B",
-        family = "Qwen 2.5",
-        quantization = "Q8_EKV4096",
-        hfRepoId = "litert-community/Qwen2.5-1.5B-Instruct",
-        fallbackHfRepos = emptyList(),
-        fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
-        approxSizeBytes = 1_600_000_000L,
-        minRecommendedRamMb = 4500,
-        downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
-        expectedSha256 = "auto_verify_sha256",
-        description = "Modelo local recomendado: ótimo português brasileiro, conversa natural e raciocínio de ofertas 100% offline.",
-        reasoningStyleLabel = "Conversa & Análise Completa",
-        isPublicUngated = true
-    ),
-    DEEPSEEK_R1_1_5B_INT8(
-        id = "deepseek_r1_1_5b_litertlm",
-        displayName = "DeepSeek R1 Distill Qwen 1.5B (LiteRT-LM)",
-        shortName = "DeepSeek R1 1.5B",
-        family = "DeepSeek R1",
-        quantization = "Q8_EKV4096",
-        hfRepoId = "litert-community/DeepSeek-R1-Distill-Qwen-1.5B",
-        fallbackHfRepos = emptyList(),
-        fileName = "DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
-        approxSizeBytes = 1_650_000_000L,
-        minRecommendedRamMb = 4500,
-        downloadUrl = "https://huggingface.co/litert-community/DeepSeek-R1-Distill-Qwen-1.5B/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
-        expectedSha256 = "auto_verify_sha256",
-        description = "Especialista em raciocínio lógico e comparações detalhadas de custo-benefício 100% no dispositivo.",
-        reasoningStyleLabel = "Raciocínio Estruturado",
-        isPublicUngated = true
-    ),
-    GEMMA_4_E2B_IT(
-        id = "gemma_4_e2b_litertlm",
-        displayName = "Gemma 4 E2B Instruct (LiteRT-LM)",
-        shortName = "Gemma 4 E2B",
-        family = "Gemma 4",
-        quantization = "INT4_MIXED",
-        hfRepoId = "litert-community/gemma-4-E2B-it-litert-lm",
-        fallbackHfRepos = listOf("litert-community/gemma-4-E4B-it-litert-lm"),
-        fileName = "gemma-4-E2B-it.litertlm",
-        approxSizeBytes = 1_900_000_000L,
-        minRecommendedRamMb = 6000,
-        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
-        expectedSha256 = "auto_verify_sha256",
-        description = "Modelo oficial Google Gemma 4 otimizado em formato .litertlm para respostas ricas e fluentes offline.",
-        reasoningStyleLabel = "Qualidade Google Edge",
-        isPublicUngated = true
-    ),
-    SMOLLM2_360M_INT8(
-        id = "smollm2_360m_litertlm",
-        displayName = "SmolLM2 360M Instruct (LiteRT-LM)",
-        shortName = "SmolLM2 360M",
-        family = "SmolLM2",
-        quantization = "Q8_EKV4096",
-        hfRepoId = "litert-community/SmolLM2-360M-Instruct",
-        fallbackHfRepos = listOf("litert-community/Qwen2.5-0.5B-Instruct", "litert-community/SmolLM2-135M-Instruct"),
-        fileName = "SmolLM2-360M-Instruct.litertlm",
-        approxSizeBytes = 380_000_000L,
-        minRecommendedRamMb = 2500,
-        downloadUrl = "https://huggingface.co/litert-community/SmolLM2-360M-Instruct/resolve/main/SmolLM2-360M-Instruct.litertlm",
-        expectedSha256 = "auto_verify_sha256",
-        description = "Ultracompacto para download rápido e celulares com pouca RAM ou controle térmico ativo.",
-        reasoningStyleLabel = "Ultracompacto & Leve",
-        isPublicUngated = true
-    );
-
-    val recommended: Boolean
-        get() = this == QWEN_2_5_1_5B_INT8
-
-    val estimatedSizeMb: Int
-        get() = (approxSizeBytes / (1024L * 1024L)).toInt()
-
-    val minRamGb: Int
-        get() = ((minRecommendedRamMb + 512) / 1024).coerceAtLeast(3)
-
-    val strengthsPtBr: String
-        get() = description
-}
-
-/**
- * Android hardware & thermal optimization profile for local inference.
- */
-enum class MkPerformanceProfile(
-    val label: String,
-    val shortLabel: String,
-    val maxContextTokens: Int,
-    val topK: Int,
-    val topP: Double,
-    val temperature: Double,
-    val preferGpu: Boolean,
-    val description: String
-) {
-    ECONOMY(
-        label = "Perfil Econômico",
-        shortLabel = "Econômico",
-        maxContextTokens = 1024,
-        topK = 20,
-        topP = 0.88,
-        temperature = 0.65,
-        preferGpu = false,
-        description = "CPU otimizada, menor consumo de bateria e RAM controlada (contexto 1024 tokens)."
-    ),
-    BALANCED(
-        label = "Perfil Equilibrado",
-        shortLabel = "Equilibrado",
-        maxContextTokens = 2048,
-        topK = 32,
-        topP = 0.92,
-        temperature = 0.72,
-        preferGpu = true,
-        description = "GPU com fallback automático para CPU, contexto 2048 tokens e fluidez ideal."
-    ),
-    HIGH_PERFORMANCE(
-        label = "Alto Desempenho",
-        shortLabel = "Desempenho",
-        maxContextTokens = 4096,
-        topK = 40,
-        topP = 0.95,
-        temperature = 0.78,
-        preferGpu = true,
-        description = "Prioridade total GPU OpenCL, contexto amplo (4096 tokens) e respostas profundas."
-    );
-
-    val contextWindowTokens: Int
-        get() = maxContextTokens
-}
-
-/**
  * User-selectable display mode for how thinking steps, typing indicator, and tool chips appear in chat.
  */
 enum class MkReasoningDisplayMode(val label: String) {
@@ -390,7 +234,7 @@ enum class MkReasoningDisplayMode(val label: String) {
 }
 
 /**
- * Real on-device tools that MK Intelligence executes locally against app repositories.
+ * Real tools that MK Intelligence executes automatically against app repositories, clock, and internet.
  */
 enum class MkLocalToolType(
     val toolName: String,
@@ -468,63 +312,19 @@ data class MkExecutedToolCall(
         get() = durationMillis
 }
 
+/**
+ * Runtime status for MK Intelligence powered exclusively by Firebase AI Logic (Gemini).
+ */
 data class MkLocalModelRuntimeStatus(
-    val selectedModel: MkLocalModelId = MkLocalModelId.QWEN_2_5_1_5B_INT8,
-    val installedModelIds: Set<String> = emptySet(),
-    val partialDownloadedBytesByModel: Map<String, Long> = emptyMap(),
-    val modelSha256ById: Map<String, String> = emptyMap(),
-    val isAutoModelSelectionEnabled: Boolean = true,
-    val autoSelectionReason: String = "Selecionando o melhor modelo .litertlm real para a RAM do seu aparelho",
-    val activeModelPath: String? = null,
-    val activeModelVersion: String = "litertlm-real-v2",
-    val activeModelSha256: String = "",
-    val isEngineInitialized: Boolean = false,
-    val isInitializing: Boolean = false,
     val activeBackend: String = "Gemini 3.8 Flash (Firebase AI)",
     val activeGeminiModelLabel: String = "Gemini 3.8 Flash",
     val isGeminiCloudAvailable: Boolean = true,
-    val localTurnsSavedCount: Int = 0,
     val distilledKnowledgeCount: Int = 0,
-    val estimatedTokensSavedLocally: Int = 0,
-    val isDownloading: Boolean = false,
-    val isReconnectingDownload: Boolean = false,
-    val reconnectAttempt: Int = 0,
-    val downloadingModelId: String? = null,
-    val downloadProgressFraction: Float = 0f,
-    val downloadedBytes: Long = 0L,
-    val totalDownloadBytes: Long = 0L,
-    val availableStorageBytes: Long = 0L,
-    val totalDeviceRamMb: Int = 4096,
-    val availableDeviceRamMb: Int = 2048,
-    val processAllocatedRamMb: Int = 64,
-    val thermalStatusLabel: String = "Normal",
-    val performanceProfile: MkPerformanceProfile = MkPerformanceProfile.BALANCED,
     val lastTokensPerSecond: Double = 0.0,
     val lastFirstTokenLatencyMs: Long = 0L,
-    val isOfflineReady: Boolean = false,
-    val exportedLoraExamplesCount: Int = 0,
-    val statusMessage: String? = null,
+    val statusMessage: String? = "Firebase AI Logic pronto.",
     val errorMessage: String? = null
-) {
-    val sha256Verified: Boolean
-        get() = activeModelSha256.isNotBlank()
-
-    val downloadProgress: Float
-        get() = downloadProgressFraction.coerceIn(0f, 1f)
-
-    val isModelDownloaded: Boolean
-        get() = selectedModel.id in installedModelIds
-
-    val installedModelsCount: Int
-        get() = installedModelIds.size
-
-    fun isModelFileReady(modelId: MkLocalModelId): Boolean = modelId.id in installedModelIds
-
-    fun partialBytesFor(modelId: MkLocalModelId): Long = partialDownloadedBytesByModel[modelId.id] ?: 0L
-
-    val installedSizeMb: Double
-        get() = selectedModel.approxSizeBytes.toDouble() / (1024.0 * 1024.0)
-}
+)
 
 data class MkChatMessage(
     val id: String,
@@ -542,9 +342,9 @@ data class MkChatMessage(
     val computeTimeMicros: Long = 0L,
     val usedNativeCxx: Boolean = false,
     val isStreaming: Boolean = false,
-    val modelBackendLabel: String = "Local",
+    val modelBackendLabel: String = "Gemini (Firebase AI)",
     val tokensPerSecond: Double = 0.0,
-    val userFeedback: Int = 0, // 0 = none, 1 = positive, -1 = negative/corrected
+    val userFeedback: Int = 0,
     val contradictionResolvedNote: String? = null
 ) {
     val modelBackendUsed: String
@@ -581,4 +381,3 @@ data class MkIntelligenceUiState(
     val localModelStatus: MkLocalModelRuntimeStatus = MkLocalModelRuntimeStatus(),
     val isDeviceOffline: Boolean = false
 )
-

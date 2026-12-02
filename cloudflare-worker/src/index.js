@@ -1,3 +1,5 @@
+import { handleMcpRequest } from "./mcp.js";
+
 /**
  * FrontMK Offers — Private Cloudflare R2 Media Gateway Worker (`appoffer-media`).
  *
@@ -619,13 +621,18 @@ async function handleDeleteObject(request, env, rawKey) {
 export default {
   async fetch(request, env) {
     try {
-      if (!env || !env.APPOFFER_MEDIA) {
-        return jsonResponse({ ok: false, error: "R2 bucket binding APPOFFER_MEDIA is missing" }, 500);
-      }
-
       const url = new URL(request.url);
       const { pathname } = url;
       const method = request.method.toUpperCase();
+
+      // Open Public MCP Server (JSON-RPC 2.0 + Discovery) — zero auth, CORS *, works independently of R2
+      if (pathname === "/mcp" || pathname === "/mcp/" || pathname === "/mcp/manifest.json") {
+        return await handleMcpRequest(request, env);
+      }
+
+      if (!env || !env.APPOFFER_MEDIA) {
+        return jsonResponse({ ok: false, error: "R2 bucket binding APPOFFER_MEDIA is missing" }, 500);
+      }
 
       if (pathname === "/health" && method === "GET") {
         return jsonResponse({

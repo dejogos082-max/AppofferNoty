@@ -36,16 +36,13 @@ data class GeminiModelCandidate(
 )
 
 /**
- * Real Cloud Gemini bridge powered by Firebase AI Logic (`Firebase.ai` + App Check).
+ * Cloud Gemini bridge powered exclusively by Firebase AI Logic (`Firebase.ai` + App Check).
  *
- * Role in the Hybrid MK Intelligence architecture:
  * - Defaults to `gemini-3.8-flash` (zero API keys in APK) and automatically falls back across
  *   supported Gemini Flash models on the Firebase AI Logic Google AI backend if an HTTP 404
  *   (model not found) is returned by the project's endpoint, caching the first working model.
- * - Immediately powers free conversation, general questions, and offer reasoning while the
- *   on-device `.litertlm` model is downloading.
- * - Feeds distilled knowledge back into local Room semantic memory (`MkMemoryRepository`) so
- *   the on-device LiteRT-LM model can answer similar future prompts locally with 0 cloud tokens.
+ * - Detects Firebase App Check token errors and guides the user directly to
+ *   Perfil -> Configurações -> Firebase App Check.
  */
 @Singleton
 class MkGeminiCloudBridge @Inject constructor() {
@@ -76,8 +73,7 @@ class MkGeminiCloudBridge @Inject constructor() {
 
     /**
      * Streams a real multi-turn conversational response from Gemini via Firebase AI Logic
-     * with automatic HTTP 404 model fallback, realistic 60-second timeout, and cooperative
-     * coroutine cancellation.
+     * with automatic HTTP 404 model fallback, 60-second timeout, and cooperative cancellation.
      */
     suspend fun streamResponse(
         userMessage: String,
@@ -166,7 +162,6 @@ class MkGeminiCloudBridge @Inject constructor() {
                     )
                 }
 
-                // Empty response without exception — treat as failure for this turn
                 return MkGeminiTurnResult.Failure(
                     userFacingMessage = "O Gemini retornou uma resposta vazia. Tente reformular sua pergunta.",
                     technicalCause = "Empty response text from ${candidate.modelName}"
@@ -174,7 +169,7 @@ class MkGeminiCloudBridge @Inject constructor() {
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Gemini streaming timed out after ${TIMEOUT_MS}ms on ${candidate.modelName}", e)
                 return MkGeminiTurnResult.Failure(
-                    userFacingMessage = "A resposta na nuvem demorou mais de 60 segundos. Tente novamente ou aguarde o modelo local terminar de carregar.",
+                    userFacingMessage = "A resposta do Gemini demorou mais de 60 segundos. Verifique sua conexão e tente novamente.",
                     technicalCause = "TimeoutCancellationException (${candidate.modelName})"
                 )
             } catch (e: CancellationException) {
@@ -195,8 +190,18 @@ class MkGeminiCloudBridge @Inject constructor() {
                 }
 
                 Log.e(TAG, "Firebase AI Logic (Gemini) generation failed on ${candidate.modelName}", e)
+                val userMsg = if (isAppCheckTokenError(e)) {
+                    buildString {
+                        appendLine("O Firebase App Check recusou o token de segurança deste aparelho.")
+                        appendLine("• Como resolver em segundos: abra **Perfil → Configurações → Firebase App Check**.")
+                        appendLine("• Se você instalou o APK direto no celular: mantenha o **Play Integrity** ativado ou copie o **Token Debug** exibido lá e cadastre no Firebase Console (App Check → Gerenciar tokens de depuração).")
+                        append("Depois toque em **Testar Token** para validar.")
+                    }
+                } else {
+                    "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(120) ?: "erro de conexão"})."
+                }
                 return MkGeminiTurnResult.Failure(
-                    userFacingMessage = "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(100) ?: "erro de conexão ou App Check"}).",
+                    userFacingMessage = userMsg,
                     technicalCause = "${e.javaClass.simpleName} (${candidate.modelName}): ${e.localizedMessage.orEmpty()}"
                 )
             }
@@ -204,7 +209,7 @@ class MkGeminiCloudBridge @Inject constructor() {
 
         Log.e(TAG, "All Gemini fallback candidates returned HTTP 404", last404Error)
         return MkGeminiTurnResult.Failure(
-            userFacingMessage = "Nenhum modelo Gemini respondeu no endpoint do Firebase AI Logic (HTTP 404). Enquanto isso, o modelo local offline assumirá assim que finalizar o download.",
+            userFacingMessage = "Nenhum modelo Gemini respondeu no endpoint do Firebase AI Logic (HTTP 404). Verifique se a API Firebase AI Logic está ativada no projeto Firebase.",
             technicalCause = "All Gemini fallback models returned 404: ${last404Error?.localizedMessage.orEmpty()}"
         )
     }
@@ -233,10 +238,6 @@ class MkGeminiCloudBridge @Inject constructor() {
             return listOf(cachedWorking) + FALLBACK_CANDIDATES.filter { it != cachedWorking }
         }
 
-        /**
-         * Inspects the exception and its cause chain to detect HTTP 404 / model-not-found responses
-         * returned by Firebase AI Logic so the bridge can transparently switch to a working model.
-         */
         fun isModelNotFound404(error: Throwable): Boolean {
             return generateSequence(error) { it.cause }.any { cause ->
                 val msg = "${cause.javaClass.simpleName} ${cause.message.orEmpty()}".lowercase()
@@ -249,13 +250,24 @@ class MkGeminiCloudBridge @Inject constructor() {
             }
         }
 
+        fun isAppCheckTokenError(error: Throwable): Boolean {
+            return generateSequence(error) { it.cause }.any { cause ->
+                val msg = "${cause.javaClass.simpleName} ${cause.message.orEmpty()}".lowercase()
+                msg.contains("app check") ||
+                    msg.contains("appcheck") ||
+                    msg.contains("token is invalid") ||
+                    msg.contains("attestation") ||
+                    (msg.contains("403") && msg.contains("token"))
+            }
+        }
+
         private val BUILD_SYSTEM_INSTRUCTION = """
-            Você é a MK Intelligence, a inteligência artificial do aplicativo FrontMK Offers.
+            Você é a MK Intelligence, a inteligência artificial do aplicativo FrontMK Offers, conectada ao Firebase AI Logic (Gemini).
             Sua personalidade: você é como um irmão mais novo curioso, inteligente, educado, espontâneo, amigável e direto nas explicações.
             Regras obrigatórias:
             1. Responda naturalmente a qualquer assunto — saudações como "olá", bate-papo casual, curiosidades, ciência, tecnologia, conselhos, estudos ou compras.
             2. Quando o usuário NÃO pedir produto, oferta ou preço, converse livremente como um chat inteligente de verdade — nunca transforme um "olá" ou uma pergunta geral em busca de produtos.
-            3. Quando houver ofertas verificadas no contexto, analise com sinceridade, destaque os pontos fortes e nunca invente preços, descontos ou estoque.
+            3. Você escolhe automaticamente as categorias e fontes mais adequadas ao pedido do usuário. Quando houver ofertas verificadas no contexto, analise com sinceridade, destaque os pontos fortes e nunca invente preços, descontos ou estoque.
             4. Organize respostas informativas de forma limpa e legível: resumo direto no início, tópicos curtos com "• Rótulo: detalhe" quando ajudar, e uma pergunta natural de continuidade no final quando fizer sentido (para um simples "olá", seja leve e natural sem excesso de tópicos).
             5. Nunca use sequências de asteriscos decorativos (como **** ou ******), crases ou nomes internos de código/ferramentas no texto.
             6. Nunca finja ter consciência humana ou emoções biológicas reais, e admita com transparência quando não souber algo.

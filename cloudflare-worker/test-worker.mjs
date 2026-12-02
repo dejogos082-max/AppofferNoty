@@ -371,3 +371,164 @@ test("Service token (X-Worker-Token): authorizes server-side upload/list/delete,
   );
   assert.equal(delRes.status, 200);
 });
+
+test("Open Public MCP Server: zero-auth discovery, CORS *, initialize, tools/list, tools/call & resources/read", async () => {
+  const env = {
+    FIREBASE_PROJECT_ID: PROJECT_ID,
+    __TEST_FIRESTORE_DATA: {
+      offers: [
+        {
+          id: "off_1",
+          title: "Notebook Gamer RTX 4060 16GB",
+          description: "Notebook gamer em oferta relâmpago",
+          category: "Tecnologia",
+          platform: "AMAZON",
+          promoPrice: 4499.9,
+          originalPrice: 5999.9,
+          discountPercent: 25,
+          couponCode: "GAMER10",
+          flashDeal: true,
+          stockCount: 8,
+          active: true,
+          createdAt: "2026-12-01T12:00:00Z",
+        },
+        {
+          id: "off_2",
+          title: "Fone Bluetooth ANC Pro",
+          description: "Cancelamento ativo de ruído",
+          category: "Áudio",
+          platform: "MERCADO_LIVRE",
+          promoPrice: 289.0,
+          originalPrice: 459.0,
+          discountPercent: 37,
+          flashDeal: false,
+          stockCount: 25,
+          active: true,
+          createdAt: "2026-12-02T09:00:00Z",
+        },
+        {
+          id: "off_inactive",
+          title: "Oferta Inativa Privada",
+          category: "Tecnologia",
+          promoPrice: 99.0,
+          active: false,
+        },
+      ],
+      categories: [
+        { id: "cat_1", name: "Tecnologia" },
+        { id: "cat_2", name: "Áudio" },
+      ],
+      campaigns: [
+        { id: "cmp_1", title: "Semana Tech", message: "Até 40% OFF em Tecnologia", targetSegment: "ALL" },
+        { id: "cmp_vip", title: "VIP Only", message: "Restrito", targetSegment: "VIP" },
+      ],
+      "offers/off_1/price_history": [
+        { id: "ph_1", promoPrice: 4999.0, originalPrice: 5999.9, discountPercent: 17 },
+      ],
+      mk_global_memory: [
+        { id: "mem_1", displayLabel: "Notebooks RTX", category: "Tecnologia", winningOfferTitle: "Notebook Gamer RTX 4060 16GB", usageCount: 12 },
+      ],
+    },
+  };
+
+  // 1. CORS Preflight works with zero auth and without R2 binding
+  const optRes = await worker.fetch(new Request("https://mcp.example.workers.dev/mcp", { method: "OPTIONS" }), env);
+  assert.equal(optRes.status, 204);
+  assert.equal(optRes.headers.get("access-control-allow-origin"), "*");
+
+  // 2. Discovery Manifest
+  const manifestRes = await worker.fetch(new Request("https://mcp.example.workers.dev/mcp/manifest.json"), env);
+  assert.equal(manifestRes.status, 200);
+  const manifest = await manifestRes.json();
+  assert.equal(manifest.ok, true);
+  assert.equal(manifest.endpoint, "https://mcp.example.workers.dev/mcp");
+  assert.equal(manifest.tools.length, 7);
+
+  // 3. JSON-RPC initialize
+  const initRes = await worker.fetch(
+    new Request("https://mcp.example.workers.dev/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    }),
+    env
+  );
+  assert.equal(initRes.status, 200);
+  const initBody = await initRes.json();
+  assert.equal(initBody.result.protocolVersion, "2024-11-05");
+  assert.equal(initBody.result.serverInfo.name, "frontmk-offers-open-mcp");
+
+  // 4. JSON-RPC tools/call -> get_catalog_overview (filters out inactive offer)
+  const ovRes = await worker.fetch(
+    new Request("https://mcp.example.workers.dev/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "get_catalog_overview", arguments: {} },
+      }),
+    }),
+    env
+  );
+  const ovBody = await ovRes.json();
+  assert.equal(ovBody.result.structuredContent.totalActiveOffers, 2);
+  assert.equal(ovBody.result.structuredContent.flashDealsCount, 1);
+
+  // 5. JSON-RPC tools/call -> search_offers
+  const searchRes = await worker.fetch(
+    new Request("https://mcp.example.workers.dev/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "search_offers", arguments: { query: "fone", maxPrice: 350 } },
+      }),
+    }),
+    env
+  );
+  const searchBody = await searchRes.json();
+  assert.equal(searchBody.result.structuredContent.totalMatched, 1);
+  assert.equal(searchBody.result.structuredContent.offers[0].id, "off_2");
+
+  // 6. JSON-RPC tools/call -> list_new_promotions (excludes VIP campaign)
+  const promoRes = await worker.fetch(
+    new Request("https://mcp.example.workers.dev/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "list_new_promotions", arguments: { limit: 5 } },
+      }),
+    }),
+    env
+  );
+  const promoBody = await promoRes.json();
+  assert.equal(promoBody.result.structuredContent.activeCampaigns.length, 1);
+  assert.equal(promoBody.result.structuredContent.activeCampaigns[0].id, "cmp_1");
+
+  // 7. JSON-RPC resources/read -> frontmk://offers/flash
+  const resRead = await worker.fetch(
+    new Request("https://mcp.example.workers.dev/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "resources/read",
+        params: { uri: "frontmk://offers/flash" },
+      }),
+    }),
+    env
+  );
+  const resBody = await resRead.json();
+  const parsedFlash = JSON.parse(resBody.result.contents[0].text);
+  assert.equal(parsedFlash.totalFlashDeals, 1);
+  assert.equal(parsedFlash.flashDeals[0].id, "off_1");
+});
+

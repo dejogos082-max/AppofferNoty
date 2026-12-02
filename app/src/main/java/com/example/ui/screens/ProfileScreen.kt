@@ -25,11 +25,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -74,6 +76,7 @@ fun ProfileScreen(
     onUpdateAlertPreferences: (Boolean, Boolean, Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     availableCategories: List<OfferCategory> = DefaultCategorySpecs,
@@ -82,9 +85,6 @@ fun ProfileScreen(
     isUploadingProfilePhoto: Boolean = false,
     onUploadProfilePhoto: (Uri) -> Unit = {}
 ) {
-    val flashEnabled = userProfile?.flashAlertsEnabled ?: true
-    val orderEnabled = userProfile?.orderAlertsEnabled ?: true
-    val promoEnabled = userProfile?.promoAlertsEnabled ?: true
     val effectivePhotoUri = userProfile?.photoUrl?.takeIf { it.isNotBlank() } ?: userPhotoUrl
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -208,6 +208,81 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Settings Access Widget Card (Notificações, Privacidade, MCP Livre & App Check)
+        item(key = "profile_settings_widget") {
+            FrostedGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(onClick = onOpenSettings)
+                    .testTag("profile_settings_widget_card"),
+                shape = MaterialTheme.shapes.large,
+                accentColor = MaterialTheme.colorScheme.primary
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = "Abrir configurações",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Configurações do App",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Notificações, ID de Privacidade, Conexão MCP Livre e App Check",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Ir para configurações",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProfileSettingsSummaryPill(
+                            text = if (appPreferences.notificationsMasterEnabled) {
+                                "Alertas: ${appPreferences.notificationFrequency.label}"
+                            } else {
+                                "Alertas pausados"
+                            }
+                        )
+                        ProfileSettingsSummaryPill(
+                            text = if (appPreferences.privacyIdConsentGranted) "ID Privacidade: Ativo" else "ID Privacidade: Off"
+                        )
+                        ProfileSettingsSummaryPill(text = "MCP Livre: HTTP")
                     }
                 }
             }
@@ -383,59 +458,6 @@ fun ProfileScreen(
             }
         }
 
-        // Consumer Notification Preferences
-        item {
-            FrostedGlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                accentColor = MaterialTheme.colorScheme.primary
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Notificações", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    if (!notificationsPermitted) {
-                        OutlinedButton(
-                            onClick = onRequestNotificationPermission,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Permitir notificações")
-                        }
-                    }
-
-                    AlertToggleRow(
-                        title = "Ofertas relâmpago",
-                        subtitle = "Descontos por tempo limitado",
-                        checked = flashEnabled,
-                        onCheckedChange = { onUpdateAlertPreferences(it, orderEnabled, promoEnabled) }
-                    )
-                    AlertToggleRow(
-                        title = "Pedidos",
-                        subtitle = "Atualizações de status",
-                        checked = orderEnabled,
-                        onCheckedChange = { onUpdateAlertPreferences(flashEnabled, it, promoEnabled) }
-                    )
-                    AlertToggleRow(
-                        title = "Promoções",
-                        subtitle = "Ofertas dos seus interesses",
-                        checked = promoEnabled,
-                        onCheckedChange = { onUpdateAlertPreferences(flashEnabled, orderEnabled, it) }
-                    )
-                }
-            }
-        }
-
         // Sign Out (only when signed in)
         if (isSignedIn) {
             item {
@@ -498,25 +520,16 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun AlertToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+private fun ProfileSettingsSummaryPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
     }
 }

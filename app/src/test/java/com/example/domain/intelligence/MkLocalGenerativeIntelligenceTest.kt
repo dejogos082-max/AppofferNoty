@@ -1,9 +1,20 @@
 package com.example.domain.intelligence
 
+import com.example.data.local.AppPreferences
+import com.example.data.local.NotificationFrequency
+import com.example.data.model.AffiliateOffer
+import com.example.data.model.OfferCategory
+import com.example.data.model.PromoCampaign
+import com.example.domain.mcp.McpCatalogSnapshot
+import com.example.domain.mcp.MkOpenMcpServer
 import com.example.nativeengine.MetricsNativeBridge
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -14,12 +25,10 @@ class MkLocalGenerativeIntelligenceTest {
 
     @Test
     fun realSemanticEmbeddings_distinguishPortugueseDomainsWithoutRandomHashes() {
-        // Mobile / Smartphone synonyms should have high semantic cosine similarity
         val mobileSim = MetricsNativeBridge.computeSemanticCosine(
             "celular smartphone android 5g",
             "telefone iphone galaxy camera bateria"
         )
-        // Unrelated kitchen item should have much lower similarity
         val unrelatedSim = MetricsNativeBridge.computeSemanticCosine(
             "celular smartphone android 5g",
             "panela pressao fritadeira airfryer cozinha"
@@ -29,7 +38,6 @@ class MkLocalGenerativeIntelligenceTest {
             mobileSim > unrelatedSim + 0.20
         )
 
-        // Computing & Memory axis
         val laptopSim = MetricsNativeBridge.computeSemanticCosine(
             "notebook ultrabook ryzen 16gb ram ssd",
             "laptop pc computador memoria nvme"
@@ -45,7 +53,6 @@ class MkLocalGenerativeIntelligenceTest {
     fun semanticVectorPackV3_rejectsLegacyPseudoRandomV2AndBuildsTrainedPrototypes() {
         val tempFile = File.createTempFile("mk_semantic_v3_", ".bin")
         try {
-            // 1. Write a fake legacy v2 header (pseudo-random pack) and verify inspection rejects it
             val legacyHeader = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
             legacyHeader.putInt(0x4D4B5650) // Magic 'MKVP'
             legacyHeader.putInt(2)          // Legacy v2 pseudo-random version
@@ -61,7 +68,6 @@ class MkLocalGenerativeIntelligenceTest {
                 legacyInspection.isValid
             )
 
-            // 2. Build real v3 semantic prototype pack
             val writtenBytes = MetricsNativeBridge.buildLocalVectorPack(tempFile.absolutePath, 1)
             assertEquals(1024L * 1024L, writtenBytes)
 
@@ -82,39 +88,18 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun localModelCatalog_includesFourVerifiedUngatedLiteRtLmModelsAndProfiles() {
-        val recommended = MkLocalModelId.entries.first { it.recommended }
-        assertEquals(MkLocalModelId.QWEN_2_5_1_5B_INT8, recommended)
-        assertTrue(recommended.isPublicUngated)
-        assertTrue(recommended.fileName.endsWith(".litertlm"))
-        assertTrue(recommended.downloadUrl.contains("huggingface.co/litert-community/"))
-
-        // Verify all 4 models are real verified ungated .litertlm repos
-        assertEquals(4, MkLocalModelId.entries.size)
-        assertTrue(MkLocalModelId.entries.all { it.isPublicUngated && it.fileName.endsWith(".litertlm") })
-
-        val families = MkLocalModelId.entries.map { it.family }.toSet()
-        assertEquals(setOf("Qwen 2.5", "DeepSeek R1", "Gemma 4", "SmolLM2"), families)
-
-        // Verify Android performance profiles (Economy, Balanced, High Performance)
-        assertEquals(3, MkPerformanceProfile.entries.size)
-        assertTrue(
-            MkPerformanceProfile.ECONOMY.contextWindowTokens <
-                MkPerformanceProfile.HIGH_PERFORMANCE.contextWindowTokens
-        )
-    }
-
-    @Test
-    fun geminiCloudBridge_detectsHttp404AndOrdersFallbackChainStartingWithPrimary() {
+    fun geminiCloudBridge_detectsHttp404AndAppCheckErrorsAndOrdersFallbackChain() {
         assertEquals("gemini-3.8-flash", MkGeminiCloudBridge.FALLBACK_CANDIDATES.first().modelName)
         assertTrue(MkGeminiCloudBridge.FALLBACK_CANDIDATES.size >= 4)
 
-        // 404 / model-not-found detection
         assertTrue(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 404: models/gemini-3.8-flash is not found")))
         assertTrue(MkGeminiCloudBridge.isModelNotFound404(IllegalStateException("NOT_FOUND: model not found for API version")))
         assertFalse(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 403 App Check token rejected")))
 
-        // Cached working candidate should be promoted to first slot
+        assertTrue(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("Firebase App Check token is invalid.")))
+        assertTrue(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("HTTP 403: X-Firebase-AppCheck attestation failed")))
+        assertFalse(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("HTTP 404 model not found")))
+
         val working = MkGeminiCloudBridge.FALLBACK_CANDIDATES[2]
         val ordered = MkGeminiCloudBridge.buildOrderedCandidateList(working)
         assertEquals(working, ordered.first())
@@ -122,11 +107,40 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun httpRangeResumeParser_extractsTotalBytesFromContentRangeHeaders() {
-        assertEquals(1_600_000_000L, MkLocalModelManager.parseTotalBytesFromContentRange("bytes 1048576-2097151/1600000000"))
-        assertEquals(380_000_000L, MkLocalModelManager.parseTotalBytesFromContentRange("bytes */380000000"))
-        assertEquals(null, MkLocalModelManager.parseTotalBytesFromContentRange("bytes 0-100/*"))
-        assertEquals(null, MkLocalModelManager.parseTotalBytesFromContentRange(null))
+    fun autonomousSourceAndCategorySelection_choosesModeAndCategoryAutomaticallyFromPrompt() {
+        val categories = listOf("Tecnologia", "Casa", "Moda", "Games")
+
+        val discountQuery = "Me mostra o maior desconto relâmpago em tecnologia hoje"
+        val discountSelection = MkLocalToolOrchestrator.selectAutonomousSourceAndCategory(
+            rawQuery = discountQuery,
+            parsedIntent = MkIntelligenceIntentParser.parse(discountQuery, availableCategoryNames = categories),
+            convIntent = MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            liveMercadoLivreCount = 0,
+            availableCategoryNames = categories
+        )
+        assertEquals(MkSourceMode.CATALOG_MAX_DISCOUNT, discountSelection.sourceMode)
+        assertEquals("Tecnologia", discountSelection.selectedCategory)
+
+        val mlQuery = "Quero comparar preços ao vivo no Mercado Livre de airfryer para casa"
+        val mlSelection = MkLocalToolOrchestrator.selectAutonomousSourceAndCategory(
+            rawQuery = mlQuery,
+            parsedIntent = MkIntelligenceIntentParser.parse(mlQuery, availableCategoryNames = categories),
+            convIntent = MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            liveMercadoLivreCount = 5,
+            availableCategoryNames = categories
+        )
+        assertEquals(MkSourceMode.CATALOG_PLUS_ML, mlSelection.sourceMode)
+        assertEquals("Casa", mlSelection.selectedCategory)
+
+        val generalQuery = "Procurando um notebook bom"
+        val generalSelection = MkLocalToolOrchestrator.selectAutonomousSourceAndCategory(
+            rawQuery = generalQuery,
+            parsedIntent = MkIntelligenceIntentParser.parse(generalQuery, availableCategoryNames = categories),
+            convIntent = MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            liveMercadoLivreCount = 0,
+            availableCategoryNames = categories
+        )
+        assertEquals(MkSourceMode.ALL_SOURCES, generalSelection.sourceMode)
     }
 
     @Test
@@ -235,7 +249,6 @@ class MkLocalGenerativeIntelligenceTest {
             Quer que eu compare esse modelo com a segunda opção da lista?
         """.trimIndent()
 
-        // 1. Plain text must have zero '*', zero '`', and zero code jargon ('pesquisar_ofertas', 'C++17', 'Room', 'RAG')
         val cleanText = MkRichResponseFormatter.toCleanPlainText(noisyResponse)
         assertFalse("Must not contain raw asterisks", cleanText.contains("*"))
         assertFalse("Must not contain backticks", cleanText.contains("`"))
@@ -244,7 +257,6 @@ class MkLocalGenerativeIntelligenceTest {
         assertFalse("Must hide Room from conversational text", cleanText.contains("Room"))
         assertFalse("Must hide RAG from conversational text", cleanText.contains("RAG"))
 
-        // 2. Blocks must be organized into SummaryParagraph -> BulletItem(s) -> ClosingQuestion
         val blocks = MkRichResponseFormatter.parseBlocks(noisyResponse)
         assertEquals(4, blocks.size)
         assertTrue(blocks[0] is MkResponseVisualBlock.SummaryParagraph)
@@ -252,7 +264,6 @@ class MkLocalGenerativeIntelligenceTest {
         assertTrue(blocks[2] is MkResponseVisualBlock.BulletItem)
         assertTrue(blocks[3] is MkResponseVisualBlock.ClosingQuestion)
 
-        // 3. Verify real bold segments exist and contain zero '*' characters
         val summary = blocks[0] as MkResponseVisualBlock.SummaryParagraph
         assertTrue(summary.segments.any { it.isBold && it.text.contains("Notebook Lenovo Ryzen 7") })
         assertTrue(summary.segments.all { !it.text.contains("*") })
@@ -264,74 +275,26 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun hybridModelRuntimeStatus_isHonestBeforeRealWeightsDownload() {
+    fun cloudRuntimeStatus_reflectsFirebaseAiLogicOnlyArchitecture() {
         val status = MkLocalModelRuntimeStatus()
-        assertEquals(0, status.installedModelsCount)
-        assertTrue("Automatic RAM-based selection should be enabled by default", status.isAutoModelSelectionEnabled)
-        assertFalse("Local engine must NOT claim initialized before real .litertlm weights load", status.isEngineInitialized)
-        assertFalse("Offline readiness must be false before real .litertlm download completes", status.isOfflineReady)
-        assertTrue("Gemini Cloud should be available by default for hybrid mode", status.isGeminiCloudAvailable)
-        assertFalse(status.isModelFileReady(MkLocalModelId.QWEN_2_5_1_5B_INT8))
+        assertTrue("Gemini Cloud should be available by default", status.isGeminiCloudAvailable)
+        assertTrue(status.activeBackend.contains("Firebase AI"))
+        assertTrue(status.activeGeminiModelLabel.contains("Gemini"))
     }
 
     @Test
-    fun automaticModelSelection_picksOptimalRealLiteRtLmModelByDeviceRamStorageAndThermalState() {
-        // High-RAM device (8 GB, 3.2 GB free, plenty of storage, Normal thermal) -> Gemma 4 E2B
-        val (highRamModel, highRamReason) = MkLocalModelManager.selectOptimalModelForDevice(
-            totalRamMb = 8192,
-            availableRamMb = 3200,
-            freeStorageBytes = 5_000_000_000L,
-            thermalStatusLabel = "Normal"
-        )
-        assertEquals(MkLocalModelId.GEMMA_4_E2B_IT, highRamModel)
-        assertTrue(highRamReason.contains("Gemma 4 E2B"))
-
-        // Mid-RAM device (5 GB, 1.5 GB free, Normal thermal) -> Qwen 2.5 1.5B
-        val (midRamModel, midRamReason) = MkLocalModelManager.selectOptimalModelForDevice(
-            totalRamMb = 5120,
-            availableRamMb = 1500,
-            freeStorageBytes = 3_000_000_000L,
-            thermalStatusLabel = "Normal"
-        )
-        assertEquals(MkLocalModelId.QWEN_2_5_1_5B_INT8, midRamModel)
-        assertTrue(midRamReason.contains("Qwen 2.5 1.5B"))
-
-        // Low-RAM device (3 GB) -> SmolLM2 360M
-        val (lowRamModel, _) = MkLocalModelManager.selectOptimalModelForDevice(
-            totalRamMb = 3072,
-            availableRamMb = 800,
-            freeStorageBytes = 1_000_000_000L,
-            thermalStatusLabel = "Normal"
-        )
-        assertEquals(MkLocalModelId.SMOLLM2_360M_INT8, lowRamModel)
-
-        // Thermal throttling on a high-RAM device -> falls back safely to SmolLM2 360M
-        val (hotModel, hotReason) = MkLocalModelManager.selectOptimalModelForDevice(
-            totalRamMb = 12288,
-            availableRamMb = 6000,
-            freeStorageBytes = 8_000_000_000L,
-            thermalStatusLabel = "Quente (Controle Ativo)"
-        )
-        assertEquals(MkLocalModelId.SMOLLM2_360M_INT8, hotModel)
-        assertTrue(hotReason.contains("térmico"))
-    }
-
-    @Test
-    fun localOutputGuard_detectsLoopsEchoesAndExtractsDeepSeekThinkBlocks() {
-        // 1. DeepSeek <think>...</think> extraction keeps chat bubble clean
+    fun localOutputGuard_detectsLoopsEchoesAndExtractsThinkBlocks() {
         val rawWithThink = "<think>Verificando o horário local e o catálogo antes de responder.</think>Oi! Agora são 18:30 e o catálogo está cheio de novidades."
         val (think, visible) = MkLocalOutputGuard.splitThinkAndAnswer(rawWithThink)
         assertTrue(think != null && think.contains("horário local"))
         assertFalse(visible.contains("<think>"))
         assertTrue(visible.startsWith("Oi! Agora são 18:30"))
 
-        // 2. Streaming loop detection catches repeated sentences & phrase stutters
         val looped = "Olá! Posso te ajudar com ofertas hoje mesmo no aplicativo. Olá! Posso te ajudar com ofertas hoje mesmo no aplicativo."
         assertTrue(MkLocalOutputGuard.detectStreamingLoop(looped))
         val normal = "Hoje é terça-feira e temos ótimas ofertas de tecnologia e casa no catálogo."
         assertFalse(MkLocalOutputGuard.detectStreamingLoop(normal))
 
-        // 3. Echo detection catches verbatim or near-duplicate reply to previous assistant message
         val prevReplies = listOf("Olá! Tudo ótimo por aqui, posso te ajudar a encontrar ofertas ou conversar sobre qualquer assunto.")
         val echoed = "Olá! Tudo ótimo por aqui, posso te ajudar a encontrar ofertas ou conversar sobre qualquer assunto!"
         val fresh = "A capital da França é Paris, famosa pela Torre Eiffel e pelo Museu do Louvre."
@@ -372,14 +335,14 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun superContextPrompt_givesLocalAiLiveClockFullCatalogThinkingWebAndExactUserPrompt() {
+    fun superContextPrompt_givesAiLiveClockFullCatalogThinkingWebAndExactUserPrompt() {
         val nowSnap = MkLocalContextHelper.captureCurrentDateTime(1_764_640_800_000L)
         assertTrue(nowSnap.time24h.matches(Regex("""\d{2}:\d{2}""")))
         assertTrue(MkLocalContextHelper.isDateOrTimeQuestion("que horas sao agora"))
         assertTrue(MkLocalContextHelper.isCatalogExplorationQuestion("quais categorias existem no catalogo"))
 
         val sampleOffers = listOf(
-            com.example.data.model.AffiliateOffer(
+            AffiliateOffer(
                 id = "off_1",
                 title = "Smartphone Galaxy A55 5G",
                 category = "Tecnologia",
@@ -389,7 +352,7 @@ class MkLocalGenerativeIntelligenceTest {
                 flashDeal = true,
                 active = true
             ),
-            com.example.data.model.AffiliateOffer(
+            AffiliateOffer(
                 id = "off_2",
                 title = "Air Fryer Mondial 5L",
                 category = "Casa",
@@ -440,6 +403,106 @@ class MkLocalGenerativeIntelligenceTest {
         assertTrue(prompt.contains("[MENSAGEM EXATA DO USUÁRIO AGORA]"))
         assertTrue(prompt.contains("Que dia é hoje e o que tem no catálogo de casa?"))
     }
+
+    @Test
+    fun notificationSettingsAndPrivacyIdConsent_enforceQuietHoursFrequencyAndOptInMasking() {
+        val base = AppPreferences(
+            notificationsMasterEnabled = true,
+            notificationFrequency = NotificationFrequency.EVERY_3_HOURS,
+            quietHoursEnabled = true,
+            quietStartHour = 22,
+            quietEndHour = 7,
+            lastNotifiedTimestampMillis = 0L
+        )
+        // Overnight quiet window 22h..07h
+        assertTrue(base.isWithinQuietHours(23))
+        assertTrue(base.isWithinQuietHours(2))
+        assertFalse(base.isWithinQuietHours(14))
+
+        // Inside quiet hours blocks notification
+        assertFalse(base.shouldDispatchNotification(isUrgent = false, nowMillis = 20_000_000L, currentHour24 = 23))
+        // Outside quiet hours but within 3h cooldown blocks notification
+        assertFalse(
+            base.copy(lastNotifiedTimestampMillis = 19_000_000L)
+                .shouldDispatchNotification(isUrgent = false, nowMillis = 20_000_000L, currentHour24 = 14)
+        )
+        // Outside quiet hours and past 3h cooldown allows notification
+        assertTrue(base.shouldDispatchNotification(isUrgent = false, nowMillis = 20_000_000L, currentHour24 = 14))
+
+        // Master switch OFF blocks even urgent notifications
+        assertFalse(
+            base.copy(notificationsMasterEnabled = false)
+                .shouldDispatchNotification(isUrgent = true, nowMillis = 20_000_000L, currentHour24 = 14)
+        )
+
+        // URGENT_ONLY frequency blocks non-urgent and allows urgent
+        val urgentOnly = base.copy(notificationFrequency = NotificationFrequency.URGENT_ONLY, quietHoursEnabled = false)
+        assertFalse(urgentOnly.shouldDispatchNotification(isUrgent = false, nowMillis = 20_000_000L, currentHour24 = 14))
+        assertTrue(urgentOnly.shouldDispatchNotification(isUrgent = true, nowMillis = 20_000_000L, currentHour24 = 14))
+
+        // Privacy ID defaults to opt-in OFF and masks ID when granted
+        val defaultPrivacy = AppPreferences()
+        assertFalse(defaultPrivacy.privacyIdConsentGranted)
+        assertEquals("Coleta desativada", defaultPrivacy.maskedPrivacyId())
+
+        val consentedPrivacy = AppPreferences(
+            privacyIdConsentGranted = true,
+            privacyAnonymousId = "fmk-anon-1234567890abcdef"
+        )
+        val masked = consentedPrivacy.maskedPrivacyId()
+        assertTrue(masked.startsWith("fmk-anon"))
+        assertTrue(masked.contains("…"))
+        assertTrue(masked.endsWith("cdef"))
+    }
+
+    @Test
+    fun openMcpServer_sanitizesPublicUrlsAndExposesAllSevenOpenTools() {
+        assertEquals(7, MkOpenMcpServer.EXPOSED_TOOL_SUMMARIES.size)
+        assertEquals(
+            "https://my-worker.workers.dev/mcp",
+            MkOpenMcpServer.sanitizeMcpEndpointUrl("https://my-worker.workers.dev/")
+        )
+        assertEquals(
+            "https://my-worker.workers.dev/mcp",
+            MkOpenMcpServer.sanitizeMcpEndpointUrl("https://my-worker.workers.dev/mcp")
+        )
+        assertEquals("", MkOpenMcpServer.sanitizeMcpEndpointUrl("ftp://invalid.example.com"))
+
+        // Verify JSON-RPC dispatcher when org.json implementation is available on classpath
+        val snapshot = McpCatalogSnapshot(
+            offers = listOf(
+                AffiliateOffer(
+                    id = "off_tv",
+                    title = "Smart TV 4K 55 Polegadas OLED",
+                    category = "Tecnologia",
+                    originalPrice = 4200.0,
+                    promoPrice = 2899.0,
+                    discountPercent = 31,
+                    flashDeal = true,
+                    active = true,
+                    platform = "Mercado Livre"
+                )
+            ),
+            categories = listOf(
+                OfferCategory(id = "cat_tec", name = "Tecnologia", active = true)
+            ),
+            campaigns = listOf(
+                PromoCampaign(id = "camp_1", title = "Semana Flash FrontMK", message = "Até 50% OFF")
+            )
+        )
+        val rpcResult = runCatching {
+            MkOpenMcpServer.handleJsonRpc("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""", snapshot)
+        }.getOrNull()
+        if (rpcResult != null) {
+            val json = Json { ignoreUnknownKeys = true }
+            val initResp = json.parseToJsonElement(rpcResult).jsonObject
+            assertEquals("2.0", initResp["jsonrpc"]?.jsonPrimitive?.content)
+            val serverName = initResp["result"]?.jsonObject?.get("serverInfo")?.jsonObject?.get("name")?.jsonPrimitive?.content
+            assertEquals("frontmk-offers-open-mcp", serverName)
+
+            val toolsRaw = MkOpenMcpServer.handleJsonRpc("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""", snapshot)
+            val tools = json.parseToJsonElement(toolsRaw!!).jsonObject["result"]?.jsonObject?.get("tools")?.jsonArray
+            assertEquals(7, tools?.size)
+        }
+    }
 }
-
-
