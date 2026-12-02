@@ -43,7 +43,7 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
 
     private fun checkLatestCompletedBuild() {
         val raw = getJson(
-            "https://api.github.com/repos/$REPO/actions/workflows/build-monitor.yml/runs?branch=feat%2Fbuild-monitor-enhancements&status=completed&per_page=10"
+            "https://api.github.com/repos/$REPO/actions/workflows/android-build.yml/runs?branch=main&status=completed&per_page=10"
         )
         val runs = JSONObject(raw).optJSONArray("workflow_runs") ?: return
         if (runs.length() == 0) return
@@ -75,11 +75,11 @@ class BuildNotificationWorker(context: Context, params: WorkerParameters) : Work
         postNotification(
             notificationId = stableNotificationId("run:$runId"),
             requestCode = stableNotificationId("run-intent:$runId"),
-            title = "Build MK Monitor #${run.optInt("run_number")} concluído",
+            title = "Build App Offer #${run.optInt("run_number")} concluído",
             message = when (run.optString("conclusion")) {
-                "success" -> "Build do MK Build Monitor concluída com sucesso."
-                "failure" -> "A compilação do MK Build Monitor falhou."
-                "cancelled" -> "A compilação do MK Build Monitor foi cancelada."
+                "success" -> "Build do App Offer concluída com sucesso."
+                "failure" -> "A compilação do App Offer falhou."
+                "cancelled" -> "A compilação do App Offer foi cancelada."
                 else -> "Build finalizada: ${run.optString("conclusion", "completed")}."
             },
             details = "Build ID $runId",
