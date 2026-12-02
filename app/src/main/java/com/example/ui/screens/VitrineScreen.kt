@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,8 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,7 +67,6 @@ import coil.compose.AsyncImage
 import com.example.core.designsystem.FrostedGlassCard
 import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
-import com.example.core.designsystem.ShimmerOfferPlaceholder
 import com.example.core.designsystem.StaggeredSpringReveal
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
@@ -81,11 +83,12 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.DiscountStamp
 import com.example.ui.components.EditorialEmptyState
-import com.example.ui.components.EditorialOfferCard
-import com.example.ui.components.FlashHeroBanner
+import com.example.ui.components.FrontMkFlashHeroCarousel
+import com.example.ui.components.MercadoLivreOfferWidgetCard
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
 import com.example.ui.components.PlatformBadge
+import com.example.ui.components.ShimmerOfferWidgetPlaceholder
 import com.example.ui.components.categoryIconFor
 import com.example.ui.components.platformAccentColor
 import com.example.ui.theme.OutfitFontFamily
@@ -146,9 +149,11 @@ fun VitrineScreen(
     }
 
     val userSegment = userProfile?.segmentEnum() ?: CustomerSegment.NEW
-    val relevantCampaigns = campaigns.filter {
-        if (!isSignedIn) it.targetSegment == CustomerSegment.ALL.name
-        else it.targetSegment == CustomerSegment.ALL.name || it.targetSegment == userSegment.name
+    val relevantCampaigns = remember(campaigns, isSignedIn, userSegment) {
+        campaigns.filter {
+            if (!isSignedIn) it.targetSegment == CustomerSegment.ALL.name
+            else it.targetSegment == CustomerSegment.ALL.name || it.targetSegment == userSegment.name
+        }
     }
 
     val liveOffers = (offersState as? UiState.Success)?.data.orEmpty()
@@ -166,11 +171,22 @@ fun VitrineScreen(
         val base = if (filteredLiveOffers.isNotEmpty()) filteredLiveOffers else pagedSnapshot
         base.filter { it.flashDeal || it.discountPercent >= remoteFlags.hotDealMinDiscount }
     }
-    val heroOffer = remember(flashOffers, filteredLiveOffers, pagedSnapshot) {
-        flashOffers.maxByOrNull { it.discountPercent }
-            ?: filteredLiveOffers.maxByOrNull { it.discountPercent }
-            ?: pagedSnapshot.maxByOrNull { it.discountPercent }
+    val heroFlashOffers = remember(flashOffers, filteredLiveOffers, pagedSnapshot) {
+        val primaryPool = when {
+            flashOffers.isNotEmpty() -> flashOffers
+            filteredLiveOffers.isNotEmpty() -> filteredLiveOffers
+            else -> pagedSnapshot
+        }
+        primaryPool
+            .sortedWith(
+                compareByDescending<AffiliateOffer> { it.flashDeal }
+                    .thenByDescending { it.discountPercent }
+                    .thenBy { if (it.stockCount in 1L..15L) it.stockCount else Long.MAX_VALUE }
+            )
+            .distinctBy { it.id }
+            .take(6)
     }
+    val heroOffer = heroFlashOffers.firstOrNull()
 
     val selectedOfferId = navigator.currentDestination?.content
     val selectedOffer = selectedOfferId?.let { lookupPool[it] } ?: heroOffer
@@ -189,13 +205,21 @@ fun VitrineScreen(
         value = navigator.scaffoldValue,
         listPane = {
             AnimatedPane {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 112.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Editorial Masthead
-                    item {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val gridColumns = if (maxWidth >= 600.dp && !isDualPane) 3 else 2
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(gridColumns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 112.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Editorial Masthead
+                        item(
+                            key = "vitrine_masthead",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "masthead"
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,7 +271,11 @@ fun VitrineScreen(
 
                     // Offline SQLite Cache Banner
                     if (isOfflineCacheMode) {
-                        item {
+                        item(
+                            key = "vitrine_offline_banner",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "banner"
+                        ) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -277,13 +305,16 @@ fun VitrineScreen(
                         }
                     }
 
-                    // Hero Banner (controlled by Firebase Remote Config flag)
+                    // Flash Hero Auto-Carousel (controlled by Firebase Remote Config flag)
                     if (remoteFlags.flashBannerEnabled) {
-                        item {
-                            FlashHeroBanner(
-                                offer = heroOffer,
+                        item(
+                            key = "vitrine_flash_hero",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "hero_banner"
+                        ) {
+                            FrontMkFlashHeroCarousel(
+                                offers = heroFlashOffers,
                                 remoteHeadline = remoteFlags.flashBannerHeadline,
-                                riveBadgeUrl = remoteFlags.riveBadgeUrl,
                                 onOpenOffer = { offer ->
                                     navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                 },
@@ -293,7 +324,11 @@ fun VitrineScreen(
                     }
 
                     // MK Inteligence Quick-Access Shortcut Banner
-                    item {
+                    item(
+                        key = "vitrine_mk_shortcut",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "mk_shortcut"
+                    ) {
                         MkVitrineShortcutBanner(
                             capturedEventsCount = mkCapturedEventsCount,
                             onOpenMkAi = onOpenMkIntelligence
@@ -301,7 +336,11 @@ fun VitrineScreen(
                     }
 
                     // Platform Filter Chips
-                    item {
+                    item(
+                        key = "vitrine_platform_filters",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "platform_filters"
+                    ) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.testTag("platform_filter_row")
@@ -327,7 +366,11 @@ fun VitrineScreen(
 
                     // Personalized Feed ("Para Você") ranked via C++17 NDK + user interests
                     if (personalizedOffers.isNotEmpty()) {
-                        item {
+                        item(
+                            key = "vitrine_personalized_section",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "personalized_carousel"
+                        ) {
                             Column(
                                 modifier = Modifier.testTag("personalized_feed_section"),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -428,7 +471,11 @@ fun VitrineScreen(
 
                     // Personalized Targeted Campaigns Banner
                     if (relevantCampaigns.isNotEmpty()) {
-                        item {
+                        item(
+                            key = "vitrine_campaigns_section",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "campaigns_carousel"
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -486,7 +533,11 @@ fun VitrineScreen(
 
                     // Flash Deals Horizontal Carousel
                     if (flashOffers.size > 1) {
-                        item {
+                        item(
+                            key = "vitrine_flash_carousel",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "flash_carousel"
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -504,7 +555,11 @@ fun VitrineScreen(
                                     )
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(flashOffers, key = { "flash_${it.id}" }) { offer ->
+                                    items(
+                                        items = flashOffers,
+                                        key = { "flash_${it.id}" },
+                                        contentType = { "flash_card" }
+                                    ) { offer ->
                                         FrostedGlassCard(
                                             modifier = Modifier.width(220.dp),
                                             shape = MaterialTheme.shapes.medium,
@@ -547,9 +602,13 @@ fun VitrineScreen(
                         }
                     }
 
-                    // Main Editorial Feed Header
+                    // Main Ofertas Grid Header
                     val totalVisible = maxOf(pagedOffers.itemCount, filteredLiveOffers.size)
-                    item {
+                    item(
+                        key = "vitrine_feed_header",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "section_header"
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -573,41 +632,43 @@ fun VitrineScreen(
 
                     when {
                         isInitialLoading -> {
-                            items(3) {
-                                ShimmerOfferPlaceholder()
+                            items(
+                                count = gridColumns * 2,
+                                contentType = { "shimmer_widget_placeholder" }
+                            ) {
+                                ShimmerOfferWidgetPlaceholder()
                             }
                         }
 
                         pagedOffers.itemCount > 0 -> {
                             items(
                                 count = pagedOffers.itemCount,
-                                key = pagedOffers.itemKey { it.id }
+                                key = pagedOffers.itemKey { it.id },
+                                contentType = { "ml_offer_widget_card" }
                             ) { index ->
                                 val offer = pagedOffers[index] ?: return@items
                                 StaggeredSpringReveal(index = index) {
-                                    EditorialOfferCard(
+                                    MercadoLivreOfferWidgetCard(
                                         offer = offer,
                                         isFavorite = favoriteIds.contains(offer.id),
-                                        isInCart = cartItemIds.contains(offer.id),
                                         hasAlert = alertOfferIds.contains(offer.id),
                                         isSelected = isDualPane && selectedOffer?.id == offer.id,
                                         onSelectDetail = {
                                             navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                         },
-                                        onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                        onAddToCart = { onAddToCart(offer) },
-                                        onRegisterOrder = { onRegisterOrder(offer) },
-                                        onToggleFavorite = { onToggleFavorite(offer) },
-                                        onToggleAlert = { onToggleAlert(offer) },
-                                        onShare = { onShareOffer(offer) }
+                                        onToggleFavorite = { onToggleFavorite(offer) }
                                     )
                                 }
                             }
 
                             // Paging 3 Append Loading / Error Footer
-                            when (val appendState = pagedOffers.loadState.append) {
+                            when (pagedOffers.loadState.append) {
                                 is LoadState.Loading -> {
-                                    item {
+                                    item(
+                                        key = "vitrine_append_loading",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = "append_loading"
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -622,7 +683,11 @@ fun VitrineScreen(
                                     }
                                 }
                                 is LoadState.Error -> {
-                                    item {
+                                    item(
+                                        key = "vitrine_append_error",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = "append_error"
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.Center
@@ -638,31 +703,33 @@ fun VitrineScreen(
                         }
 
                         filteredLiveOffers.isNotEmpty() -> {
-                            items(filteredLiveOffers.size, key = { filteredLiveOffers[it].id }) { index ->
+                            items(
+                                count = filteredLiveOffers.size,
+                                key = { filteredLiveOffers[it].id },
+                                contentType = { "ml_offer_widget_card" }
+                            ) { index ->
                                 val offer = filteredLiveOffers[index]
                                 StaggeredSpringReveal(index = index) {
-                                    EditorialOfferCard(
+                                    MercadoLivreOfferWidgetCard(
                                         offer = offer,
                                         isFavorite = favoriteIds.contains(offer.id),
-                                        isInCart = cartItemIds.contains(offer.id),
                                         hasAlert = alertOfferIds.contains(offer.id),
                                         isSelected = isDualPane && selectedOffer?.id == offer.id,
                                         onSelectDetail = {
                                             navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                         },
-                                        onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                        onAddToCart = { onAddToCart(offer) },
-                                        onRegisterOrder = { onRegisterOrder(offer) },
-                                        onToggleFavorite = { onToggleFavorite(offer) },
-                                        onToggleAlert = { onToggleAlert(offer) },
-                                        onShare = { onShareOffer(offer) }
+                                        onToggleFavorite = { onToggleFavorite(offer) }
                                     )
                                 }
                             }
                         }
 
                         offersState is UiState.Error && refreshState is LoadState.Error -> {
-                            item {
+                            item(
+                                key = "vitrine_error_state",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "empty_state"
+                            ) {
                                 EditorialEmptyState(
                                     icon = Icons.Filled.LocalOffer,
                                     title = "Não foi possível carregar",
@@ -674,7 +741,11 @@ fun VitrineScreen(
                         }
 
                         else -> {
-                            item {
+                            item(
+                                key = "vitrine_empty_state",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "empty_state"
+                            ) {
                                 EditorialEmptyState(
                                     icon = Icons.Filled.LocalOffer,
                                     title = "Sem ofertas no momento",
@@ -686,7 +757,14 @@ fun VitrineScreen(
                         }
                     }
 
-                    item { Spacer(Modifier.height(16.dp)) }
+                    item(
+                        key = "vitrine_bottom_spacer",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "spacer"
+                    ) {
+                        Spacer(Modifier.height(16.dp))
+                    }
+                }
                 }
             }
         },

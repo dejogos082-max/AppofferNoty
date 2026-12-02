@@ -91,4 +91,10 @@ class ThemeViewModel @Inject constructor(
             prefsRepository.setLocalMcpMirrorEnabled(enabled)
         }
     }
+
+    fun setRealtimeBackdropBlurEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setRealtimeBackdropBlurEnabled(enabled)
+        }
+    }
 }

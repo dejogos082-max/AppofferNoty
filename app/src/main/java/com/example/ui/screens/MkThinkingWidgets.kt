@@ -57,12 +57,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -97,7 +98,7 @@ fun MkGeminiSpinningHalo(
     size: Dp = 36.dp
 ) {
     val transition = rememberInfiniteTransition(label = "mk_gemini_thinking_halo")
-    val rotationAngle by transition.animateFloat(
+    val rotationAngleState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -106,7 +107,7 @@ fun MkGeminiSpinningHalo(
         ),
         label = "halo_rotation"
     )
-    val counterRotation by transition.animateFloat(
+    val counterRotationState = transition.animateFloat(
         initialValue = 360f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
@@ -115,7 +116,7 @@ fun MkGeminiSpinningHalo(
         ),
         label = "halo_counter_rotation"
     )
-    val sparkleScale by transition.animateFloat(
+    val sparkleScaleState = transition.animateFloat(
         initialValue = 0.88f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
@@ -133,40 +134,50 @@ fun MkGeminiSpinningHalo(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val strokePx = 3.dp.toPx()
-            // Subtle outer ambient ring
-            rotate(degrees = counterRotation) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawWithCache {
+                    val strokePx = 3.dp.toPx()
+                    val outerStroke = Stroke(width = strokePx * 1.4f, cap = StrokeCap.Round)
+                    val innerStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    val outerBrush = Brush.sweepGradient(
                         colors = listOf(
                             primary.copy(alpha = 0.06f),
                             secondary.copy(alpha = 0.35f),
                             tertiary.copy(alpha = 0.08f),
                             primary.copy(alpha = 0.06f)
                         )
-                    ),
-                    radius = (this.size.minDimension - strokePx) / 2f,
-                    style = Stroke(width = strokePx * 1.4f, cap = StrokeCap.Round)
-                )
-            }
-            // Crisp Gemini-inspired spinning luminous sweep ring
-            rotate(degrees = rotationAngle) {
-                drawArc(
-                    brush = Brush.sweepGradient(
+                    )
+                    val innerBrush = Brush.sweepGradient(
                         0.0f to Color.Transparent,
                         0.28f to primary.copy(alpha = 0.25f),
                         0.62f to secondary,
                         0.85f to tertiary,
                         1.0f to primary
-                    ),
-                    startAngle = 0f,
-                    sweepAngle = 305f,
-                    useCenter = false,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                )
-            }
-        }
+                    )
+                    val outerRadius = (this.size.minDimension - strokePx) / 2f
+
+                    onDrawBehind {
+                        rotate(degrees = counterRotationState.value) {
+                            drawCircle(
+                                brush = outerBrush,
+                                radius = outerRadius,
+                                style = outerStroke
+                            )
+                        }
+                        rotate(degrees = rotationAngleState.value) {
+                            drawArc(
+                                brush = innerBrush,
+                                startAngle = 0f,
+                                sweepAngle = 305f,
+                                useCenter = false,
+                                style = innerStroke
+                            )
+                        }
+                    }
+                }
+        )
 
         Icon(
             imageVector = Icons.Filled.AutoAwesome,
@@ -174,7 +185,11 @@ fun MkGeminiSpinningHalo(
             tint = primary,
             modifier = Modifier
                 .size(size * 0.46f)
-                .scale(sparkleScale)
+                .graphicsLayer {
+                    val s = sparkleScaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
         )
     }
 }
@@ -525,14 +540,14 @@ fun MkDiscreteTypingIndicator(
             MkGeminiSpinningHalo(size = 24.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = currentLabel.ifBlank { "Gerando resposta localmente no dispositivo…" },
+                    text = currentLabel.ifBlank { "Analisando sua pergunta com Firebase AI Logic…" },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Inferência local • $backendLabel • 100% Offline",
+                    text = "MK Intelligence • $backendLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,

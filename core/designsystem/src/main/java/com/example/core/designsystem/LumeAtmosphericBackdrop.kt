@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +27,7 @@ enum class AtmosphericPosture {
  * Chromatic recipe for the full-bleed white backdrop paired with the active white posture
  * and accent color preset.
  */
+@Immutable
 data class AtmosphericPalette(
     val baseTop: Color,
     val baseMid: Color,
@@ -81,8 +82,9 @@ fun defaultWarmAtmosphericPalette(posture: AtmosphericPosture): AtmosphericPalet
 }
 
 /**
- * Lightweight GPU-drawn white studio backdrop optimized for pure white product photography
- * and crisp white cards with zero dark/beige artifacts.
+ * Lightweight GPU-drawn white studio backdrop optimized for pure white product photography.
+ * All animated states are deferred to the Draw phase (`drawBehind`) so tab switches and
+ * theme transitions cause ZERO recompositions.
  */
 @Composable
 fun LumeAtmosphericBackdrop(
@@ -93,42 +95,42 @@ fun LumeAtmosphericBackdrop(
 ) {
     val resolvedPalette = palette ?: defaultWarmAtmosphericPalette(posture)
 
-    val baseTop by animateColorAsState(
+    val baseTopState = animateColorAsState(
         targetValue = resolvedPalette.baseTop,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_top"
     )
-    val baseMid by animateColorAsState(
+    val baseMidState = animateColorAsState(
         targetValue = resolvedPalette.baseMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_mid"
     )
-    val baseBottom by animateColorAsState(
+    val baseBottomState = animateColorAsState(
         targetValue = resolvedPalette.baseBottom,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_base_bottom"
     )
-    val primaryCore by animateColorAsState(
+    val primaryCoreState = animateColorAsState(
         targetValue = resolvedPalette.primaryHaloCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_primary_core"
     )
-    val primaryMid by animateColorAsState(
+    val primaryMidState = animateColorAsState(
         targetValue = resolvedPalette.primaryHaloMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_primary_mid"
     )
-    val secondaryCore by animateColorAsState(
+    val secondaryCoreState = animateColorAsState(
         targetValue = resolvedPalette.secondaryHaloCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_secondary_core"
     )
-    val secondaryMid by animateColorAsState(
+    val secondaryMidState = animateColorAsState(
         targetValue = resolvedPalette.secondaryHaloMid,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_secondary_mid"
     )
-    val bottomMistCore by animateColorAsState(
+    val bottomMistCoreState = animateColorAsState(
         targetValue = resolvedPalette.bottomMistCore,
         animationSpec = LumeMotionTokens.gentleEffects(),
         label = "backdrop_bottom_mist"
@@ -153,7 +155,6 @@ fun LumeAtmosphericBackdrop(
         2 -> 0.18f
         else -> 0.22f
     }
-    val targetSecondaryY = 0.44f
     val targetBottomX = when (tabSlot) {
         0 -> 0.72f
         1 -> 0.30f
@@ -161,22 +162,22 @@ fun LumeAtmosphericBackdrop(
         else -> 0.78f
     }
 
-    val primaryX by animateFloatAsState(
+    val primaryXState = animateFloatAsState(
         targetValue = targetPrimaryX,
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_primary_x"
     )
-    val primaryY by animateFloatAsState(
+    val primaryYState = animateFloatAsState(
         targetValue = targetPrimaryY,
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_primary_y"
     )
-    val secondaryX by animateFloatAsState(
+    val secondaryXState = animateFloatAsState(
         targetValue = targetSecondaryX,
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_secondary_x"
     )
-    val bottomX by animateFloatAsState(
+    val bottomXState = animateFloatAsState(
         targetValue = targetBottomX,
         animationSpec = LumeMotionTokens.slowSpatial(),
         label = "backdrop_bottom_x"
@@ -186,23 +187,35 @@ fun LumeAtmosphericBackdrop(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
+                val baseTop = baseTopState.value
+                val baseMid = baseMidState.value
+                val baseBottom = baseBottomState.value
+                val primaryCore = primaryCoreState.value
+                val secondaryCore = secondaryCoreState.value
+                val bottomMistCore = bottomMistCoreState.value
+
+                // Fast-path solid fill when all base colors match (PURE_WHITE_MINIMAL)
+                if (baseTop == baseMid && baseMid == baseBottom) {
+                    drawRect(color = baseTop)
+                } else {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to baseTop,
+                            0.52f to baseMid,
+                            1f to baseBottom
+                        )
+                    )
+                }
+
                 val maxDim = size.maxDimension.coerceAtLeast(1f)
 
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to baseTop,
-                        0.52f to baseMid,
-                        1f to baseBottom
-                    )
-                )
-
                 if (primaryCore.alpha > 0.002f) {
-                    val primaryCenter = Offset(size.width * primaryX, size.height * primaryY)
+                    val primaryCenter = Offset(size.width * primaryXState.value, size.height * primaryYState.value)
                     val primaryRadius = maxDim * 0.52f
                     drawCircle(
                         brush = Brush.radialGradient(
                             0f to primaryCore,
-                            0.48f to primaryMid,
+                            0.48f to primaryMidState.value,
                             1f to Color.Transparent,
                             center = primaryCenter,
                             radius = primaryRadius
@@ -213,12 +226,12 @@ fun LumeAtmosphericBackdrop(
                 }
 
                 if (secondaryCore.alpha > 0.002f) {
-                    val secondaryCenter = Offset(size.width * secondaryX, size.height * targetSecondaryY)
+                    val secondaryCenter = Offset(size.width * secondaryXState.value, size.height * 0.44f)
                     val secondaryRadius = maxDim * 0.46f
                     drawCircle(
                         brush = Brush.radialGradient(
                             0f to secondaryCore,
-                            0.46f to secondaryMid,
+                            0.46f to secondaryMidState.value,
                             1f to Color.Transparent,
                             center = secondaryCenter,
                             radius = secondaryRadius
@@ -229,7 +242,7 @@ fun LumeAtmosphericBackdrop(
                 }
 
                 if (bottomMistCore.alpha > 0.002f) {
-                    val bottomCenter = Offset(size.width * bottomX, size.height * 0.94f)
+                    val bottomCenter = Offset(size.width * bottomXState.value, size.height * 0.94f)
                     val bottomRadius = maxDim * 0.44f
                     drawCircle(
                         brush = Brush.radialGradient(

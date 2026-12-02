@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -418,7 +419,7 @@ fun ConversionFunnelCanvas(
 @Composable
 fun ShimmerOfferPlaceholder(modifier: Modifier = Modifier) {
     val infinite = rememberInfiniteTransition(label = "lume_shimmer")
-    val shimmerX by infinite.animateFloat(
+    val shimmerXState = infinite.animateFloat(
         initialValue = -300f,
         targetValue = 900f,
         animationSpec = infiniteRepeatable(
@@ -430,11 +431,16 @@ fun ShimmerOfferPlaceholder(modifier: Modifier = Modifier) {
 
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerLowest
-    val brush = Brush.linearGradient(
-        colors = listOf(base, highlight, base),
-        start = Offset(shimmerX, 0f),
-        end = Offset(shimmerX + 260f, 160f)
-    )
+    val shimmerDrawModifier = Modifier.drawBehind {
+        val x = shimmerXState.value
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(base, highlight, base),
+                start = Offset(x, 0f),
+                end = Offset(x + 260f, 160f)
+            )
+        )
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -447,28 +453,29 @@ fun ShimmerOfferPlaceholder(modifier: Modifier = Modifier) {
                     .fillMaxWidth()
                     .height(144.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(brush)
+                    .then(shimmerDrawModifier)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.75f)
                     .height(16.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(brush)
+                    .then(shimmerDrawModifier)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.45f)
                     .height(22.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(brush)
+                    .then(shimmerDrawModifier)
             )
         }
     }
 }
 
 /**
- * Tactile staggered spring entrance animation wrapper for smooth feed & product card motion.
+ * GPU-only staggered entrance animation wrapper for smooth 60–120 FPS feed scrolling.
+ * Reads animation progress strictly inside `graphicsLayer` (ZERO recompositions of card content).
  */
 @Composable
 fun StaggeredSpringReveal(
@@ -476,30 +483,33 @@ fun StaggeredSpringReveal(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val visible = remember { Animatable(0f) }
-    LaunchedEffect(index) {
-        val delayMs = (index.coerceAtMost(7) * 32L)
-        if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
-        visible.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = 0.80f,
-                stiffness = 380f
+    val reveal = remember { Animatable(if (index >= 5) 0.65f else 0f) }
+    LaunchedEffect(Unit) {
+        if (index < 5) {
+            val delayMs = index * 24L
+            if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+            reveal.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = 460f
+                )
             )
-        )
+        } else {
+            reveal.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 120)
+            )
+        }
     }
-    val alpha by animateFloatAsState(
-        targetValue = visible.value,
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "reveal_alpha"
-    )
-    val scale = 0.96f + (0.04f * visible.value)
     Box(
         modifier = modifier.graphicsLayer {
-            this.alpha = alpha
-            scaleX = scale
-            scaleY = scale
-            translationY = (1f - visible.value) * 28f
+            val p = reveal.value
+            alpha = p
+            val s = 0.97f + (0.03f * p)
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 16f
         }
     ) {
         content()

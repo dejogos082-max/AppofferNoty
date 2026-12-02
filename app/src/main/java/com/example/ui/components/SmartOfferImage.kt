@@ -23,20 +23,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.OfferCutoutRepository
 import java.io.File
 
 /**
- * Displays an offer's featured photo, seamlessly supporting:
- * 1. Private Cloudflare R2 media stored under `r2://<mediaId>` (with local cache & public controlled delivery),
+ * Displays an offer's featured photo with memorized Coil GPU ImageRequests and draw-phase shimmer,
+ * seamlessly supporting:
+ * 1. Private Cloudflare R2 media stored under `r2://<mediaId>`,
  * 2. Legacy transparent PNG cutouts stored under `cutout://<id>`,
  * 3. Explicit `https://` image URLs, and
  * 4. Automatic photo resolution from [affiliateUrl] whenever [imageUrl] is blank or fails to load.
@@ -103,15 +106,19 @@ fun SmartOfferImage(
 
     when {
         localModel != null -> {
+            val localRequest = remember(context, localModel.absolutePath) {
+                ImageRequest.Builder(context)
+                    .data(localModel)
+                    .precision(Precision.INEXACT)
+                    .crossfade(120)
+                    .build()
+            }
             Box(
                 modifier = modifier,
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(localModel)
-                        .crossfade(true)
-                        .build(),
+                    model = localRequest,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -122,11 +129,15 @@ fun SmartOfferImage(
         }
 
         effectiveUrl != null -> {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val remoteRequest = remember(context, effectiveUrl) {
+                ImageRequest.Builder(context)
                     .data(effectiveUrl)
-                    .crossfade(true)
-                    .build(),
+                    .precision(Precision.INEXACT)
+                    .crossfade(120)
+                    .build()
+            }
+            AsyncImage(
+                model = remoteRequest,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 onError = {
@@ -140,23 +151,25 @@ fun SmartOfferImage(
 
         isResolving || (isManagedMedia && !mediaResolveDone) -> {
             val pulse = rememberInfiniteTransition(label = "smart_img_shimmer")
-            val alpha by pulse.animateFloat(
+            val alphaState = pulse.animateFloat(
                 initialValue = 0.25f,
                 targetValue = 0.58f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 750),
+                    animation = tween(durationMillis = 800),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "smart_img_alpha"
             )
             Box(
-                modifier = modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.16f)),
+                modifier = modifier
+                    .graphicsLayer { alpha = alphaState.value }
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.LocalOffer,
                     contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(fallbackIconSize)
                 )
             }
@@ -212,11 +225,15 @@ fun SmartProfileAvatarImage(
     }
 
     if (model != null) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        val avatarRequest = remember(context, model) {
+            ImageRequest.Builder(context)
                 .data(model)
-                .crossfade(true)
-                .build(),
+                .precision(Precision.INEXACT)
+                .crossfade(120)
+                .build()
+        }
+        AsyncImage(
+            model = avatarRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = modifier

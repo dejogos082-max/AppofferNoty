@@ -70,7 +70,9 @@ data class AppPreferences(
     val privacyAnonymousId: String = "",
     // Open MCP connection settings
     val publicMcpServerUrl: String = "",
-    val localMcpMirrorEnabled: Boolean = false
+    val localMcpMirrorEnabled: Boolean = false,
+    // Visual performance mode (false = Modo Fluido GPU 60+ FPS default, true = Blur Total em Tempo Real)
+    val realtimeBackdropBlurEnabled: Boolean = false
 ) {
     /**
      * Checks whether a given 24-hour clock hour falls inside the configured quiet hours window.
@@ -138,6 +140,7 @@ class ThemePreferencesRepository @Inject constructor(
         val PRIVACY_ANONYMOUS_ID = stringPreferencesKey("privacy_anonymous_id")
         val PUBLIC_MCP_URL = stringPreferencesKey("public_mcp_server_url")
         val LOCAL_MCP_MIRROR = booleanPreferencesKey("local_mcp_mirror_enabled")
+        val REALTIME_BACKDROP_BLUR = booleanPreferencesKey("realtime_backdrop_blur_enabled")
     }
 
     val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
@@ -159,7 +162,8 @@ class ThemePreferencesRepository @Inject constructor(
             privacyIdConsentGranted = prefs[Keys.PRIVACY_ID_CONSENT] ?: false,
             privacyAnonymousId = prefs[Keys.PRIVACY_ANONYMOUS_ID].orEmpty(),
             publicMcpServerUrl = prefs[Keys.PUBLIC_MCP_URL].orEmpty(),
-            localMcpMirrorEnabled = prefs[Keys.LOCAL_MCP_MIRROR] ?: false
+            localMcpMirrorEnabled = prefs[Keys.LOCAL_MCP_MIRROR] ?: false,
+            realtimeBackdropBlurEnabled = prefs[Keys.REALTIME_BACKDROP_BLUR] ?: false
         )
     }
 
@@ -238,5 +242,9 @@ class ThemePreferencesRepository @Inject constructor(
 
     suspend fun setLocalMcpMirrorEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.LOCAL_MCP_MIRROR] = enabled }
+    }
+
+    suspend fun setRealtimeBackdropBlurEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.REALTIME_BACKDROP_BLUR] = enabled }
     }
 }

@@ -69,9 +69,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -386,7 +388,11 @@ fun MkIntelligenceScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(state.messages, key = { it.id }) { msg ->
+                items(
+                    items = state.messages,
+                    key = { it.id },
+                    contentType = { if (it.isUser) "mk_user_msg" else "mk_ai_msg" }
+                ) { msg ->
                     MkChatBubbleItem(
                         message = msg,
                         reasoningDisplayMode = state.reasoningDisplayMode,
@@ -406,7 +412,7 @@ fun MkIntelligenceScreen(
                 }
 
                 if (state.isAnalyzing) {
-                    item(key = "mk_analyzing_indicator") {
+                    item(key = "mk_analyzing_indicator", contentType = "mk_analyzing") {
                         if (state.reasoningDisplayMode == MkReasoningDisplayMode.DISCRETE_TYPING) {
                             MkDiscreteTypingIndicator(
                                 currentLabel = state.currentThinkingLabel,
@@ -551,7 +557,8 @@ private fun MkAuraGradientBackground(
     val baseColor = MaterialTheme.colorScheme.background
     val transition = rememberInfiniteTransition(label = "mk_aura_transition")
 
-    val orbitPhase by transition.animateFloat(
+    // Keep State<Float> references (no `by` delegation) so reads happen ONLY in the Draw phase (0 recompositions/sec)
+    val orbitPhaseState = transition.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -561,7 +568,7 @@ private fun MkAuraGradientBackground(
         label = "aura_orbit_phase"
     )
 
-    val breathScale by transition.animateFloat(
+    val breathScaleState = transition.animateFloat(
         initialValue = 0.88f,
         targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
@@ -573,70 +580,87 @@ private fun MkAuraGradientBackground(
 
     val intensity = if (isThinking) 1.38f else 1.0f
 
-    Canvas(modifier = modifier) {
-        drawRect(color = baseColor)
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val minDim = minOf(w, h).coerceAtLeast(1f)
 
-        val w = size.width
-        val h = size.height
-        val minDim = minOf(w, h).coerceAtLeast(1f)
+            val blueRadius = minDim * 0.78f
+            val violetRadius = minDim * 0.72f
+            val cyanRadius = minDim * 0.74f
 
-        // Orb 1: Deep Electric Blue — drifts gracefully across top-left / center-top
-        val blueCenter = Offset(
-            x = w * (0.24f + 0.14f * cos(orbitPhase)),
-            y = h * (0.18f + 0.08f * sin(orbitPhase * 1.1f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
+            // Pre-allocate radial shaders ONCE at origin; moved & scaled via pure GPU matrices each frame
+            val blueBrush = Brush.radialGradient(
                 colors = listOf(
                     AuraBlue.copy(alpha = (0.24f * intensity).coerceAtMost(0.42f)),
                     AuraBlue.copy(alpha = (0.09f * intensity).coerceAtMost(0.18f)),
                     Color.Transparent
                 ),
-                center = blueCenter,
-                radius = minDim * 0.78f * breathScale
-            ),
-            radius = minDim * 0.78f * breathScale,
-            center = blueCenter
-        )
-
-        // Orb 2: Luminous Violet — floats near upper-right / mid-screen
-        val violetCenter = Offset(
-            x = w * (0.78f + 0.12f * sin(orbitPhase + 1.2f)),
-            y = h * (0.34f + 0.12f * cos(orbitPhase * 0.85f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
+                center = Offset.Zero,
+                radius = blueRadius
+            )
+            val violetBrush = Brush.radialGradient(
                 colors = listOf(
                     AuraViolet.copy(alpha = (0.22f * intensity).coerceAtMost(0.38f)),
                     AuraViolet.copy(alpha = (0.08f * intensity).coerceAtMost(0.16f)),
                     Color.Transparent
                 ),
-                center = violetCenter,
-                radius = minDim * 0.72f * (2.02f - breathScale)
-            ),
-            radius = minDim * 0.72f * (2.02f - breathScale),
-            center = violetCenter
-        )
-
-        // Orb 3: Fluid Cyan — illuminates lower-center / input horizon
-        val cyanCenter = Offset(
-            x = w * (0.48f + 0.18f * cos(orbitPhase + 2.4f)),
-            y = h * (0.78f + 0.08f * sin(orbitPhase))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
+                center = Offset.Zero,
+                radius = violetRadius
+            )
+            val cyanBrush = Brush.radialGradient(
                 colors = listOf(
                     AuraCyan.copy(alpha = (0.22f * intensity).coerceAtMost(0.36f)),
                     AuraCyan.copy(alpha = (0.08f * intensity).coerceAtMost(0.15f)),
                     Color.Transparent
                 ),
-                center = cyanCenter,
-                radius = minDim * 0.74f * breathScale
-            ),
-            radius = minDim * 0.74f * breathScale,
-            center = cyanCenter
-        )
-    }
+                center = Offset.Zero,
+                radius = cyanRadius
+            )
+
+            onDrawBehind {
+                drawRect(color = baseColor)
+
+                val orbitPhase = orbitPhaseState.value
+                val breathScale = breathScaleState.value
+                val inverseBreath = 2.02f - breathScale
+
+                // Orb 1: Deep Electric Blue
+                withTransform({
+                    translate(
+                        left = w * (0.24f + 0.14f * cos(orbitPhase)),
+                        top = h * (0.18f + 0.08f * sin(orbitPhase * 1.1f))
+                    )
+                    scale(scaleX = breathScale, scaleY = breathScale, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = blueBrush, radius = blueRadius, center = Offset.Zero)
+                }
+
+                // Orb 2: Luminous Violet
+                withTransform({
+                    translate(
+                        left = w * (0.78f + 0.12f * sin(orbitPhase + 1.2f)),
+                        top = h * (0.34f + 0.12f * cos(orbitPhase * 0.85f))
+                    )
+                    scale(scaleX = inverseBreath, scaleY = inverseBreath, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = violetBrush, radius = violetRadius, center = Offset.Zero)
+                }
+
+                // Orb 3: Fluid Cyan
+                withTransform({
+                    translate(
+                        left = w * (0.48f + 0.18f * cos(orbitPhase + 2.4f)),
+                        top = h * (0.78f + 0.08f * sin(orbitPhase))
+                    )
+                    scale(scaleX = breathScale, scaleY = breathScale, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = cyanBrush, radius = cyanRadius, center = Offset.Zero)
+                }
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

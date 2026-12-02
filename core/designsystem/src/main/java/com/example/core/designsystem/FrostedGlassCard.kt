@@ -2,7 +2,6 @@ package com.example.core.designsystem
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -38,11 +38,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /**
- * Clean Pure-White Studio card surface engineered to harmonize seamlessly with white-background
- * product photos across all three white themes (Branco Puro, Branco + Cor, Gelo Claro).
+ * Clean Pure-White Studio card surface engineered for 60–120 FPS LazyColumn scrolling.
  *
- * Zero dark shadow plates, zero beige translucency, and crisp hairline borders with
- * smooth tactile press feedback.
+ * Uses a single container Box with GPU-deferred press scaling (only allocated when [onClick]
+ * is non-null), direct border modifier, and zero redundant `matchParentSize()` overlay boxes.
  */
 @Composable
 fun FrostedGlassCard(
@@ -55,79 +54,62 @@ fun FrostedGlassCard(
     @Suppress("UNUSED_PARAMETER") ambientBackdrop: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.985f else 1f,
-        animationSpec = LumeMotionTokens.tactilePress(),
-        label = "white_card_press_scale"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isSelected) 1.5.dp else 1.dp,
-        animationSpec = LumeMotionTokens.fastSpatial(),
-        label = "white_card_border_width"
-    )
-
     val primaryColor = MaterialTheme.colorScheme.primary
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            primaryColor.copy(alpha = 0.85f)
-        } else {
-            MaterialTheme.colorScheme.outline
-        },
-        animationSpec = LumeMotionTokens.gentleEffects(),
-        label = "white_card_border_color"
-    )
+    val outlineColor = MaterialTheme.colorScheme.outline
 
-    val selectionTintBrush = if (isSelected) {
-        Brush.linearGradient(
-            colors = listOf(
-                primaryColor.copy(alpha = 0.055f),
-                Color.Transparent
-            )
+    val borderWidth = if (isSelected) 1.5.dp else 1.dp
+    val borderColor = if (isSelected) primaryColor.copy(alpha = 0.85f) else outlineColor
+
+    val pressModifier = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val pressScaleState = animateFloatAsState(
+            targetValue = if (isPressed) 0.985f else 1f,
+            animationSpec = LumeMotionTokens.tactilePress(),
+            label = "white_card_press_scale"
         )
+        Modifier
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(shape)
+            .background(Color.White)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = primaryColor),
+                onClick = onClick
+            )
     } else {
-        null
+        Modifier
+            .clip(shape)
+            .background(Color.White)
+    }
+
+    val selectionOverlayModifier = if (isSelected) {
+        val tintBrush = remember(primaryColor) {
+            Brush.linearGradient(
+                colors = listOf(
+                    primaryColor.copy(alpha = 0.055f),
+                    Color.Transparent
+                )
+            )
+        }
+        Modifier.drawBehind {
+            drawRect(brush = tintBrush)
+        }
+    } else {
+        Modifier
     }
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .background(Color.White)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = ripple(bounded = true, color = primaryColor),
-                        onClick = onClick
-                    )
-                } else {
-                    Modifier
-                }
-            )
-    ) {
-        if (selectionTintBrush != null) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(selectionTintBrush)
-            )
-        }
-
-        // Crisp hairline border separating pure white cards cleanly on both pure white & ice white canvases
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .border(width = borderWidth, color = borderColor, shape = shape)
-        )
-
-        content()
-    }
+            .then(pressModifier)
+            .then(selectionOverlayModifier)
+            .border(width = borderWidth, color = borderColor, shape = shape),
+        content = content
+    )
 }
 
 /**
@@ -157,7 +139,7 @@ fun SpringAnimatedActionIcon(
         }
     }
 
-    val animatedScale by animateFloatAsState(
+    val animatedScaleState = animateFloatAsState(
         targetValue = pulseTarget,
         animationSpec = LumeMotionTokens.iconPopSpring(),
         label = "action_icon_spring_scale"
@@ -179,8 +161,9 @@ fun SpringAnimatedActionIcon(
                 )
         },
         modifier = modifier.graphicsLayer {
-            scaleX = animatedScale
-            scaleY = animatedScale
+            val s = animatedScaleState.value
+            scaleX = s
+            scaleY = s
         },
         label = "action_icon_morph"
     ) { active ->

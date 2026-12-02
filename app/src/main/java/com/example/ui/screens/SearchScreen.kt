@@ -456,14 +456,15 @@ fun SearchScreen(
                                 pagedCatalogOffers.itemCount == 0 && filteredCatalogOffers.isEmpty()
                             when {
                                 isLoading -> {
-                                    items(3) {
+                                    items(3, contentType = { "search_shimmer" }) {
                                         ShimmerOfferPlaceholder()
                                     }
                                 }
                                 pagedCatalogOffers.itemCount > 0 -> {
                                     items(
                                         count = pagedCatalogOffers.itemCount,
-                                        key = pagedCatalogOffers.itemKey { it.id }
+                                        key = pagedCatalogOffers.itemKey { it.id },
+                                        contentType = { "search_offer_card" }
                                     ) { idx ->
                                         val offer = pagedCatalogOffers[idx] ?: return@items
                                         StaggeredSpringReveal(index = idx) {
@@ -487,7 +488,11 @@ fun SearchScreen(
                                     }
                                 }
                                 filteredCatalogOffers.isNotEmpty() -> {
-                                    items(filteredCatalogOffers.size, key = { filteredCatalogOffers[it].id }) { idx ->
+                                    items(
+                                        count = filteredCatalogOffers.size,
+                                        key = { filteredCatalogOffers[it].id },
+                                        contentType = { "search_offer_card" }
+                                    ) { idx ->
                                         val offer = filteredCatalogOffers[idx]
                                         StaggeredSpringReveal(index = idx) {
                                             EditorialOfferCard(
@@ -584,10 +589,12 @@ fun SearchScreen(
                                 )
                             }
                             is UiState.Success -> {
-                                val liveItems = mlLiveState.data.filter { item ->
-                                    item.price >= filters.minPrice &&
-                                        item.price <= filters.maxPrice &&
-                                        item.discountPercent >= filters.minDiscount
+                                val liveItems = remember(mlLiveState.data, filters.minPrice, filters.maxPrice, filters.minDiscount) {
+                                    mlLiveState.data.filter { item ->
+                                        item.price >= filters.minPrice &&
+                                            item.price <= filters.maxPrice &&
+                                            item.discountPercent >= filters.minDiscount
+                                    }
                                 }
                                 LazyColumn(
                                     modifier = Modifier.weight(1f),
@@ -595,7 +602,7 @@ fun SearchScreen(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     if (liveItems.isEmpty()) {
-                                        item {
+                                        item(key = "ml_empty", contentType = "empty_state") {
                                             EditorialEmptyState(
                                                 icon = Icons.Filled.Search,
                                                 title = "Nenhum anúncio encontrado",
@@ -603,8 +610,14 @@ fun SearchScreen(
                                             )
                                         }
                                     } else {
-                                        itemsIndexed(liveItems, key = { _, item -> item.id }) { idx, item ->
-                                            val safeKey = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+                                        itemsIndexed(
+                                            items = liveItems,
+                                            key = { _, item -> item.id },
+                                            contentType = { _, _ -> "live_ml_card" }
+                                        ) { idx, item ->
+                                            val safeKey = remember(item.id) {
+                                                item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+                                            }
                                             StaggeredSpringReveal(index = idx) {
                                                 LiveMercadoLivreCard(
                                                     item = item,

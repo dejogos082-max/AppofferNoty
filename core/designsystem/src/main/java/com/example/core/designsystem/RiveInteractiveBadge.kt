@@ -40,11 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -142,14 +142,14 @@ fun RiveInteractiveDealBadge(
         )
     }
 
-    val pulseScale by animateFloatAsState(
+    val pulseScaleState = animateFloatAsState(
         targetValue = if (burstProgress.value < 0.45f) 1.12f else 1f,
         animationSpec = LumeMotionTokens.fastSpatial(),
         label = "riveBadgeScale"
     )
 
     val infiniteTransition = rememberInfiniteTransition(label = "riveOrbit")
-    val orbitAngle by infiniteTransition.animateFloat(
+    val orbitAngleState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -192,7 +192,11 @@ fun RiveInteractiveDealBadge(
             Box(
                 modifier = Modifier
                     .size(badgeSize)
-                    .scale(pulseScale),
+                    .graphicsLayer {
+                        val s = pulseScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 if (activeRiveBytes != null) {
@@ -241,11 +245,11 @@ fun RiveInteractiveDealBadge(
                             center = center
                         )
 
-                        // Rotating orbital arc
+                        // Rotating orbital arc (read in Draw phase — 0 recompositions/sec)
                         val arcInset = radius * 0.16f
                         drawArc(
                             color = accentColor,
-                            startAngle = orbitAngle,
+                            startAngle = orbitAngleState.value,
                             sweepAngle = if (mood == RiveDealMood.IDLE) 110f else 220f,
                             useCenter = false,
                             topLeft = Offset(arcInset, arcInset),
@@ -259,7 +263,7 @@ fun RiveInteractiveDealBadge(
                             val particleAlpha = (1f - p).coerceIn(0f, 1f)
                             val particleCount = 6
                             for (i in 0 until particleCount) {
-                                val angleRad = (i * (360.0 / particleCount) + orbitAngle * 0.25) * PI / 180.0
+                                val angleRad = (i * (360.0 / particleCount) + orbitAngleState.value * 0.25) * PI / 180.0
                                 val dist = radius * (0.48f + 0.48f * p)
                                 val px = center.x + (cos(angleRad) * dist).toFloat()
                                 val py = center.y + (sin(angleRad) * dist).toFloat()

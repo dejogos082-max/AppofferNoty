@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -116,6 +117,7 @@ fun SettingsScreen(
     onSetPublicMcpUrl: (String) -> Unit,
     onToggleLocalMcpMirror: (Boolean) -> Unit,
     onTestMcpEndpoint: (String) -> Unit,
+    onSetRealtimeBackdropBlurEnabled: (Boolean) -> Unit = {},
     onShowMessage: (String) -> Unit,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier
@@ -174,7 +176,7 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Notificações, Privacidade, MCP Livre e App Check",
+                            text = "Desempenho, Notificações, Privacidade, MCP e App Check",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -206,6 +208,68 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. DESEMPENHO & FLUIDEZ VISUAL (MODO FLUIDO GPU vs BLUR TOTAL)
+            item(key = "section_performance_visual") {
+                FrostedGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_performance_card"),
+                    shape = MaterialTheme.shapes.large,
+                    accentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsSectionHeader(
+                            icon = Icons.Filled.Speed,
+                            title = "Desempenho & Vidro Fosco",
+                            subtitle = "Alterne entre 60+ FPS no Modo Fluido GPU ou Blur Total em tempo real"
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !appPreferences.realtimeBackdropBlurEnabled,
+                                onClick = {
+                                    onSetRealtimeBackdropBlurEnabled(false)
+                                    onShowMessage("Modo Fluido GPU ativado (60+ FPS)")
+                                },
+                                label = { Text("Modo Fluido GPU (Recomendado)") },
+                                modifier = Modifier.testTag("settings_perf_fluid_chip")
+                            )
+                            FilterChip(
+                                selected = appPreferences.realtimeBackdropBlurEnabled,
+                                onClick = {
+                                    onSetRealtimeBackdropBlurEnabled(true)
+                                    onShowMessage("Blur Total em tempo real ativado na barra inferior")
+                                },
+                                label = { Text("Blur Total em Tempo Real") },
+                                modifier = Modifier.testTag("settings_perf_blur_chip")
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ) {
+                            Text(
+                                text = if (!appPreferences.realtimeBackdropBlurEnabled) {
+                                    "Modo Fluido GPU ativo: mantém o visual translúcido da barra flutuante sem regravar a tela inteira a cada frame, garantindo rolagem e animações em 60–120 FPS."
+                                } else {
+                                    "Blur Total ativo: aplica desfoque dinâmico otimizado em tempo real atrás da barra inferior (pode consumir mais GPU em aparelhos intermediários)."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1. NOTIFICAÇÕES, FREQUÊNCIA E HORÁRIO SILENCIOSO
             item(key = "section_notifications") {
                 FrostedGlassCard(
