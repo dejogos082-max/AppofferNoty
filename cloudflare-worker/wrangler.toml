@@ -17,6 +17,7 @@ R2_REGION = "auto"
 R2_LOCATION = "ENAM"
 R2_STORAGE_CLASS = "Standard"
 FIREBASE_PROJECT_ID = "appatualizacao-7216a"
+FIRESTORE_DATABASE_ID = "ai-studio-android-lumeofer-3f76e40c-6718-4c3c-9732-ff4ba7bd3d4e"
 ADMIN_EMAIL = "dejogos082@gmail.com"
 
 [observability]
