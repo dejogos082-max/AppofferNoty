@@ -9,6 +9,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ClipDrawable
+import android.view.Gravity
 import android.widget.*
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -42,7 +47,8 @@ class MainActivity : Activity() {
 
     private val bg = 0xFF0B1020.toInt()
     private val panel = 0xFF151D31.toInt()
-    private val accent = 0xFF57D6FF.toInt()
+    private val accent = 0xFF9B5CFF.toInt()
+    private val cyan = 0xFF31D9FF.toInt()
     private val white = 0xFFF2F6FF.toInt()
     private val muted = 0xFFA9B7D0.toInt()
     private val green = 0xFF69E6B1.toInt()
@@ -67,25 +73,37 @@ class MainActivity : Activity() {
 
         val scroll = ScrollView(this).apply { clipToPadding = false }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF1A1238.toInt(), 0xFF101C38.toInt(), bg)
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0xFF7654D9.toInt())
+            }
+        }
+        header.addView(TextView(this).apply {
             text = "MK  /  BUILD MONITOR"
             textSize = 12f
             letterSpacing = .16f
             setTextColor(accent)
             setPadding(0, dp(4), 0, dp(8))
         })
-        content.addView(TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = "Builds sob controle."
             textSize = 28f
             setTextColor(white)
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
-        content.addView(TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = "App Offer • versões, histórico e instalação"
             textSize = 14f
             setTextColor(muted)
-            setPadding(0, dp(6), 0, dp(16))
+            setPadding(0, dp(6), 0, dp(8))
         })
+        content.addView(header, params(bottom = 16))
         status = TextView(this).apply {
             text = "Conectando ao GitHub…"
             textSize = 14f
@@ -109,6 +127,19 @@ class MainActivity : Activity() {
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            progressDrawable = LayerDrawable(arrayOf(
+                GradientDrawable().apply {
+                    setColor(0xFF252B48.toInt())
+                    cornerRadius = dp(12).toFloat()
+                },
+                ClipDrawable(GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(accent, cyan)
+                ).apply { cornerRadius = dp(12).toFloat() }, Gravity.START, ClipDrawable.HORIZONTAL)
+            )).apply {
+                setId(0, android.R.id.background)
+                setId(1, android.R.id.progress)
+            }
         }
         retryButton = Button(this).apply {
             text = "Tentar novamente"
@@ -153,11 +184,41 @@ class MainActivity : Activity() {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        styleButtons(root)
 
         scheduleNotifications()
         askNotificationPermission()
         renderSavedApks()
         loadData()
+    }
+
+    private fun styleButtons(view: View) {
+        if (view is Button) {
+            val label = view.text.toString().lowercase(java.util.Locale.ROOT)
+            val primary = label.contains("instalar") || label.contains("baixar e guardar") || label.contains("atualizar dados")
+            val fill = if (primary) GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFF6B2BDF.toInt(), 0xFF9B35F5.toInt(), 0xFF315FEA.toInt())
+            ) else GradientDrawable().apply { setColor(panel) }
+            fill.cornerRadius = dp(18).toFloat()
+            fill.setStroke(dp(1), if (primary) 0xFFB99BFF.toInt() else 0xFF55458D.toInt())
+            val mask = GradientDrawable().apply {
+                setColor(0xFFFFFFFF.toInt())
+                cornerRadius = dp(18).toFloat()
+            }
+            view.background = RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x66B9A0FF.toInt()),
+                fill,
+                mask
+            )
+            view.setTextColor(white)
+            view.isAllCaps = false
+            view.setPadding(dp(16), dp(10), dp(16), dp(10))
+            view.elevation = dp(if (primary) 5 else 2).toFloat()
+            view.minimumHeight = dp(48)
+        } else if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) styleButtons(view.getChildAt(i))
+        }
     }
 
     private fun scheduleNotifications() {
@@ -242,9 +303,15 @@ class MainActivity : Activity() {
         })
         if (apkUrl != null) {
             val url = apkUrl
+            val tag = release.optString("tag_name")
+            val safeTag = tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val cached = File(apkFolder(), "AppOffer-" + safeTag + ".apk")
             card.addView(Button(this).apply {
-                text = "↓  Baixar e guardar"
-                setOnClickListener { downloadApk(url, release.optString("tag_name")) }
+                text = if (cached.exists() && cached.length() > 0L) "✓  Instalar versão salva" else "↓  Baixar e guardar"
+                setOnClickListener {
+                    if (cached.exists() && cached.length() > 0L) showInstallPrompt(cached)
+                    else downloadApk(url, tag)
+                }
             })
         }
         card.addView(Button(this).apply {
