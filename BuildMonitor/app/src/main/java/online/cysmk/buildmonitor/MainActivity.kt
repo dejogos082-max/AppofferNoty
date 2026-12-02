@@ -339,81 +339,82 @@ class MainActivity : Activity() {
     private fun downloadApk(url: String, tag: String) {
         lastDownloadUrl = url
         lastDownloadTag = tag
-        progressBox.visibility = View.VISIBLE
-        retryButton.visibility = View.GONE
-        cancelButton.visibility = View.VISIBLE
-        progressBar.isIndeterminate = true
-        progressLabel.text = "Iniciando download de " + tag + "…"
-        val folder = apkFolder()
-        folder.mkdirs()
         val safeTag = tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val finalFile = File(folder, "AppOffer-" + safeTag + ".apk")
-        val tempFile = File(folder, "AppOffer-" + safeTag + ".apk.part")
+        val finalFile = File(apkFolder(), "AppOffer-$safeTag.apk")
         if (finalFile.exists() && finalFile.length() > 0L) {
+            progressBox.visibility = View.VISIBLE
             progressBar.isIndeterminate = false
             progressBar.progress = 100
             progressLabel.text = "Esta versão já está guardada localmente."
+            retryButton.visibility = View.GONE
             cancelButton.visibility = View.GONE
             renderSavedApks()
             showInstallPrompt(finalFile)
             return
         }
-        activeCall?.cancel()
-        io.execute {
-            try {
-                val call = client.newCall(Request.Builder().url(url).build())
-                activeCall = call
-                call.execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("Download HTTP " + response.code)
-                    val body = response.body ?: throw IOException("Arquivo vazio")
-                    val total = body.contentLength()
-                    var downloaded = 0L
-                    val started = System.nanoTime()
-                    body.byteStream().use { input ->
-                        tempFile.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                if (call.isCanceled()) throw IOException("Download cancelado")
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
-                                downloaded += count
-                                val percent = if (total > 0) ((downloaded * 100) / total).toInt() else 0
-                                val elapsed = (System.nanoTime() - started) / 1_000_000_000.0
-                                val speed = if (elapsed > 0) downloaded / elapsed else 0.0
-                                runOnUiThread {
-                                    progressBar.isIndeterminate = total <= 0
-                                    if (total > 0) progressBar.progress = percent
-                                    progressLabel.text = if (total > 0)
-                                        percent.toString() + "%  •  " + formatBytes(downloaded) + " / " + formatBytes(total) +
-                                            "\n" + formatBytes(speed.toLong()) + "/s"
-                                    else formatBytes(downloaded) + " baixados"
-                                }
-                            }
-                        }
-                    }
+
+        val workName = ApkDownloadWorker.uniqueName(tag)
+        val request = androidx.work.OneTimeWorkRequestBuilder<ApkDownloadWorker>()
+            .setInputData(androidx.work.workDataOf(
+                ApkDownloadWorker.KEY_URL to url,
+                ApkDownloadWorker.KEY_TAG to tag
+            ))
+            .setConstraints(androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build())
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            workName, androidx.work.ExistingWorkPolicy.KEEP, request
+        )
+        progressBox.visibility = View.VISIBLE
+        progressLabel.text = "Download em segundo plano: $tag"
+        progressBar.isIndeterminate = true
+        retryButton.visibility = View.GONE
+        cancelButton.visibility = View.VISIBLE
+        cancelButton.setOnClickListener { WorkManager.getInstance(this).cancelUniqueWork(workName) }
+
+        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(workName).observe(this) { infos ->
+            val info = infos?.firstOrNull() ?: return@observe
+            when (info.state) {
+                androidx.work.WorkInfo.State.RUNNING -> {
+                    val percent = info.progress.getInt(ApkDownloadWorker.KEY_PROGRESS, 0)
+                    val downloaded = info.progress.getLong(ApkDownloadWorker.KEY_DOWNLOADED, 0L)
+                    val total = info.progress.getLong(ApkDownloadWorker.KEY_TOTAL, 0L)
+                    progressBar.isIndeterminate = total <= 0L
+                    if (total > 0L) progressBar.progress = percent
+                    progressLabel.text = if (total > 0L)
+                        "$percent%  •  ${formatBytes(downloaded)} / ${formatBytes(total)}"
+                    else "${formatBytes(downloaded)} baixados • continuando em segundo plano"
+                    cancelButton.visibility = View.VISIBLE
+                    retryButton.visibility = View.GONE
                 }
-                if (!tempFile.renameTo(finalFile)) {
-                    tempFile.copyTo(finalFile, overwrite = true)
-                    tempFile.delete()
+                androidx.work.WorkInfo.State.ENQUEUED -> {
+                    progressBar.isIndeterminate = true
+                    progressLabel.text = "Aguardando conexão ou nova tentativa…"
+                    cancelButton.visibility = View.VISIBLE
                 }
-                runOnUiThread {
+                androidx.work.WorkInfo.State.SUCCEEDED -> {
                     progressBar.isIndeterminate = false
                     progressBar.progress = 100
-                    progressLabel.text = "Download concluído  •  " + formatBytes(finalFile.length())
+                    progressLabel.text = "Download concluído • APK salvo no dispositivo"
+                    cancelButton.visibility = View.GONE
                     retryButton.visibility = View.GONE
-                    cancelButton.visibility = View.GONE
                     renderSavedApks()
-                    showInstallPrompt(finalFile)
                 }
-            } catch (e: Exception) {
-                tempFile.delete()
-                runOnUiThread {
+                androidx.work.WorkInfo.State.CANCELLED -> {
                     progressBar.isIndeterminate = false
-                    progressLabel.text = if (e.message == "Download cancelado") "Download cancelado" else "Erro no download: " + e.message
-                    retryButton.visibility = View.VISIBLE
+                    progressLabel.text = "Download cancelado"
                     cancelButton.visibility = View.GONE
+                    retryButton.visibility = View.VISIBLE
                 }
+                androidx.work.WorkInfo.State.FAILED -> {
+                    progressBar.isIndeterminate = false
+                    progressLabel.text = "Não foi possível baixar esta versão."
+                    cancelButton.visibility = View.GONE
+                    retryButton.visibility = View.VISIBLE
+                }
+                else -> Unit
             }
         }
     }
