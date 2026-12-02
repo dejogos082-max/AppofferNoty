@@ -45,7 +45,7 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         val finalFile = File(folder, "AppOffer-$safeTag.apk")
         val tempFile = File(folder, "AppOffer-$safeTag.apk.part")
         if (finalFile.exists() && finalFile.length() > 0L) {
-            showCompleted(tag, finalFile.length())
+            showCompleted(tag, finalFile.length(), finalFile.absolutePath)
             return Result.success()
         }
 
@@ -112,9 +112,11 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         } else ForegroundInfo(NOTIFICATION_ID, notification)
     }
 
-    private fun buildNotification(progress: Int, tag: String, detail: String, indeterminate: Boolean, ongoing: Boolean): Notification {
+    private fun buildNotification(progress: Int, tag: String, detail: String, indeterminate: Boolean, ongoing: Boolean, apkPath: String? = null): Notification {
+        val activityIntent = Intent(applicationContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (!apkPath.isNullOrBlank()) activityIntent.putExtra("install_apk_path", apkPath)
         val openIntent = PendingIntent.getActivity(applicationContext, 5208,
-            Intent(applicationContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            activityIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val cancelIntent = PendingIntent.getBroadcast(applicationContext, 5209,
             Intent(applicationContext, CancelApkDownloadReceiver::class.java).putExtra("work_name", uniqueName(tag)),
@@ -135,8 +137,8 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         return builder.build()
     }
 
-    private fun showCompleted(tag: String, bytes: Long) {
-        manager.notify(NOTIFICATION_ID + 1, buildNotification(100, tag, "Download concluído • ${formatBytes(bytes)}. Toque para abrir o app e instalar.", false, false))
+    private fun showCompleted(tag: String, bytes: Long, apkPath: String) {
+        manager.notify(NOTIFICATION_ID + 1, buildNotification(100, tag, "Download concluído • ${formatBytes(bytes)}. Toque para instalar ou atualizar.", false, false, apkPath))
     }
 
     private fun createChannel() {
