@@ -50,7 +50,25 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
 
         try {
-            val request = Request.Builder().url(url).build()
+            val masterKey = androidx.security.crypto.MasterKey.Builder(applicationContext)
+                .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val prefs = androidx.security.crypto.EncryptedSharedPreferences.create(
+                applicationContext,
+                "github_credentials",
+                masterKey,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            val token = prefs.getString("github_token", null)?.trim()
+            if (token.isNullOrBlank()) throw IOException("Configure o token GitHub antes de baixar APKs.")
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/octet-stream")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "MK-Build-Monitor-Android")
+                .build()
             val client = OkHttpClient.Builder().callTimeout(0, TimeUnit.MILLISECONDS).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Download HTTP ${response.code}")
