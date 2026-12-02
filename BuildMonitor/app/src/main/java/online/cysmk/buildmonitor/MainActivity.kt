@@ -19,6 +19,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.work.WorkInfo
 import androidx.core.content.FileProvider
+import androidx.core.app.NotificationCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -271,6 +272,65 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2201)
     }
 
+    private fun checkCompletedBuildNotification(runArray: org.json.JSONArray) {
+        var latest: org.json.JSONObject? = null
+        var latestId = 0L
+        for (i in 0 until runArray.length()) {
+            val run = runArray.optJSONObject(i) ?: continue
+            if (run.optString("status") != "completed") continue
+            if (run.optString("head_branch") != "main" || run.optString("event") == "pull_request") continue
+            if (!run.optString("path").endsWith("android-build.yml")) continue
+            val id = run.optLong("id", 0L)
+            if (id > latestId) {
+                latestId = id
+                latest = run
+            }
+        }
+        val run = latest ?: return
+        val prefs = getSharedPreferences("build_notification_state", MODE_PRIVATE)
+        if (!prefs.contains("last_seen_completed_run_id")) {
+            prefs.edit().putLong("last_seen_completed_run_id", latestId).apply()
+            return
+        }
+        if (latestId <= prefs.getLong("last_seen_completed_run_id", 0L)) return
+
+        val manager = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(android.app.NotificationChannel(
+                "completed_builds",
+                "Builds e versões",
+                android.app.NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Avisos quando uma build do App Offer termina." })
+        }
+        val result = run.optString("conclusion")
+        val message = when (result) {
+            "success" -> "Build concluída com sucesso. A publicação do APK pode levar mais alguns instantes."
+            "failure" -> "A build terminou com erro. Toque para abrir os logs."
+            "cancelled" -> "A build foi cancelada."
+            else -> "Build finalizada: $result"
+        }
+        val url = run.optString("html_url")
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("notification_url", url)
+        }
+        val pending = android.app.PendingIntent.getActivity(
+            this, (latestId and 0x7fffffff).toInt(), intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, "completed_builds")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Build App Offer #${run.optInt("run_number")} concluída")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        manager.notify((latestId.hashCode() and 0x7fffffff).coerceAtLeast(1), notification)
+        prefs.edit().putLong("last_seen_completed_run_id", latestId).apply()
+    }
+
     private fun sectionTitle(value: String) = TextView(this).apply {
         text = value
         textSize = 12f
@@ -299,6 +359,7 @@ class MainActivity : Activity() {
                 val runArray = org.json.JSONObject(request("https://api.github.com/repos/" + repo + "/actions/runs?per_page=15"))
                     .getJSONArray("workflow_runs")
                 runOnUiThread {
+                    checkCompletedBuildNotification(runArray)
                     status.text = releaseArray.length().toString() + " versões publicadas  •  " + runArray.length() + " builds recentes"
                     if (releaseArray.length() == 0) addMessage(releases, "Nenhuma versão publicada ainda.")
                     for (i in 0 until releaseArray.length()) addRelease(releaseArray.getJSONObject(i))
