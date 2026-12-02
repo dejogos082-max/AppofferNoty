@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feat/build-monitor-enhancements
     paths:
       - "BuildMonitor/**"
       - ".github/workflows/build-monitor.yml"
