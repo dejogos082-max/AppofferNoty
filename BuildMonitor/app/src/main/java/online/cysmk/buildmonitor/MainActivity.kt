@@ -36,7 +36,6 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var retryButton: Button
     private lateinit var cancelButton: Button
-    private lateinit var cancelButton: Button
     private var activeCall: okhttp3.Call? = null
     private var lastDownloadUrl: String? = null
     private var lastDownloadTag: String? = null
@@ -123,12 +122,6 @@ class MainActivity : Activity() {
         progressBox.addView(progressLabel)
         progressBox.addView(progressBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(12) })
         progressBox.addView(retryButton)
-        cancelButton = Button(this).apply {
-            text = "Cancelar download"
-            visibility = View.GONE
-            setOnClickListener { activeCall?.cancel() }
-        }
-        progressBox.addView(cancelButton)
         cancelButton = Button(this).apply {
             text = "Cancelar download"
             visibility = View.GONE
@@ -364,7 +357,6 @@ class MainActivity : Activity() {
                     progressBar.isIndeterminate = false
                     progressLabel.text = if (e.message == "Download cancelado") "Download cancelado" else "Erro no download: " + e.message
                     retryButton.visibility = View.VISIBLE
-                    cancelButton.visibility = View.GONE
                     cancelButton.visibility = View.GONE
                 }
             }
