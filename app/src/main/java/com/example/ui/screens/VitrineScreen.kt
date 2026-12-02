@@ -81,16 +81,14 @@ import com.example.data.model.ProductAlert
 import com.example.data.model.PromoCampaign
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
-import com.example.ui.components.DiscountStamp
 import com.example.ui.components.EditorialEmptyState
+import com.example.ui.components.FrontMkCompactCategoryCard
+import com.example.ui.components.FrontMkCompactHighlightCard
 import com.example.ui.components.FrontMkFlashHeroCarousel
 import com.example.ui.components.MercadoLivreOfferWidgetCard
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
-import com.example.ui.components.PlatformBadge
 import com.example.ui.components.ShimmerOfferWidgetPlaceholder
-import com.example.ui.components.categoryIconFor
-import com.example.ui.components.platformAccentColor
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
@@ -403,66 +401,37 @@ fun VitrineScreen(
                                 }
 
                                 LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.testTag("interest_category_chips")
                                 ) {
-                                    items(availableCategories, key = { it.name }) { category ->
+                                    items(
+                                        items = availableCategories,
+                                        key = { it.name },
+                                        contentType = { "compact_category_card" }
+                                    ) { category ->
                                         val selected = selectedInterestCategories.contains(category.name)
-                                        FilterChip(
+                                        FrontMkCompactCategoryCard(
+                                            category = category,
                                             selected = selected,
-                                            onClick = { onToggleInterestCategory(category.name) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = categoryIconFor(category.iconKey, category.name),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            },
-                                            label = { Text(category.name, style = MaterialTheme.typography.labelMedium) }
+                                            onClick = { onToggleInterestCategory(category.name) }
                                         )
                                     }
                                 }
 
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(personalizedOffers, key = { "rec_${it.id}" }) { offer ->
-                                        FrostedGlassCard(
-                                            modifier = Modifier.width(232.dp),
-                                            shape = MaterialTheme.shapes.medium,
-                                            accentColor = platformAccentColor(offer.platformEnum()),
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(
+                                        items = personalizedOffers,
+                                        key = { "rec_${it.id}" },
+                                        contentType = { "compact_highlight_card" }
+                                    ) { offer ->
+                                        FrontMkCompactHighlightCard(
+                                            offer = offer,
+                                            isFlashStyle = offer.flashDeal,
                                             isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                             }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    PlatformBadge(platform = offer.platformEnum())
-                                                    if (offer.discountPercent > 0) {
-                                                        DiscountStamp(discountPercent = offer.discountPercent, isFlash = offer.flashDeal)
-                                                    }
-                                                }
-                                                Text(
-                                                    text = offer.title,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = Formatters.formatBrl(offer.promoPrice),
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        fontFamily = OutfitFontFamily
-                                                    ).tabularNumbers(),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -554,48 +523,20 @@ fun VitrineScreen(
                                         style = MaterialTheme.typography.headlineMedium
                                     )
                                 }
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     items(
                                         items = flashOffers,
                                         key = { "flash_${it.id}" },
                                         contentType = { "flash_card" }
                                     ) { offer ->
-                                        FrostedGlassCard(
-                                            modifier = Modifier.width(220.dp),
-                                            shape = MaterialTheme.shapes.medium,
-                                            accentColor = platformAccentColor(offer.platformEnum()),
+                                        FrontMkCompactHighlightCard(
+                                            offer = offer,
+                                            isFlashStyle = true,
                                             isSelected = selectedOfferId == offer.id,
                                             onClick = {
                                                 navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
                                             }
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    PlatformBadge(platform = offer.platformEnum())
-                                                    DiscountStamp(discountPercent = offer.discountPercent, isFlash = true)
-                                                }
-                                                Text(
-                                                    text = offer.title,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = Formatters.formatBrl(offer.promoPrice),
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        fontFamily = OutfitFontFamily
-                                                    ).tabularNumbers(),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
                             }

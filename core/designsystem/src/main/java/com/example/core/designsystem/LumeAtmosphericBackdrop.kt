@@ -20,7 +20,8 @@ import androidx.compose.ui.graphics.Color
 enum class AtmosphericPosture {
     PURE_WHITE_MINIMAL,
     PURE_WHITE_ACCENT,
-    ICE_WHITE_ELEVATED
+    ICE_WHITE_ELEVATED,
+    MIDNIGHT_DARK
 }
 
 /**
@@ -77,6 +78,17 @@ fun defaultWarmAtmosphericPalette(posture: AtmosphericPosture): AtmosphericPalet
             secondaryHaloCore = Color(0xFFFFFFFF).copy(alpha = 0.55f),
             secondaryHaloMid = Color(0xFFFFFFFF).copy(alpha = 0.18f),
             bottomMistCore = Color(0xFFE6ECF5).copy(alpha = 0.35f)
+        )
+
+        AtmosphericPosture.MIDNIGHT_DARK -> AtmosphericPalette(
+            baseTop = Color(0xFF101420),
+            baseMid = Color(0xFF0E111A),
+            baseBottom = Color(0xFF0A0D15),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.14f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.04f),
+            secondaryHaloCore = Color(0xFF3B4D82).copy(alpha = 0.16f),
+            secondaryHaloMid = Color(0xFF283459).copy(alpha = 0.04f),
+            bottomMistCore = Color(0xFF1A2238).copy(alpha = 0.28f)
         )
     }
 }

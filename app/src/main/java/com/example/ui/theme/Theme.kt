@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -12,27 +13,37 @@ import com.example.core.designsystem.AtmosphericPalette
 import com.example.core.designsystem.AtmosphericPosture
 
 /**
- * Three exclusive white-first theme finishes engineered to match white-background product photos.
+ * Curated studio theme finishes: clean light modes (default) + Midnight Obsidian dark mode.
  */
 enum class LumeThemeMode(
     val label: String,
     val subtitle: String,
-    val supportsAccentCustomization: Boolean
+    val supportsAccentCustomization: Boolean,
+    val isDark: Boolean = false
 ) {
     PURE_WHITE_MINIMAL(
         label = "Branco Puro",
         subtitle = "Fundo branco puro com cards brancos e borda fina",
-        supportsAccentCustomization = false
+        supportsAccentCustomization = false,
+        isDark = false
     ),
     PURE_WHITE_ACCENT(
         label = "Branco + Cor",
         subtitle = "Fundo branco puro com seletor de cor de destaque",
-        supportsAccentCustomization = true
+        supportsAccentCustomization = true,
+        isDark = false
     ),
     ICE_WHITE_ELEVATED(
         label = "Gelo Claro",
         subtitle = "Fundo gelo suave destacando os cards brancos",
-        supportsAccentCustomization = true
+        supportsAccentCustomization = true,
+        isDark = false
+    ),
+    MIDNIGHT_DARK(
+        label = "Escuro Profundo",
+        subtitle = "Fundo meia-noite escuro com cards elevados e alto contraste",
+        supportsAccentCustomization = true,
+        isDark = true
     );
 
     companion object {
@@ -84,6 +95,49 @@ private fun accentTokens(accent: LumeAccentPreset): Triple<Color, Color, Color> 
     LumeAccentPreset.GOLD -> Triple(GoldLight, Color.White, GoldContainerLight)
 }
 
+private fun darkAccentTokens(accent: LumeAccentPreset): Triple<Color, Color, Color> = when (accent) {
+    LumeAccentPreset.CORAL -> Triple(Color(0xFFFF6B57), Color.White, Color(0xFF3A1D1B))
+    LumeAccentPreset.TERRACOTTA -> Triple(Color(0xFFE67E51), Color.White, Color(0xFF362218))
+    LumeAccentPreset.CRIMSON -> Triple(Color(0xFFF43F5E), Color.White, Color(0xFF3B1824))
+    LumeAccentPreset.WHITE -> Triple(MidnightIndigoPrimary, Color.White, MidnightIndigoContainer)
+    LumeAccentPreset.EMERALD -> Triple(MidnightEmerald, Color(0xFF042216), MidnightEmeraldContainer)
+    LumeAccentPreset.SAPPHIRE -> Triple(MidnightIndigoPrimary, Color.White, MidnightIndigoContainer)
+    LumeAccentPreset.VIOLET -> Triple(Color(0xFF8B7AFF), Color.White, Color(0xFF282147))
+    LumeAccentPreset.GOLD -> Triple(MidnightAmber, Color(0xFF1F1606), MidnightAmberContainer)
+}
+
+private fun midnightDarkColorScheme(accent: LumeAccentPreset): ColorScheme {
+    val (primary, onPrimary, primaryContainer) = darkAccentTokens(accent)
+    return darkColorScheme(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = MidnightInkPrimary,
+        secondary = MidnightEmerald,
+        onSecondary = Color(0xFF052417),
+        secondaryContainer = MidnightEmeraldContainer,
+        onSecondaryContainer = MidnightEmeraldOnContainer,
+        tertiary = MidnightAmber,
+        onTertiary = Color(0xFF1F1605),
+        tertiaryContainer = MidnightAmberContainer,
+        onTertiaryContainer = MidnightAmberOnContainer,
+        background = MidnightCanvas,
+        onBackground = MidnightInkPrimary,
+        surface = MidnightSurface,
+        onSurface = MidnightInkPrimary,
+        surfaceVariant = MidnightSurfaceVariant,
+        onSurfaceVariant = MidnightInkSecondary,
+        surfaceContainerLowest = Color(0xFF0B0E16),
+        surfaceContainerLow = MidnightSurfaceLow,
+        surfaceContainer = MidnightSurface,
+        surfaceContainerHigh = MidnightSurfaceHigh,
+        outline = MidnightBorder,
+        outlineVariant = MidnightBorderSubtle,
+        error = Color(0xFFF87171),
+        onError = Color(0xFF3B0B0B)
+    )
+}
+
 private fun whiteStudioColorScheme(
     themeMode: LumeThemeMode,
     accent: LumeAccentPreset
@@ -127,13 +181,17 @@ private fun whiteStudioColorScheme(
 }
 
 /**
- * Resolves the crisp white-studio [AtmosphericPalette] for the active white theme and accent.
+ * Resolves the calibrated [AtmosphericPalette] for the active light or Midnight Dark posture.
  */
 fun resolveAtmosphericPalette(
     accent: LumeAccentPreset,
     posture: AtmosphericPosture
 ): AtmosphericPalette {
-    val (accentPrimary, _, _) = accentTokens(accent)
+    val (accentPrimary, _, _) = if (posture == AtmosphericPosture.MIDNIGHT_DARK) {
+        darkAccentTokens(accent)
+    } else {
+        accentTokens(accent)
+    }
     return when (posture) {
         AtmosphericPosture.PURE_WHITE_MINIMAL -> AtmosphericPalette(
             baseTop = PureWhiteCanvas,
@@ -167,6 +225,17 @@ fun resolveAtmosphericPalette(
             secondaryHaloMid = Color.White.copy(alpha = 0.22f),
             bottomMistCore = Color(0xFFE7EDF6).copy(alpha = 0.42f)
         )
+
+        AtmosphericPosture.MIDNIGHT_DARK -> AtmosphericPalette(
+            baseTop = Color(0xFF111524),
+            baseMid = MidnightCanvas,
+            baseBottom = Color(0xFF0A0D15),
+            primaryHaloCore = accentPrimary.copy(alpha = 0.14f),
+            primaryHaloMid = accentPrimary.copy(alpha = 0.035f),
+            secondaryHaloCore = Color(0xFF3E4A7A).copy(alpha = 0.16f),
+            secondaryHaloMid = Color(0xFF283254).copy(alpha = 0.04f),
+            bottomMistCore = Color(0xFF1A223A).copy(alpha = 0.30f)
+        )
     }
 }
 
@@ -175,6 +244,7 @@ fun resolveAtmosphericPosture(themeMode: LumeThemeMode): AtmosphericPosture = wh
     LumeThemeMode.PURE_WHITE_MINIMAL -> AtmosphericPosture.PURE_WHITE_MINIMAL
     LumeThemeMode.PURE_WHITE_ACCENT -> AtmosphericPosture.PURE_WHITE_ACCENT
     LumeThemeMode.ICE_WHITE_ELEVATED -> AtmosphericPosture.ICE_WHITE_ELEVATED
+    LumeThemeMode.MIDNIGHT_DARK -> AtmosphericPosture.MIDNIGHT_DARK
 }
 
 @Composable
@@ -183,10 +253,14 @@ fun LumeOfertasTheme(
     accentPreset: LumeAccentPreset = LumeAccentPreset.CORAL,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = whiteStudioColorScheme(
-        themeMode = themeMode,
-        accent = accentPreset
-    )
+    val colorScheme = if (themeMode.isDark) {
+        midnightDarkColorScheme(accent = accentPreset)
+    } else {
+        whiteStudioColorScheme(
+            themeMode = themeMode,
+            accent = accentPreset
+        )
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,

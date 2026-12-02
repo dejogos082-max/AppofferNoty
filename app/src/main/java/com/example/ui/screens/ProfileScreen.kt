@@ -342,7 +342,7 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Tema Branco", style = MaterialTheme.typography.titleMedium)
+                        Text("Tema & Aparência", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = appPreferences.themeMode.subtitle,
                             style = MaterialTheme.typography.bodySmall,
@@ -368,7 +368,11 @@ fun ProfileScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Cor de destaque", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Personaliza botões, abas e detalhes mantendo o fundo branco limpo",
+                                text = if (appPreferences.themeMode.isDark) {
+                                    "Personaliza botões, abas e detalhes sobre o tema escuro profundo"
+                                } else {
+                                    "Personaliza botões, abas e detalhes mantendo o fundo claro limpo"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -5,9 +5,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,43 +25,63 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -66,26 +89,35 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.example.core.designsystem.FrostedGlassCard
+import androidx.compose.ui.unit.sp
 import com.example.core.designsystem.LumeLottieEmptyBadge
 import com.example.core.designsystem.LumeLottieSuccessStamp
 import com.example.core.designsystem.LumeMotionTokens
-import com.example.core.designsystem.OfferDealHeatCanvas
 import com.example.core.designsystem.PriceHistoryInteractiveChart
-import com.example.core.designsystem.RiveInteractiveDealBadge
 import com.example.core.designsystem.RollingNumericText
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
-import com.example.core.model.RiveDealMood
 import com.example.data.model.AffiliateOffer
+import com.example.ui.theme.EmeraldContainerLight
+import com.example.ui.theme.EmeraldConversion
 import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.MidnightEmerald
+import com.example.ui.theme.MidnightEmeraldContainer
+import com.example.ui.theme.MidnightEmeraldOnContainer
+import com.example.ui.theme.MidnightHeroSpotlightBottom
+import com.example.ui.theme.MidnightHeroSpotlightMid
+import com.example.ui.theme.MidnightHeroSpotlightTop
+import com.example.ui.theme.MonochromeLight
 import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.PureWhiteSurface
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
+import com.example.util.FrontMkProductVideoParser
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -96,7 +128,7 @@ fun OfferDetailPane(
     isInCart: Boolean,
     hasAlert: Boolean,
     hotDealMinDiscount: Int,
-    riveBadgeUrl: String,
+    @Suppress("UNUSED_PARAMETER") riveBadgeUrl: String,
     showBackButton: Boolean,
     onBack: () -> Unit,
     onOpenAffiliate: () -> Unit,
@@ -118,7 +150,10 @@ fun OfferDetailPane(
     onShareOffer: (() -> Unit)? = null
 ) {
     val clipboard = LocalClipboardManager.current
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.25f
     var couponCopied by remember(offer.id) { mutableStateOf(false) }
+    var showThermometerInfo by remember(offer.id) { mutableStateOf(false) }
+    var expandPriceContext by remember(offer.id) { mutableStateOf(false) }
 
     LaunchedEffect(couponCopied) {
         if (couponCopied) {
@@ -127,189 +162,147 @@ fun OfferDetailPane(
         }
     }
 
-    val mood = when {
-        isInCart -> RiveDealMood.CART_ADDED
-        hasAlert -> RiveDealMood.ALERT_ACTIVE
-        isFavorite -> RiveDealMood.SAVED
-        offer.flashDeal || offer.discountPercent >= hotDealMinDiscount -> RiveDealMood.FLASH_HOT
-        else -> RiveDealMood.IDLE
+    val hasProductVideo = remember(offer.videoUrl) {
+        FrontMkProductVideoParser.isValidVideoLink(offer.videoUrl)
     }
-
     val savings = (offer.originalPrice - offer.promoPrice).coerceAtLeast(0.0)
+    val emeraldPriceColor = if (isDarkTheme) MidnightEmerald else EmeraldConversion
+    val emeraldPillBg = if (isDarkTheme) MidnightEmeraldContainer else EmeraldContainerLight
+    val emeraldPillText = if (isDarkTheme) MidnightEmeraldOnContainer else Color(0xFF065F46)
+    val primaryCtaColor = if (!isDarkTheme && MaterialTheme.colorScheme.primary == MonochromeLight) {
+        Color(0xFF0A58EB)
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("offer_detail_pane"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("offer_detail_pane")
     ) {
-        // Header row with optional Back button + interactive Rive badge
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Scrollable Product Content
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (showBackButton) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("detail_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Voltar para a lista"
-                        )
-                    }
-                }
-                Text(
-                    text = offer.category.ifBlank { "Oferta" },
-                    style = MaterialTheme.typography.titleLarge
-                )
-            }
+            // 1. Top Full-Bleed Hero Gallery (Photo ⇄ Advanced Video Player)
+            FrontMkDetailMediaGallery(
+                offer = offer,
+                hasProductVideo = hasProductVideo,
+                isDarkTheme = isDarkTheme,
+                hotDealMinDiscount = hotDealMinDiscount,
+                showBackButton = showBackButton,
+                isFavorite = isFavorite,
+                onBack = onBack,
+                onShareOffer = onShareOffer,
+                onToggleFavorite = onToggleFavorite
+            )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (onShareOffer != null) {
-                    IconButton(
-                        onClick = onShareOffer,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("detail_share_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "Compartilhar oferta via link",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                RiveInteractiveDealBadge(
-                    mood = mood,
-                    remoteRiveUrl = riveBadgeUrl,
-                    badgeSize = 36.dp,
-                    showPillLabel = true
-                )
-            }
-        }
-
-        // Visual Spotlight Card (Frosted Glass)
-        FrostedGlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            accentColor = platformAccentColor(offer.platformEnum())
-        ) {
+            // Main Padded Content Body
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(Color.White)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                ) {
-                    SmartOfferImage(
-                        imageUrl = offer.imageUrl,
-                        affiliateUrl = offer.affiliateUrl,
-                        contentDescription = offer.title,
-                        contentScale = ContentScale.Fit,
-                        fallbackIconSize = 48.dp,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(8.dp)
+                // 2. Title, Description, Emerald Price & Savings
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = offer.title,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 28.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PlatformBadge(platform = offer.platformEnum())
-                        if (offer.discountPercent > 0) {
-                            DiscountStamp(
-                                discountPercent = offer.discountPercent,
-                                isFlash = offer.flashDeal || offer.discountPercent >= hotDealMinDiscount
-                            )
-                        }
+                    if (offer.description.isNotBlank()) {
+                        Text(
+                            text = offer.description,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                }
 
-                Text(
-                    text = offer.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                    Spacer(Modifier.height(4.dp))
 
-                // Price + Rolling numeric savings
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (offer.originalPrice > offer.promoPrice) {
-                            Text(
-                                text = Formatters.formatBrl(offer.originalPrice),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    textDecoration = TextDecoration.LineThrough
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    if (offer.originalPrice > offer.promoPrice) {
+                        Text(
+                            text = Formatters.formatBrl(offer.originalPrice),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                textDecoration = TextDecoration.LineThrough
+                            ).tabularNumbers(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         RollingNumericText(
                             text = Formatters.formatBrl(offer.promoPrice),
-                            style = MaterialTheme.typography.displayMedium.copy(
+                            style = MaterialTheme.typography.displaySmall.copy(
                                 fontFamily = OutfitFontFamily,
+                                fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold
                             ).tabularNumbers(),
-                            color = MaterialTheme.colorScheme.primary
+                            color = emeraldPriceColor
                         )
+                        if (offer.discountPercent > 0L) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isDarkTheme) Color(0xFF134E2E) else EmeraldConversion,
+                                border = if (isDarkTheme) BorderStroke(1.dp, MidnightEmerald.copy(alpha = 0.55f)) else null
+                            ) {
+                                Text(
+                                    text = "-${offer.discountPercent}%",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ).tabularNumbers(),
+                                    color = if (isDarkTheme) MidnightEmeraldOnContainer else Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
 
                     if (savings > 0.0) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            color = emeraldPillBg,
+                            modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            Text(
-                                text = "Economize ${Formatters.formatBrl(savings)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocalOffer,
+                                    contentDescription = null,
+                                    tint = emeraldPriceColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Você economiza ${Formatters.formatBrl(savings)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ).tabularNumbers(),
+                                    color = emeraldPillText
+                                )
+                            }
                         }
                     }
                 }
 
-                // Deal Heat & Urgency Canvas Meter
-                OfferDealHeatCanvas(
-                    discountPercent = offer.discountPercent.toInt(),
-                    stockCount = offer.stockCount,
-                    isFlashDeal = offer.flashDeal,
-                    hotThreshold = hotDealMinDiscount
-                )
-
-                if (offer.description.isNotBlank()) {
-                    Text(
-                        text = offer.description,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Coupon interactive pill with Lottie success stamp
+                // Interactive Coupon Card (preserved when couponCode exists)
                 if (offer.couponCode.isNotBlank()) {
                     Surface(
                         onClick = {
@@ -319,8 +312,8 @@ fun OfferDetailPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("copy_coupon_button"),
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkTheme) 0.72f else 0.9f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                     ) {
                         Row(
@@ -330,13 +323,13 @@ fun OfferDetailPane(
                         ) {
                             Column {
                                 Text(
-                                    text = "CUPOM",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "CUPOM ATIVO",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = offer.couponCode,
-                                    style = MaterialTheme.typography.titleLarge.copy(
+                                    style = MaterialTheme.typography.titleMedium.copy(
                                         fontFamily = InterFontFamily,
                                         fontWeight = FontWeight.Bold
                                     ).tabularNumbers(),
@@ -352,13 +345,14 @@ fun OfferDetailPane(
                                     enter = scaleIn(LumeMotionTokens.fastSpatial()) + fadeIn(),
                                     exit = fadeOut()
                                 ) {
-                                    LumeLottieSuccessStamp(size = 32.dp)
+                                    LumeLottieSuccessStamp(size = 28.dp)
                                 }
                                 if (!couponCopied) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = "Copiar cupom",
-                                        tint = MaterialTheme.colorScheme.primary
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 Text(
@@ -371,297 +365,888 @@ fun OfferDetailPane(
                     }
                 }
 
-                // Stock & Telemetry metadata row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // 3. Termômetro da Oferta Card (Gradient Gauge + 3-Column Metrics Strip)
+                FrontMkOfferThermometerCard(
+                    offer = offer,
+                    hotDealMinDiscount = hotDealMinDiscount,
+                    isAllTimeLow = priceStats.isAllTimeLow,
+                    isDarkTheme = isDarkTheme,
+                    showInfoTip = showThermometerInfo,
+                    onToggleInfo = { showThermometerInfo = !showThermometerInfo }
+                )
+
+                // 4. Histórico de Preços Card (Menor / Média / Maior + Chart)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("price_comparator_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = if (isDarkTheme) 2.dp else 0.dp,
+                    shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Inventory2,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Histórico de Preços",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expandPriceContext = !expandPriceContext }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .testTag("price_history_see_more")
+                            ) {
+                                Text(
+                                    text = if (expandPriceContext) "Ver menos" else "Ver mais",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isDarkTheme) Color(0xFF9BA6BF) else primaryCtaColor
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = if (isDarkTheme) Color(0xFF9BA6BF) else primaryCtaColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        // Min (Highlighted Emerald) / Average / Max KPI Strip
+                        val effectiveMin = if (priceStats.minPrice > 0.0) priceStats.minPrice else offer.promoPrice
+                        val effectiveAvg = if (priceStats.avgPrice > 0.0) priceStats.avgPrice else offer.promoPrice
+                        val effectiveMax = if (priceStats.maxPrice > 0.0) priceStats.maxPrice else maxOf(offer.originalPrice, offer.promoPrice)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PriceStatPill(
+                                label = "Menor",
+                                value = Formatters.formatBrl(effectiveMin),
+                                highlighted = true,
+                                isDarkTheme = isDarkTheme,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = if (offer.stockCount > 0) "${offer.stockCount} em estoque" else "Esgotado",
-                                style = MaterialTheme.typography.labelMedium
+                            PriceStatPill(
+                                label = "Média",
+                                value = Formatters.formatBrl(effectiveAvg),
+                                highlighted = false,
+                                isDarkTheme = isDarkTheme,
+                                modifier = Modifier.weight(1f)
+                            )
+                            PriceStatPill(
+                                label = "Maior",
+                                value = Formatters.formatBrl(effectiveMax),
+                                highlighted = false,
+                                isDarkTheme = isDarkTheme,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                    }
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = "${offer.clickCount} cliques • ${offer.conversionCount} pedidos",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(10.dp)
+
+                        AnimatedVisibility(
+                            visible = expandPriceContext || marketContext?.hasAnyVisibleContext == true,
+                            enter = expandVertically(LumeMotionTokens.defaultSpatial()) + fadeIn(LumeMotionTokens.gentleEffects()),
+                            exit = shrinkVertically() + fadeOut(LumeMotionTokens.gentleEffects())
+                        ) {
+                            val ctx = marketContext
+                            val ptBr = remember { Locale.forLanguageTag("pt-BR") }
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("market_context_pills"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (ctx != null) {
+                                    val lowestAcross = ctx.lowestAcrossStores
+                                    if (lowestAcross != null && lowestAcross > 0.0) {
+                                        val label = if (ctx.storeCount > 1) {
+                                            "Menor em ${ctx.storeCount} lojas: ${Formatters.formatBrl(lowestAcross)}"
+                                        } else {
+                                            "Menor preço conferido: ${Formatters.formatBrl(lowestAcross)}"
+                                        }
+                                        CompactContextChip(text = label, isPositive = true)
+                                    } else if (ctx.storeCount > 1) {
+                                        CompactContextChip(text = "${ctx.storeCount} lojas acompanhadas", isPositive = false)
+                                    }
+
+                                    ctx.categoryVariation30dPercent?.let { variation ->
+                                        val formatted = String.format(ptBr, "%+.1f%%", variation)
+                                        CompactContextChip(
+                                            text = "Categoria 30d: $formatted",
+                                            isPositive = variation < 0.0
+                                        )
+                                    }
+
+                                    val compLabel = ctx.componentLabel
+                                    val compIndex = ctx.componentIndexBase100
+                                    if (compLabel != null && compIndex != null) {
+                                        val indexFmt = String.format(ptBr, "%.1f", compIndex)
+                                        CompactContextChip(
+                                            text = "Índice $compLabel: $indexFmt",
+                                            isPositive = compIndex < 100.0
+                                        )
+                                    }
+                                    if (!ctx.checkedDateLabel.isNullOrBlank()) {
+                                        CompactContextChip(
+                                            text = "Conferido ${ctx.checkedDateLabel}",
+                                            isPositive = false
+                                        )
+                                    }
+                                } else if (expandPriceContext) {
+                                    CompactContextChip(
+                                        text = if (priceStats.isAllTimeLow) "Menor preço já registrado" else "Acompanhamento contínuo ativo",
+                                        isPositive = priceStats.isAllTimeLow
+                                    )
+                                }
+                            }
+                        }
+
+                        PriceHistoryInteractiveChart(
+                            points = priceHistory,
+                            stats = priceStats
                         )
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
             }
         }
 
-        // Price Comparator & Historical Price Evolution Card (Frosted Glass)
-        FrostedGlassCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("price_comparator_card"),
-            shape = MaterialTheme.shapes.large,
-            accentColor = MaterialTheme.colorScheme.primary
+        // 5. Sticky Bottom Action Dock (Primary Pill CTA + 3 Secondary Pills matching screenshots)
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            shadowElevation = if (isDarkTheme) 0.dp else 8.dp,
+            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Button(
+                    onClick = onOpenAffiliate,
+                    enabled = offer.stockCount > 0,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("detail_open_offer_button"),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primaryCtaColor,
+                        contentColor = Color.White
+                    )
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ShowChart,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Histórico de preços",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    val checkedLabel = marketContext?.checkedDateLabel
-                    if (!checkedLabel.isNullOrBlank()) {
-                        Text(
-                            text = "Conferido $checkedLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Ir para ${offer.platformEnum().displayName}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
 
-                // Min / Average / Max KPI strip
-                val effectiveMin = if (priceStats.minPrice > 0.0) priceStats.minPrice else offer.promoPrice
-                val effectiveAvg = if (priceStats.avgPrice > 0.0) priceStats.avgPrice else offer.promoPrice
-                val effectiveMax = if (priceStats.maxPrice > 0.0) priceStats.maxPrice else maxOf(offer.originalPrice, offer.promoPrice)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PriceStatPill(
-                        label = "Menor",
-                        value = Formatters.formatBrl(effectiveMin),
-                        highlighted = true,
-                        modifier = Modifier.weight(1f)
+                    DetailCompactPillButton(
+                        icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                        label = if (isInCart) "No Carrinho" else "Carrinho",
+                        active = isInCart,
+                        enabled = offer.stockCount > 0,
+                        onClick = onAddToCart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("detail_add_cart_button")
                     )
-                    PriceStatPill(
-                        label = "Média",
-                        value = Formatters.formatBrl(effectiveAvg),
-                        highlighted = false,
-                        modifier = Modifier.weight(1f)
+
+                    val alertLabel = when {
+                        hasAlert && activeTargetPrice != null && activeTargetPrice > 0.0 -> "Alvo Ativo"
+                        hasAlert -> "Alerta ON"
+                        else -> "Alertar Preço"
+                    }
+                    DetailCompactPillButton(
+                        icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                        label = alertLabel,
+                        active = hasAlert,
+                        enabled = true,
+                        onClick = onToggleAlert,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .testTag("detail_alert_button")
                     )
-                    PriceStatPill(
-                        label = "Maior",
-                        value = Formatters.formatBrl(effectiveMax),
-                        highlighted = false,
-                        modifier = Modifier.weight(1f)
+
+                    DetailCompactPillButton(
+                        icon = Icons.Filled.ShoppingBag,
+                        label = "Registrar Pedido",
+                        active = false,
+                        enabled = true,
+                        onClick = onRegisterOrder,
+                        modifier = Modifier
+                            .weight(1.22f)
+                            .testTag("detail_register_order_button")
                     )
                 }
+            }
+        }
+    }
+}
 
-                // Subtle, unbranded complementary context strip (stores, 30d category trend, hardware index)
-                AnimatedVisibility(
-                    visible = marketContext?.hasAnyVisibleContext == true,
-                    enter = expandVertically(LumeMotionTokens.defaultSpatial()) + fadeIn(LumeMotionTokens.gentleEffects()),
-                    exit = fadeOut(LumeMotionTokens.gentleEffects())
-                ) {
-                    val ctx = marketContext ?: return@AnimatedVisibility
-                    val ptBr = remember { Locale.forLanguageTag("pt-BR") }
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("market_context_pills"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val lowestAcross = ctx.lowestAcrossStores
-                        if (lowestAcross != null && lowestAcross > 0.0) {
-                            val label = if (ctx.storeCount > 1) {
-                                "Menor em ${ctx.storeCount} lojas: ${Formatters.formatBrl(lowestAcross)}"
-                            } else {
-                                "Menor preço conferido: ${Formatters.formatBrl(lowestAcross)}"
-                            }
-                            CompactContextChip(text = label, isPositive = true)
-                        } else if (ctx.storeCount > 1) {
-                            CompactContextChip(text = "${ctx.storeCount} lojas acompanhadas", isPositive = false)
-                        }
+@Composable
+private fun FrontMkDetailMediaGallery(
+    offer: AffiliateOffer,
+    hasProductVideo: Boolean,
+    isDarkTheme: Boolean,
+    hotDealMinDiscount: Int,
+    showBackButton: Boolean,
+    isFavorite: Boolean,
+    onBack: () -> Unit,
+    onShareOffer: (() -> Unit)?,
+    onToggleFavorite: () -> Unit
+) {
+    val pageCount = if (hasProductVideo) 2 else 1
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
+    val coroutineScope = rememberCoroutineScope()
 
-                        ctx.categoryVariation30dPercent?.let { variation ->
-                            val formatted = String.format(ptBr, "%+.1f%%", variation)
-                            CompactContextChip(
-                                text = "Categoria 30d: $formatted",
-                                isPositive = variation < 0.0
-                            )
-                        }
+    val isFlashBadge = offer.flashDeal || offer.discountPercent >= hotDealMinDiscount
 
-                        val compLabel = ctx.componentLabel
-                        val compIndex = ctx.componentIndexBase100
-                        if (compLabel != null && compIndex != null) {
-                            val indexFmt = String.format(ptBr, "%.1f", compIndex)
-                            CompactContextChip(
-                                text = "Índice $compLabel: $indexFmt",
-                                isPositive = compIndex < 100.0
-                            )
-                        }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(312.dp)
+            .drawWithCache {
+                val darkHeroBg = Brush.radialGradient(
+                    colors = listOf(
+                        MidnightHeroSpotlightMid,
+                        MidnightHeroSpotlightTop,
+                        MidnightHeroSpotlightBottom
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.42f),
+                    radius = size.maxDimension * 0.78f
+                )
+                onDrawBehind {
+                    if (isDarkTheme) {
+                        drawRect(brush = darkHeroBg)
+                    } else {
+                        drawRect(color = PureWhiteSurface)
                     }
                 }
-
-                PriceHistoryInteractiveChart(
-                    points = priceHistory,
-                    stats = priceStats
+            }
+            .testTag("detail_media_gallery")
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            if (page == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 36.dp, vertical = 34.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SmartOfferImage(
+                        imageUrl = offer.imageUrl,
+                        affiliateUrl = offer.affiliateUrl,
+                        contentDescription = offer.title,
+                        contentScale = ContentScale.Fit,
+                        fallbackIconSize = 54.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                FrontMkAdvancedVideoPlayer(
+                    videoUrl = offer.videoUrl,
+                    productTitle = offer.title,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
 
-        // Primary Expressive Pill CTA
-        Button(
-            onClick = onOpenAffiliate,
-            enabled = offer.stockCount > 0,
+        // Floating Circular Top Navigation & Action Buttons (Back | Share + Favorite)
+        val floatingBtnBg = if (isDarkTheme) Color(0x99121622) else PureWhiteSurface.copy(alpha = 0.94f)
+        val floatingBtnBorder = if (isDarkTheme) Color(0x38FFFFFF) else Color(0xFFE4E8F0)
+        val floatingIconTint = if (isDarkTheme) Color.White else Color(0xFF14161A)
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .testTag("detail_open_offer_button"),
-            shape = RoundedCornerShape(999.dp)
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            if (showBackButton) {
+                FloatingCircularActionIcon(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Voltar para a lista",
+                    bg = floatingBtnBg,
+                    border = floatingBtnBorder,
+                    tint = floatingIconTint,
+                    onClick = onBack,
+                    testTag = "detail_back_button"
+                )
+            } else {
+                Spacer(Modifier.size(48.dp))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onShareOffer != null) {
+                    FloatingCircularActionIcon(
+                        icon = Icons.Filled.Share,
+                        contentDescription = "Compartilhar oferta",
+                        bg = floatingBtnBg,
+                        border = floatingBtnBorder,
+                        tint = floatingIconTint,
+                        onClick = onShareOffer,
+                        testTag = "detail_share_button"
+                    )
+                }
+                FloatingCircularActionIcon(
+                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remover dos favoritos" else "Salvar nos favoritos",
+                    bg = floatingBtnBg,
+                    border = floatingBtnBorder,
+                    tint = if (isFavorite) Color(0xFFEF4444) else floatingIconTint,
+                    onClick = onToggleFavorite,
+                    testTag = "detail_favorite_button"
+                )
+            }
+        }
+
+        // Subtle Gallery Left/Right Navigation Chevrons when Video Slide Exists
+        if (hasProductVideo && pagerState.currentPage == 0) {
+            Surface(
+                onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
+                shape = CircleShape,
+                color = floatingBtnBg,
+                border = BorderStroke(0.8.dp, floatingBtnBorder),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .size(36.dp)
+                    .testTag("gallery_next_video_arrow")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Ver vídeo do produto",
+                        tint = floatingIconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        } else if (hasProductVideo && pagerState.currentPage == 1) {
+            Surface(
+                onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                shape = CircleShape,
+                color = Color(0x99121622),
+                border = BorderStroke(0.8.dp, Color(0x38FFFFFF)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 10.dp)
+                    .size(36.dp)
+                    .testTag("gallery_prev_photo_arrow")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "Voltar para foto do produto",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Bottom Gallery Overlay Strip: Left Flash Pill | Center Dots/Photo-Video Switch | Right Store Pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isFlashBadge) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFFFACC15),
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = Color(0xFF14161A),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Oferta Relâmpago",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF14161A)
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = floatingBtnBg,
+                    border = BorderStroke(0.8.dp, floatingBtnBorder)
+                ) {
+                    Text(
+                        text = offer.category.ifBlank { "Oferta" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = floatingIconTint,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            // Center Photo / Video Quick Switcher & Dots
+            if (hasProductVideo) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isDarkTheme || pagerState.currentPage == 1) Color(0xCC121622) else PureWhiteSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(0.8.dp, floatingBtnBorder),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.testTag("gallery_media_switcher")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GalleryModeChip(
+                            label = "Foto",
+                            selected = pagerState.currentPage == 0,
+                            showPlayIcon = false,
+                            onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } }
+                        )
+                        GalleryModeChip(
+                            label = "Vídeo",
+                            selected = pagerState.currentPage == 1,
+                            showPlayIcon = true,
+                            onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } }
+                        )
+                    }
+                }
+            }
+
+            // Right Store Badge Pill
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (isDarkTheme) Color(0xCC171C28) else PureWhiteSurface.copy(alpha = 0.95f),
+                border = BorderStroke(0.8.dp, floatingBtnBorder),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(platformAccentColor(offer.platformEnum()))
+                    )
+                    Text(
+                        text = offer.platformEnum().displayName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isDarkTheme) Color.White else Color(0xFF14161A)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryModeChip(
+    label: String,
+    selected: Boolean,
+    showPlayIcon: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (showPlayIcon) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
             Text(
-                text = "Ir para ${offer.platformEnum().displayName}",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
 
-        // Secondary Actions Grid
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+@Composable
+private fun FloatingCircularActionIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    bg: Color,
+    border: Color,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bg,
+            border = BorderStroke(0.8.dp, border),
+            shadowElevation = 2.dp,
+            modifier = Modifier.size(40.dp)
         ) {
-            FilledTonalButton(
-                onClick = onAddToCart,
-                enabled = offer.stockCount > 0,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("detail_add_cart_button"),
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp)
-            ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 Icon(
-                    imageVector = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(if (isInCart) "No Carrinho" else "Carrinho")
-            }
-
-            OutlinedButton(
-                onClick = onRegisterOrder,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("detail_register_order_button"),
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ShoppingBag,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("Registrar Pedido")
             }
         }
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+@Composable
+private fun FrontMkOfferThermometerCard(
+    offer: AffiliateOffer,
+    hotDealMinDiscount: Int,
+    isAllTimeLow: Boolean,
+    isDarkTheme: Boolean,
+    showInfoTip: Boolean,
+    onToggleInfo: () -> Unit
+) {
+    val heatScore = remember(offer.discountPercent, offer.flashDeal, offer.stockCount, isAllTimeLow) {
+        var score = (offer.discountPercent.toFloat() / 65f).coerceIn(0.18f, 0.85f)
+        if (offer.flashDeal) score += 0.12f
+        if (isAllTimeLow) score += 0.08f
+        if (offer.stockCount in 1L..10L) score += 0.05f
+        score.coerceIn(0.20f, 0.92f)
+    }
+
+    val badgeText = when {
+        heatScore >= 0.72f || offer.discountPercent >= hotDealMinDiscount -> "Oportunidade Máxima"
+        heatScore >= 0.48f -> "Bom Negócio"
+        else -> "Preço Estável"
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offer_thermometer_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isDarkTheme) 2.dp else 0.dp,
+        shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("detail_favorite_button"),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = null,
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (isFavorite) "Salvo" else "Favoritar")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Termômetro da Oferta",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Explicação do termômetro da oferta",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleInfo)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isDarkTheme) Color(0xFFE59824) else Color(0xFFFEF3C7)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = if (isDarkTheme) Color(0xFF14161A) else Color(0xFFD97706),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (isDarkTheme) Color(0xFF14161A) else Color(0xFF92400E),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
-            OutlinedButton(
-                onClick = onToggleAlert,
+            // Continuous Green -> Yellow -> Orange Gradient Gauge Bar + Glowing Thumb
+            val trackBg = if (isDarkTheme) Color(0xFF283044) else Color(0xFFE8ECF2)
+            Canvas(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("detail_alert_button"),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (hasAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
+                    .fillMaxWidth()
+                    .height(22.dp)
             ) {
-                Icon(
-                    imageVector = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                    contentDescription = null,
-                    tint = if (hasAlert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
+                val barHeight = 10.dp.toPx()
+                val topY = (size.height - barHeight) / 2f
+                val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
+
+                drawRoundRect(
+                    color = trackBg,
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, barHeight),
+                    cornerRadius = corner
                 )
-                Spacer(Modifier.width(6.dp))
+
+                val fillW = (size.width * heatScore).coerceAtLeast(barHeight)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF10B981),
+                            Color(0xFF84CC16),
+                            Color(0xFFFACC15),
+                            Color(0xFFF97316)
+                        ),
+                        startX = 0f,
+                        endX = fillW
+                    ),
+                    topLeft = Offset(0f, topY),
+                    size = Size(fillW, barHeight),
+                    cornerRadius = corner
+                )
+
+                val thumbX = fillW.coerceIn(10.dp.toPx(), size.width - 10.dp.toPx())
+                val thumbCenter = Offset(thumbX, size.height / 2f)
+                drawCircle(
+                    color = Color(0xFFF97316),
+                    radius = 9.5.dp.toPx(),
+                    center = thumbCenter
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 6.2.dp.toPx(),
+                    center = thumbCenter
+                )
+            }
+
+            AnimatedVisibility(visible = showInfoTip) {
                 Text(
-                    text = if (hasAlert && activeTargetPrice != null && activeTargetPrice > 0.0) {
-                        "Alvo ${Formatters.formatBrl(activeTargetPrice)}"
-                    } else if (hasAlert) {
-                        "Editar Alerta"
-                    } else {
-                        "Alertar Preço"
-                    },
-                    maxLines = 1
+                    text = "Pontuação calculada a partir do desconto atual, estoque disponível e menor preço registrado no histórico.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+            // 3-Column Metrics Strip: Stock | Clicks | Orders
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ThermometerMetricCell(
+                    icon = Icons.Outlined.Inventory2,
+                    primary = if (offer.stockCount > 0L) "${offer.stockCount}" else "0",
+                    label = if (offer.stockCount > 0L) "em estoque" else "esgotado",
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                )
+                ThermometerMetricCell(
+                    icon = Icons.Outlined.TouchApp,
+                    primary = "${offer.clickCount}",
+                    label = if (offer.clickCount == 1L) "clique" else "cliques",
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                )
+                ThermometerMetricCell(
+                    icon = Icons.Filled.ShoppingCart,
+                    primary = "${offer.conversionCount}",
+                    label = if (offer.conversionCount == 1L) "pedido" else "pedidos",
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(108.dp))
+@Composable
+private fun ThermometerMetricCell(
+    icon: ImageVector,
+    primary: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Column {
+            Text(
+                text = primary,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.Bold
+                ).tabularNumbers(),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailCompactPillButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (active) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        ),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = modifier.height(44.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -670,30 +1255,54 @@ private fun PriceStatPill(
     label: String,
     value: String,
     highlighted: Boolean,
+    isDarkTheme: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val bgColor = when {
+        highlighted && isDarkTheme -> MidnightEmeraldContainer
+        highlighted -> EmeraldContainerLight
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val borderStroke = if (highlighted) {
+        BorderStroke(1.dp, if (isDarkTheme) MidnightEmerald.copy(alpha = 0.5f) else EmeraldConversion.copy(alpha = 0.45f))
+    } else {
+        BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+    val labelColor = when {
+        highlighted && isDarkTheme -> MidnightEmeraldOnContainer
+        highlighted -> EmeraldConversion
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val valueColor = when {
+        highlighted && isDarkTheme -> Color.White
+        highlighted -> Color(0xFF064E3B)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = if (highlighted) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
+        border = borderStroke
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (highlighted) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = labelColor
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = InterFontFamily,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold
                 ).tabularNumbers(),
-                color = if (highlighted) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -764,7 +1373,7 @@ fun OfferDetailEmptyPlaceholder(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Toque em uma oferta para ver preço, cupom e histórico.",
+                    text = "Toque em uma oferta para ver preço, vídeo, cupom e histórico.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

@@ -47,9 +47,11 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -111,6 +113,7 @@ import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.tabularNumbers
 import com.example.util.AffiliateUrlValidator
 import com.example.util.Formatters
+import com.example.util.FrontMkProductVideoParser
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
@@ -158,6 +161,7 @@ internal fun OfferEditorDialog(
         mutableStateOf(if (initialIsCutout) "" else initial.imageUrl)
     }
     var manualImageUrl by remember { mutableStateOf("") }
+    var productVideoUrl by remember { mutableStateOf(initial.videoUrl) }
     var showManualImageField by remember { mutableStateOf(false) }
     var autoFilledSummary by remember { mutableStateOf<String?>(null) }
 
@@ -328,11 +332,14 @@ internal fun OfferEditorDialog(
         val stock = stockText.toLongOrNull() ?: 0L
         val comm = (commissionText.toDoubleOrNull() ?: 8.0).coerceIn(0.0, 50.0) / 100.0
         val manualClean = manualImageUrl.trim()
+        val videoClean = productVideoUrl.trim()
         when {
             !AffiliateUrlValidator.isSafeHttpsUrl(affiliateUrl) ->
                 validationError = "Informe um link válido começando com https://."
             manualClean.isNotBlank() && !AffiliateUrlValidator.isSafeHttpsUrl(manualClean) ->
                 validationError = "O endereço manual da foto deve começar com https://."
+            videoClean.isNotBlank() && !FrontMkProductVideoParser.isValidVideoLink(videoClean) ->
+                validationError = "Informe um link HTTPS válido de vídeo (watch, youtu.be ou shorts) ou deixe vazio."
             title.trim().length < 2 ->
                 validationError = "Informe um título com pelo menos 2 caracteres."
             orig == null || promo == null || promo <= 0.0 || promo > orig ->
@@ -346,6 +353,7 @@ internal fun OfferEditorDialog(
 
                 val originalFinalUrl = manualClean.takeIf { it.startsWith("https://") }
                     ?: effectiveOriginalUrl.orEmpty()
+                val canonicalVideoUrl = FrontMkProductVideoParser.normalizeCanonicalUrl(videoClean)
 
                 val confirmedCutoutFile: File?
                 val finalImageUrl: String
@@ -376,6 +384,7 @@ internal fun OfferEditorDialog(
                         promoPrice = promo,
                         affiliateUrl = affiliateUrl.trim(),
                         imageUrl = finalImageUrl,
+                        videoUrl = canonicalVideoUrl,
                         couponCode = couponCode.trim().uppercase(),
                         stockCount = stock.coerceAtLeast(0L),
                         active = isActive,
@@ -1083,6 +1092,117 @@ internal fun OfferEditorDialog(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Section 1b: Optional Product Video Link with Live Preview
+                    EditorSectionCard(
+                        icon = Icons.Filled.VideoLibrary,
+                        title = "Vídeo do Produto (Opcional)"
+                    ) {
+                        val detectedVideoId = remember(productVideoUrl) {
+                            FrontMkProductVideoParser.extractVideoId(productVideoUrl)
+                        }
+                        val hasVideoInputError = productVideoUrl.isNotBlank() && detectedVideoId == null
+
+                        OutlinedTextField(
+                            value = productVideoUrl,
+                            onValueChange = { productVideoUrl = it },
+                            label = { Text("Link do vídeo do produto (https://)") },
+                            placeholder = { Text("Cole o link do vídeo (watch, youtu.be ou shorts)") },
+                            singleLine = true,
+                            isError = hasVideoInputError,
+                            supportingText = {
+                                Text(
+                                    text = when {
+                                        hasVideoInputError -> "Link inválido. Use um link HTTPS de vídeo suportado."
+                                        detectedVideoId != null -> "Vídeo reconhecido! Será exibido na galeria dos detalhes."
+                                        else -> "Opcional: adicione um review ou demonstração do produto."
+                                    }
+                                )
+                            },
+                            trailingIcon = {
+                                if (productVideoUrl.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { productVideoUrl = "" },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Limpar link do vídeo"
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("offer_video_url_input")
+                        )
+
+                        AnimatedVisibility(
+                            visible = detectedVideoId != null,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            val vid = detectedVideoId ?: return@AnimatedVisibility
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(148.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF0E111A))
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .testTag("offer_video_preview_card"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(FrontMkProductVideoParser.thumbnailUrl(vid))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Prévia da capa do vídeo do produto",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.28f))
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                                    shadowElevation = 4.dp
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayCircleFilled,
+                                        contentDescription = "Vídeo válido pronto para exibição",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .padding(6.dp)
+                                            .size(34.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "VÍDEO PRONTO • ID $vid",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }

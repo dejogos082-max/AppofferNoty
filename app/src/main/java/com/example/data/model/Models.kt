@@ -109,6 +109,7 @@ data class AffiliateOffer(
     val promoPrice: Double = 0.0,
     val discountPercent: Long = 0L,
     val imageUrl: String = "",
+    val videoUrl: String = "",
     val affiliateUrl: String = "",
     val couponCode: String = "",
     val stockCount: Long = 0L,

@@ -25,6 +25,7 @@ data class CachedOfferEntity(
     val promoPrice: Double,
     val discountPercent: Long,
     val imageUrl: String,
+    val videoUrl: String = "",
     val affiliateUrl: String,
     val couponCode: String,
     val stockCount: Long,

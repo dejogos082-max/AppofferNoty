@@ -20,7 +20,7 @@ import javax.inject.Singleton
         PriceHistorySnapshotEntity::class,
         MkMemoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class LumeCacheDatabase : RoomDatabase() {

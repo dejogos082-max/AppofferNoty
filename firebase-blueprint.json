@@ -52,6 +52,7 @@
         "promoPrice": { "type": "number", "description": "Preço promocional em reais." },
         "discountPercent": { "type": "integer", "description": "Percentual de desconto calculado." },
         "imageUrl": { "type": "string", "description": "URL HTTPS da imagem do produto." },
+        "videoUrl": { "type": "string", "description": "URL HTTPS opcional do vídeo de demonstração do produto." },
         "affiliateUrl": { "type": "string", "description": "URL HTTPS do link afiliado rastreado." },
         "couponCode": { "type": "string", "description": "Cupom promocional opcional." },
         "stockCount": { "type": "integer", "description": "Quantidade disponível em estoque promocional." },

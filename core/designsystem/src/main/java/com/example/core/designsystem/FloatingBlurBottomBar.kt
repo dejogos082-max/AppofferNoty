@@ -304,17 +304,19 @@ private fun FloatingBlurBottomBar(
         items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     }
 
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceLowColor = MaterialTheme.colorScheme.surfaceContainerLow
     val outlineColor = MaterialTheme.colorScheme.outline
     val outlineVariantColor = MaterialTheme.colorScheme.outlineVariant
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    val glassGradient = remember(useRealtimeBackdrop) {
+    val glassGradient = remember(useRealtimeBackdrop, surfaceColor, surfaceLowColor) {
         val tintAlpha = if (useRealtimeBackdrop) 0.84f else 0.95f
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = if (useRealtimeBackdrop) 0.92f else 0.98f),
-                Color.White.copy(alpha = tintAlpha),
-                Color(0xFFF8FAFC).copy(alpha = (tintAlpha + 0.03f).coerceAtMost(0.98f))
+                surfaceColor.copy(alpha = if (useRealtimeBackdrop) 0.92f else 0.98f),
+                surfaceColor.copy(alpha = tintAlpha),
+                surfaceLowColor.copy(alpha = (tintAlpha + 0.03f).coerceAtMost(0.98f))
             )
         )
     }

@@ -21,6 +21,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.ValidCategoryIconKeys
 import com.example.util.AdminPinHasher
 import com.example.util.AffiliateUrlValidator
+import com.example.util.FrontMkProductVideoParser
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -297,6 +298,7 @@ class LumeFirestoreRepository @Inject constructor(
                 offer.discountPercent.coerceIn(0L, 99L)
             }
             val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
+            val safeVideo = FrontMkProductVideoParser.normalizeCanonicalUrl(offer.videoUrl)
             val docRef = db.collection("offers").document()
             val payload = mapOf(
                 "title" to title,
@@ -307,6 +309,7 @@ class LumeFirestoreRepository @Inject constructor(
                 "promoPrice" to offer.promoPrice.coerceAtMost(offer.originalPrice),
                 "discountPercent" to discount,
                 "imageUrl" to safeImage,
+                "videoUrl" to safeVideo,
                 "affiliateUrl" to offer.affiliateUrl.trim().take(800),
                 "couponCode" to offer.couponCode.trim().uppercase().take(40),
                 "stockCount" to offer.stockCount.coerceIn(0L, 1_000_000L),
@@ -356,6 +359,7 @@ class LumeFirestoreRepository @Inject constructor(
                 offer.discountPercent.coerceIn(0L, 99L)
             }
             val safeImage = sanitizeStoredOfferImageUrl(offer.imageUrl)
+            val safeVideo = FrontMkProductVideoParser.normalizeCanonicalUrl(offer.videoUrl)
             db.collection("offers").document(offer.id).update(
                 mapOf(
                     "title" to offer.title.trim().take(160),
@@ -366,6 +370,7 @@ class LumeFirestoreRepository @Inject constructor(
                     "promoPrice" to offer.promoPrice.coerceIn(0.01, offer.originalPrice),
                     "discountPercent" to discount,
                     "imageUrl" to safeImage,
+                    "videoUrl" to safeVideo,
                     "affiliateUrl" to offer.affiliateUrl.trim().take(800),
                     "couponCode" to offer.couponCode.trim().uppercase().take(40),
                     "stockCount" to offer.stockCount.coerceIn(0L, 1_000_000L),

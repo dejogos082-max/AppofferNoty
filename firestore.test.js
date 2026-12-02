@@ -993,6 +993,57 @@ test("Cloudflare R2 /media_assets metadata-only rules and r2:// URIs", async () 
   await assertSucceeds(adminDb.collection("media_assets").doc("cut_r2_1001").delete());
 });
 
+test("Offers optional videoUrl accepts valid HTTPS video links or empty string, and rejects unsafe schemes", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("admin_sessions").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      pinDigest: VALID_PIN_DIGEST,
+      grantedAt: pastDate(1000),
+    })
+  );
+
+  // Valid HTTPS videoUrl on create
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_with_video").set(
+      validOfferPayload(ADMIN_UID, {
+        videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      })
+    )
+  );
+
+  // Admin can update videoUrl to another valid HTTPS URL or clear it to empty string
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_with_video").update({
+      videoUrl: "https://youtu.be/dQw4w9WgXcQ",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("offers").doc("offer_with_video").update({
+      videoUrl: "",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Reject unsafe non-HTTPS schemes (http:// and javascript:)
+  await assertFails(
+    adminDb.collection("offers").doc("offer_video_http").set(
+      validOfferPayload(ADMIN_UID, {
+        videoUrl: "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      })
+    )
+  );
+  await assertFails(
+    adminDb.collection("offers").doc("offer_video_xss").set(
+      validOfferPayload(ADMIN_UID, {
+        videoUrl: "javascript:alert(1)",
+      })
+    )
+  );
+});
+
 
 
 

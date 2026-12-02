@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -142,6 +143,16 @@ fun LumeOfertasRoot(
     themeViewModel: ThemeViewModel = hiltViewModel()
 ) {
     val prefs by themeViewModel.preferences.collectAsStateWithLifecycle()
+    val view = androidx.compose.ui.platform.LocalView.current
+    val isDarkTheme = prefs.themeMode.isDark
+    androidx.compose.runtime.SideEffect {
+        val window = (view.context as? android.app.Activity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !isDarkTheme
+            controller.isAppearanceLightNavigationBars = !isDarkTheme
+        }
+    }
 
     LumeOfertasTheme(
         themeMode = prefs.themeMode,

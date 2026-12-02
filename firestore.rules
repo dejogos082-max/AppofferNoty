@@ -104,6 +104,7 @@ service cloud.firestore {
              data.promoPrice is number && data.promoPrice > 0 && data.promoPrice <= data.originalPrice &&
              data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 99 &&
              isValidOptionalUrl(data.imageUrl) &&
+             (!('videoUrl' in data) || isValidOptionalHttpsOnlyUrl(data.videoUrl)) &&
              isValidHttpsUrl(data.affiliateUrl) &&
              data.couponCode is string && data.couponCode.size() <= 40 &&
              data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 1000000 &&
@@ -502,7 +503,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'title', 'description', 'platform', 'category', 'originalPrice',
-                         'promoPrice', 'discountPercent', 'imageUrl', 'affiliateUrl',
+                         'promoPrice', 'discountPercent', 'imageUrl', 'videoUrl', 'affiliateUrl',
                          'couponCode', 'stockCount', 'flashDeal', 'flashEndsAtMillis',
                          'targetSegment', 'active', 'clickCount', 'conversionCount',
                          'commissionRate', 'externalId', 'createdBy', 'createdAt', 'updatedAt'
@@ -519,7 +520,7 @@ service cloud.firestore {
                          // Action: Admin full offer & stock management
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'description', 'platform', 'category', 'originalPrice',
-                           'promoPrice', 'discountPercent', 'imageUrl', 'affiliateUrl',
+                           'promoPrice', 'discountPercent', 'imageUrl', 'videoUrl', 'affiliateUrl',
                            'couponCode', 'stockCount', 'flashDeal', 'flashEndsAtMillis',
                            'targetSegment', 'active', 'commissionRate', 'externalId', 'updatedAt'
                          ])) ||

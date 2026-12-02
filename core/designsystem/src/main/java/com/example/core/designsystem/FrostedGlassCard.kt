@@ -56,6 +56,7 @@ fun FrostedGlassCard(
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outline
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
     val borderWidth = if (isSelected) 1.5.dp else 1.dp
     val borderColor = if (isSelected) primaryColor.copy(alpha = 0.85f) else outlineColor
@@ -75,7 +76,7 @@ fun FrostedGlassCard(
                 scaleY = s
             }
             .clip(shape)
-            .background(Color.White)
+            .background(surfaceColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = primaryColor),
@@ -84,7 +85,7 @@ fun FrostedGlassCard(
     } else {
         Modifier
             .clip(shape)
-            .background(Color.White)
+            .background(surfaceColor)
     }
 
     val selectionOverlayModifier = if (isSelected) {
