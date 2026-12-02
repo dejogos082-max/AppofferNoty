@@ -2,6 +2,12 @@ name: Deploy App Offer FrontMK Gateway
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-frontmk-gateway.yml"
 
 permissions:
   contents: read
@@ -19,6 +25,16 @@ jobs:
         with:
           node-version: 22
 
+      - name: Validate deployment secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_API_TOKEN"; exit 1; }
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "Missing GitHub Actions secret: CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          [ -n "$GEMINI_API_KEY" ] || { echo "Missing GitHub Actions secret: GEMINI_API_KEY"; exit 1; }
+
       - name: Install Wrangler
         working-directory: cloudflare-worker
         run: npm install --no-save wrangler
@@ -30,10 +46,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "Missing GitHub Actions secret GEMINI_API_KEY"
-            exit 1
-          fi
           printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --name appoffer-media-api
 
       - name: Deploy App Offer Worker
