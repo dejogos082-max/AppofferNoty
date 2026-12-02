@@ -506,6 +506,13 @@ class MainActivity : Activity() {
         saved.removeAllViews()
         val files = apkFolder().listFiles { file -> file.isFile && file.extension.equals("apk", true) }
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
+        val totalBytes = files.sumOf { it.length() }
+        saved.addView(TextView(this).apply {
+            text = "${files.size} APK guardado(s)  •  ${formatBytes(totalBytes)} usados"
+            textSize = 13f
+            setTextColor(cyan)
+            setPadding(0, 0, 0, dp(10))
+        })
         if (files.isEmpty()) {
             addMessage(saved, "Nenhum APK guardado localmente.")
             return
