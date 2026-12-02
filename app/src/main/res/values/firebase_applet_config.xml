@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-lumeofer-3f76e40c-6718-4c3c-9732-ff4ba7bd3d4e</string>
+    <string name="recaptcha_site_key" translatable="false">6LccpzsuAAAAANzWMsvtm7_yxb7OFiqYBvjv1wIe</string>
 </resources>

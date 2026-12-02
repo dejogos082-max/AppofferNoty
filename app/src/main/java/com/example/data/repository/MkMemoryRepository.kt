@@ -11,6 +11,7 @@ import com.example.domain.intelligence.MkKnowledgePackStatus
 import com.example.domain.intelligence.MkKnowledgePackTier
 import com.example.domain.intelligence.MkParsedIntent
 import com.example.domain.intelligence.MkPersonalMemoryItem
+import com.example.domain.intelligence.MkRichResponseFormatter
 import com.example.nativeengine.MetricsNativeBridge
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -657,6 +658,76 @@ class MkMemoryRepository @Inject constructor(
                 Log.w(TAG, "Failed to record response feedback", e)
             }
         }
+    }
+
+    /**
+     * Teacher → Student knowledge distillation:
+     * When Gemini (cloud teacher) answers a substantive user question, extract and store
+     * a compact factual takeaway in local Room semantic memory + local JSONL dataset so
+     * the on-device LiteRT-LM model can handle similar future turns locally with 0 cloud tokens.
+     */
+    fun recordDistilledKnowledgeFromGemini(
+        userPrompt: String,
+        geminiResponse: String,
+        category: String = "Conhecimento Geral"
+    ) {
+        val cleanPrompt = userPrompt.trim()
+        val cleanResp = MkRichResponseFormatter.toCleanPlainText(geminiResponse).trim()
+        // Skip trivial 1-word greetings so we only distill genuine knowledge
+        if (cleanPrompt.length < 8 || cleanResp.length < 28) return
+
+        scope.launch {
+            try {
+                val parsed = MkIntelligenceIntentParser.parse(cleanPrompt)
+                val keywords = (parsed.coreKeywords + parsed.normalizedQuery.split(" ").filter { it.length >= 4 })
+                    .distinct()
+                    .take(10)
+                val topicHash = parsed.normalizedQuery.hashCode().toUInt().toString(16)
+                val docId = "distilled_$topicHash"
+                val firstSentence = cleanResp.lineSequence()
+                    .map { it.trim() }
+                    .firstOrNull { it.length >= 16 }
+                    ?.take(220)
+                    ?: cleanResp.take(220)
+
+                val existing = runCatching { mkMemoryDao.getById(docId) }.getOrNull()
+                val entity = MkMemoryEntity(
+                    id = docId,
+                    scope = SCOPE_TAUGHT_RULE,
+                    memoryType = "DISTILLED_GEMINI",
+                    topicKey = parsed.normalizedQuery.take(80),
+                    title = "Aprendido: ${cleanPrompt.take(72)}",
+                    content = firstSentence,
+                    category = category.ifBlank { parsed.detectedCategory ?: "Conhecimento Geral" },
+                    keywordsCsv = keywords.joinToString(","),
+                    winningOfferId = "",
+                    winningOfferTitle = "",
+                    priceReference = parsed.maxBudget,
+                    avgDiscount = 0,
+                    reinforcements = (existing?.reinforcements ?: 0) + 1,
+                    confidenceScore = ((existing?.confidenceScore ?: 84.0) + 2.0).coerceAtMost(98.0),
+                    updatedAtMillis = System.currentTimeMillis(),
+                    syncedToCloud = false
+                )
+                mkMemoryDao.upsert(entity)
+
+                appendLoraFineTuningExample(
+                    instruction = cleanPrompt,
+                    contextSummary = "Destilação Gemini → Modelo Local (${entity.category})",
+                    response = cleanResp.take(600)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to distill Gemini knowledge into local memory", e)
+            }
+        }
+    }
+
+    suspend fun getDistilledKnowledgeCount(): Int = withContext(Dispatchers.IO) {
+        runCatching {
+            mkMemoryDao.getTopMemories(500).count { it.memoryType == "DISTILLED_GEMINI" }
+        }.getOrDefault(0)
     }
 
     /**

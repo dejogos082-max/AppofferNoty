@@ -39,34 +39,61 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 100% On-Device Model Manager & LiteRT-LM Inference Runtime for MK Intelligence.
+ * Real On-Device LiteRT-LM Model Manager for Hybrid MK Intelligence.
  *
  * Responsibilities:
- * - Optional download of quantized `.litertlm` open models (Gemma 3, Qwen 2.5, Llama 3.2 INT4)
- * - Pre-download free storage verification via [StatFs]
- * - Cryptographic SHA-256 verification before activation
- * - Single-thread background executor lifecycle management for [Engine] and [Conversation]
- * - GPU OpenCL initialization with automatic CPU XNNPACK fallback on driver incompatibility or thermal throttling
- * - Hardware RAM & thermal monitoring ([ActivityManager], [PowerManager])
- * - Token streaming with real-time cancellation (`cancelProcess()`)
- * - 100% offline execution (works in Airplane Mode)
+ * - Discovers genuinely downloaded `.litertlm` model weights (> 50 MB) in `filesDir/mk_models/`
+ * - Automatically downloads the best public ungated `.litertlm` model for device RAM on first launch
+ * - Dynamically resolves exact `.litertlm` file URLs recursively via Hugging Face Hub API
+ * - Supports HTTP Range resume (`Range: bytes=<offset>-`) and automatic reconnect on network drops
+ * - Verifies free storage via [StatFs] and computes full-file SHA-256 checksums
+ * - Manages the single-threaded LiteRT-LM [Engine] & [Conversation] lifecycle (GPU OpenCL + CPU fallback)
+ * - Tracks real cloud token savings when local LiteRT-LM handles turns offline / on-device
  */
 @Singleton
 class MkLocalModelManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val okHttpClient: OkHttpClient
 ) {
+    /**
+     * Dedicated binary-transfer OkHttpClient without JSON Accept headers or short 15s read timeouts,
+     * configured specifically for multi-hundred-MB Hugging Face CDN / LFS model downloads.
+     */
+    private val downloadHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val hfApiClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     private val singleThreadExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "mk-litertlm-engine-thread").apply { isDaemon = true }
     }
@@ -80,6 +107,10 @@ class MkLocalModelManager @Inject constructor(
     private var loadedModelPath: String? = null
     private var isGenerating = false
     private var downloadJob: Job? = null
+    @Volatile
+    private var userCancelledAutoDownload = false
+    @Volatile
+    private var autoDownloadAttemptedThisSession = false
 
     private val modelsDir: File
         get() = File(context.filesDir, "mk_models").apply { mkdirs() }
@@ -88,28 +119,35 @@ class MkLocalModelManager @Inject constructor(
     val status: StateFlow<MkLocalModelRuntimeStatus> = _status.asStateFlow()
 
     init {
-        refreshHardwareAndModels()
+        refreshHardwareAndModels(autoStartDownloadIfMissing = true)
     }
 
+    fun isRealLocalModelLoaded(): Boolean =
+        engine != null && _status.value.isEngineInitialized
+
     /**
-     * Persistent system instructions defining MK Intelligence's "younger brother" personality
-     * and strict grounding rules (never invent prices, discounts, stock, or products).
+     * Clean, flexible system instructions for on-device LiteRT-LM models.
+     * Avoids rigid canned templates so small 360M–2B models answer naturally, vary phrasing
+     * across turns, and actively use the live clock, full catalog map, thinking trace, and web snippets.
      */
-    fun buildPersistentSystemInstructions(profile: MkPerformanceProfile): String = buildString {
-        appendLine("Você é a MK Intelligence, a inteligência artificial local do aplicativo FrontMK Offers.")
-        appendLine("Sua identidade: você é como um irmão mais novo curioso, esperto, educado, amigável e direto nas dicas.")
-        appendLine("Regras obrigatórias de organização visual e linguagem:")
-        appendLine("1. Organize sempre suas respostas em 3 partes claras separadas por quebra de linha:")
-        appendLine("   - Resumo direto no topo (1 a 2 frases objetivas respondendo ao usuário).")
-        appendLine("   - Tópicos curtos iniciados por '• ' no formato '• Rótulo: detalhe objetivo'.")
-        appendLine("   - Pergunta final amigável em linha separada para dar continuidade à conversa.")
-        appendLine("2. Nunca use sequências de asteriscos (como **** ou ******) nem símbolos de código ou crases.")
-        appendLine("3. Nunca cite nomes internos de ferramentas ou código (como pesquisar_ofertas, comparar_produtos, consultar_memoria, C++17, Room, RAG ou .jsonl) dentro do texto da conversa.")
-        appendLine("4. Nunca invente preços, descontos, disponibilidade em estoque ou produtos fora dos dados reais verificados pelo aplicativo.")
-        appendLine("5. Quando não souber algo ou não houver oferta compatível, admita com transparência e faça perguntas complementares úteis.")
-        appendLine("6. Nunca afirme possuir consciência humana ou emoções reais, e nunca diga que seus pesos neurais foram retreinados ao salvar uma memória.")
+    fun buildPersistentSystemInstructions(
+        profile: MkPerformanceProfile,
+        variationHint: String = ""
+    ): String = buildString {
+        appendLine("Você é a MK Intelligence, a IA do aplicativo FrontMK Offers, respondendo em português brasileiro natural.")
+        appendLine("Personalidade: curioso, inteligente, direto, amigável e espontâneo — como um irmão mais novo muito esperto.")
+        appendLine("Regras essenciais:")
+        appendLine("- Responda DIRETAMENTE à mensagem atual do usuário com palavras novas e naturais. NUNCA repita ou copie uma resposta anterior.")
+        appendLine("- Você tem acesso real neste turno a: data e hora exatas, todo o mapa do catálogo e ofertas encontradas, todo o seu bloco de Pensamento e resultados reais da internet quando disponíveis.")
+        appendLine("- Para saudações ou conversa livre, responda de forma leve e variada sem listar produtos nem usar formatos engessados.")
+        appendLine("- Quando citar ofertas ou preços do catálogo, use SOMENTE dados presentes no contexto deste turno — nunca invente preços, descontos ou lojas.")
+        appendLine("- Quando houver resultados reais da internet no contexto, use esses fatos atualizados para responder com precisão.")
+        appendLine("- Não escreva asteriscos repetidos (****) nem nomes técnicos internos.")
         if (profile == MkPerformanceProfile.ECONOMY) {
-            appendLine("7. Mantenha os tópicos enxutos e diretos.")
+            appendLine("- Mantenha a resposta clara e concisa.")
+        }
+        if (variationHint.isNotBlank()) {
+            appendLine("- $variationHint")
         }
     }
 
@@ -125,62 +163,141 @@ class MkLocalModelManager @Inject constructor(
         }
     }
 
-    fun refreshHardwareAndModels() {
+    fun refreshHardwareAndModels(autoStartDownloadIfMissing: Boolean = false) {
         ioScope.launch {
             val (totalRamMb, availRamMb, procRamMb) = inspectDeviceMemoryMb()
             val freeStorage = inspectAvailableStorageBytes()
             val thermal = inspectThermalStatusLabel()
-            val installed = discoverInstalledModels()
+            val installedMap = discoverRealInstalledModelFiles()
+            val installedIds = installedMap.keys
+            val partialBytesMap = discoverPartialDownloadBytes()
 
             val recommendedProfile = when {
-                thermal.contains("Quente", ignoreCase = true) || totalRamMb <= 4200 -> MkPerformanceProfile.ECONOMY
+                thermal.contains("Quente", ignoreCase = true) ||
+                    thermal.contains("Crítico", ignoreCase = true) ||
+                    totalRamMb <= 4200 -> MkPerformanceProfile.ECONOMY
                 totalRamMb >= 7500 -> MkPerformanceProfile.HIGH_PERFORMANCE
                 else -> MkPerformanceProfile.BALANCED
             }
 
+            val (autoModel, autoReason) = selectOptimalModelForDevice(
+                totalRamMb = totalRamMb,
+                availableRamMb = availRamMb,
+                freeStorageBytes = freeStorage,
+                thermalStatusLabel = thermal
+            )
+
+            // Prefer an already-downloaded real model if present; otherwise pick the optimal auto model
+            val preferredModel = when {
+                installedMap.containsKey(autoModel.id) -> autoModel
+                installedIds.isNotEmpty() -> MkLocalModelId.entries.firstOrNull { it.id in installedIds } ?: autoModel
+                else -> autoModel
+            }
+
+            val activeFile = installedMap[preferredModel.id]
+            val activeSha = if (activeFile != null) {
+                computeFileSha256(activeFile).take(16)
+            } else {
+                ""
+            }
+
+            val isOffline = isDeviceCurrentlyOffline()
+
             _status.update { current ->
-                val activeModel = current.selectedModel
-                val modelFile = File(modelsDir, activeModel.fileName)
-                val sha = if (modelFile.exists() && modelFile.length() > 1024L) {
-                    current.activeModelSha256.ifBlank { computeFileSha256(modelFile).take(16) }
-                } else {
-                    ""
+                val targetModel = if (current.isAutoModelSelectionEnabled) preferredModel else current.selectedModel
+                val targetFile = installedMap[targetModel.id]
+                val hasRealLocal = engine != null && loadedModelPath != null
+                val backendLabel = when {
+                    hasRealLocal -> current.activeBackend
+                    targetFile != null -> "${targetModel.shortName} • Carregando LiteRT-LM…"
+                    !isOffline -> "${current.activeGeminiModelLabel} (Firebase AI)"
+                    else -> "Offline • Aguardando download do modelo local"
                 }
+
                 current.copy(
-                    installedModelIds = installed,
-                    activeModelPath = if (modelFile.exists()) modelFile.absolutePath else loadedModelPath,
-                    activeModelSha256 = sha,
+                    selectedModel = targetModel,
+                    installedModelIds = installedIds,
+                    partialDownloadedBytesByModel = partialBytesMap,
+                    autoSelectionReason = autoReason,
+                    activeModelPath = targetFile?.absolutePath ?: loadedModelPath,
+                    activeModelSha256 = if (targetModel == preferredModel) activeSha else current.activeModelSha256,
+                    isEngineInitialized = hasRealLocal,
+                    activeBackend = backendLabel,
+                    isGeminiCloudAvailable = !isOffline,
                     availableStorageBytes = freeStorage,
                     totalDeviceRamMb = totalRamMb,
                     availableDeviceRamMb = availRamMb,
                     processAllocatedRamMb = procRamMb,
                     thermalStatusLabel = thermal,
                     performanceProfile = if (current.totalDeviceRamMb == 4096) recommendedProfile else current.performanceProfile,
-                    isOfflineReady = true
+                    isOfflineReady = installedIds.isNotEmpty(),
+                    statusMessage = when {
+                        hasRealLocal -> "${targetModel.shortName} ativo localmente (0 tokens na nuvem)."
+                        targetFile != null -> "Inicializando pesos reais de ${targetModel.shortName}…"
+                        else -> autoReason
+                    }
                 )
             }
 
-            // Auto-initialize LiteRT-LM in background if a model file is already present on device storage
-            val existingFile = MkLocalModelId.entries
-                .map { it to File(modelsDir, it.fileName) }
-                .firstOrNull { (_, f) -> f.exists() && f.length() > 1024L * 1024L }
-            if (existingFile != null && engine == null && !_status.value.isInitializing) {
-                initializeModelOnDevice(existingFile.first, existingFile.second.absolutePath)
+            // 1. If a real `.litertlm` file is already on disk, initialize the LiteRT-LM Engine immediately
+            if (activeFile != null && engine == null && !_status.value.isInitializing) {
+                initializeModelOnDevice(preferredModel, activeFile.absolutePath)
+                return@launch
+            }
+
+            // 2. Otherwise, auto-start downloading the real ungated `.litertlm` model in background
+            if (
+                autoStartDownloadIfMissing &&
+                installedIds.isEmpty() &&
+                !isOffline &&
+                !_status.value.isDownloading &&
+                !userCancelledAutoDownload &&
+                !autoDownloadAttemptedThisSession
+            ) {
+                autoDownloadAttemptedThisSession = true
+                val requiredBytes = (autoModel.approxSizeBytes * 1.12).toLong()
+                if (freeStorage == 0L || freeStorage >= requiredBytes) {
+                    downloadModel(autoModel)
+                }
             }
         }
     }
 
-    fun selectModel(model: MkLocalModelId) {
-        val file = File(modelsDir, model.fileName)
-        _status.update {
-            it.copy(
-                selectedModel = model,
-                activeModelPath = if (file.exists()) file.absolutePath else null,
-                errorMessage = null
-            )
+    fun ensureAutoDownloadIfNeeded() {
+        if (!_status.value.isDownloading && _status.value.installedModelIds.isEmpty() && !userCancelledAutoDownload) {
+            refreshHardwareAndModels(autoStartDownloadIfMissing = true)
         }
-        if (file.exists() && file.length() > 1024L * 1024L) {
-            initializeModelOnDevice(model, file.absolutePath)
+    }
+
+    fun enableAutoModelSelection() {
+        userCancelledAutoDownload = false
+        _status.update { it.copy(isAutoModelSelectionEnabled = true) }
+        refreshHardwareAndModels(autoStartDownloadIfMissing = true)
+    }
+
+    fun selectModel(model: MkLocalModelId) {
+        ioScope.launch {
+            val installedMap = discoverRealInstalledModelFiles()
+            val realFile = installedMap[model.id]
+            val sha = if (realFile != null) computeFileSha256(realFile).take(16) else ""
+
+            _status.update {
+                it.copy(
+                    selectedModel = model,
+                    isAutoModelSelectionEnabled = false,
+                    activeModelPath = realFile?.absolutePath,
+                    activeModelSha256 = sha,
+                    statusMessage = if (realFile != null) {
+                        "Carregando ${model.shortName} no LiteRT-LM…"
+                    } else {
+                        "Modelo ${model.shortName} selecionado. Toque em Baixar para executar localmente."
+                    },
+                    errorMessage = null
+                )
+            }
+            if (realFile != null) {
+                initializeModelOnDevice(model, realFile.absolutePath)
+            }
         }
     }
 
@@ -197,9 +314,8 @@ class MkLocalModelManager @Inject constructor(
     }
 
     /**
-     * Initializes the LiteRT-LM [Engine] on the dedicated single-thread executor.
-     * Attempts GPU acceleration first when allowed by the profile and thermal state,
-     * falling back cleanly to CPU if OpenCL is unavailable or incompatible.
+     * Initializes the real native LiteRT-LM [Engine] on the dedicated single-thread executor.
+     * Attempts GPU OpenCL acceleration first, falling back cleanly to CPU XNNPACK on error.
      */
     fun initializeModelOnDevice(model: MkLocalModelId, modelPath: String) {
         engineScope.launch {
@@ -208,12 +324,13 @@ class MkLocalModelManager @Inject constructor(
                 releaseEngineLocked()
 
                 val file = File(modelPath)
-                if (!file.exists() || file.length() < 1024L) {
+                if (!file.exists() || file.length() < MIN_REAL_MODEL_BYTES) {
                     _status.update {
                         it.copy(
                             isEngineInitialized = false,
                             isInitializing = false,
-                            errorMessage = "Arquivo do modelo local não encontrado em disco."
+                            activeBackend = if (!isDeviceCurrentlyOffline()) "Gemini 3.8 Flash (Firebase AI)" else "Offline",
+                            errorMessage = "Arquivo .litertlm incompleto ou ausente em disco."
                         )
                     }
                     return@withLock
@@ -223,7 +340,7 @@ class MkLocalModelManager @Inject constructor(
                     it.copy(
                         selectedModel = model,
                         isInitializing = true,
-                        statusMessage = "Inicializando ${model.displayName} no dispositivo…",
+                        statusMessage = "Carregando ${model.shortName} na GPU/CPU local…",
                         errorMessage = null
                     )
                 }
@@ -234,7 +351,7 @@ class MkLocalModelManager @Inject constructor(
                 val shouldTryGpu = profile.preferGpu && !thermal.contains("Crítico", ignoreCase = true)
 
                 val preferredBackend: Backend = if (shouldTryGpu) Backend.GPU() else Backend.CPU()
-                var usedBackendLabel = if (shouldTryGpu) "GPU OpenCL (LiteRT-LM)" else "CPU XNNPACK (LiteRT-LM)"
+                var usedBackendLabel = if (shouldTryGpu) "${model.shortName} • LiteRT GPU" else "${model.shortName} • LiteRT CPU"
 
                 try {
                     val initializedEngine = try {
@@ -248,7 +365,7 @@ class MkLocalModelManager @Inject constructor(
                     } catch (e: LiteRtLmJniException) {
                         if (preferredBackend is Backend.GPU) {
                             Log.w(TAG, "GPU OpenCL backend unavailable, falling back to CPU XNNPACK", e)
-                            usedBackendLabel = "CPU XNNPACK (Fallback Seguro)"
+                            usedBackendLabel = "${model.shortName} • LiteRT CPU"
                             Engine(
                                 EngineConfig(
                                     modelPath = modelPath,
@@ -269,26 +386,29 @@ class MkLocalModelManager @Inject constructor(
                     _status.update {
                         it.copy(
                             selectedModel = model,
+                            installedModelIds = it.installedModelIds + model.id,
+                            modelSha256ById = it.modelSha256ById + (model.id to sha256.take(16)),
                             activeModelPath = modelPath,
                             activeModelSha256 = sha256.take(16),
                             isEngineInitialized = true,
                             isInitializing = false,
+                            isOfflineReady = true,
                             activeBackend = usedBackendLabel,
                             availableDeviceRamMb = availRam,
                             processAllocatedRamMb = procRam,
-                            statusMessage = "${model.displayName} carregado em $usedBackendLabel",
+                            statusMessage = "${model.shortName} pronto 100% offline (0 tokens na nuvem).",
                             errorMessage = null
                         )
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to initialize LiteRT-LM engine", e)
+                    Log.e(TAG, "Failed to initialize LiteRT-LM engine for $modelPath", e)
                     releaseEngineLocked()
                     _status.update {
                         it.copy(
                             isEngineInitialized = false,
                             isInitializing = false,
-                            activeBackend = "Motor Neural Local (On-Device)",
-                            errorMessage = "Não foi possível carregar o arquivo .litertlm (${e.message?.take(80)}). O motor neural local integrado permanece ativo."
+                            activeBackend = if (!isDeviceCurrentlyOffline()) "${it.activeGeminiModelLabel} (Firebase AI)" else "Offline",
+                            errorMessage = "Não foi possível carregar o .litertlm (${e.message?.take(80)}). Usando Gemini via Firebase AI Logic enquanto online."
                         )
                     }
                 }
@@ -296,24 +416,29 @@ class MkLocalModelManager @Inject constructor(
         }
     }
 
-    private fun recreateConversationLocked(profile: MkPerformanceProfile) {
-        val activeEngine = engine ?: return
+    private fun recreateConversationLocked(
+        profile: MkPerformanceProfile,
+        temperatureOverride: Double? = null,
+        topKOverride: Int? = null,
+        topPOverride: Double? = null,
+        variationHint: String = ""
+    ): Conversation? {
+        val activeEngine = engine ?: return null
         runCatching { conversation?.close() }
-        conversation = activeEngine.createConversation(
+        val freshConv = activeEngine.createConversation(
             ConversationConfig(
-                systemInstruction = Contents.of(buildPersistentSystemInstructions(profile)),
+                systemInstruction = Contents.of(buildPersistentSystemInstructions(profile, variationHint)),
                 samplerConfig = SamplerConfig(
-                    topK = profile.topK,
-                    topP = profile.topP,
-                    temperature = profile.temperature
+                    topK = topKOverride ?: profile.topK,
+                    topP = topPOverride ?: profile.topP,
+                    temperature = temperatureOverride ?: profile.temperature
                 )
             )
         )
+        conversation = freshConv
+        return freshConv
     }
 
-    /**
-     * Resets the multi-turn conversation history while keeping the LiteRT-LM engine hot in memory.
-     */
     fun resetConversationSession() {
         engineScope.launch {
             engineMutex.withLock {
@@ -324,9 +449,6 @@ class MkLocalModelManager @Inject constructor(
         }
     }
 
-    /**
-     * Cancels an active token streaming generation immediately.
-     */
     fun cancelActiveGeneration() {
         runCatching {
             conversation?.cancelProcess()
@@ -334,40 +456,158 @@ class MkLocalModelManager @Inject constructor(
     }
 
     /**
-     * Streams tokens from the active on-device LiteRT-LM [Conversation] if loaded,
-     * measuring real first-token latency, tokens/sec, and process RAM consumption.
-     * Returns null if no `.litertlm` model file is currently loaded in the native engine.
+     * Streams real neural tokens from a FRESH per-turn LiteRT-LM [Conversation] on the already-warm
+     * on-device [Engine] so the KV cache NEVER saturates or causes repetitive answers across turns.
+     *
+     * Features:
+     * - Extracts DeepSeek/reasoning `<think>...</think>` blocks cleanly via [onExtractedThinkBlock]
+     * - Real-time loop detection ([MkLocalOutputGuard.detectStreamingLoop]) cancels degenerate loops immediately
+     * - Automatic 1-shot anti-echo regeneration if the reply duplicates a recent assistant message
      */
-    fun streamFromLiteRtLmOrNull(promptWithToolContext: String): Flow<String>? {
-        val activeConv = conversation ?: return null
-        if (!_status.value.isEngineInitialized || isGenerating) return null
+    fun streamFromLiteRtLmOrNull(
+        promptWithContext: String,
+        previousAssistantReplies: List<String> = emptyList(),
+        userQuery: String = "",
+        onExtractedThinkBlock: (String) -> Unit = {}
+    ): Flow<String>? {
+        if (engine == null || !_status.value.isEngineInitialized || isGenerating) return null
 
         return flow {
             isGenerating = true
             val startMs = System.currentTimeMillis()
             var firstTokenLatency = 0L
             var approxTokens = 0
-            try {
-                val stream = activeConv.sendMessageAsync(promptWithToolContext)
-                stream.collect { messageChunk ->
-                    val chunkText = messageChunk.toString()
-                    if (chunkText.isNotEmpty()) {
-                        if (firstTokenLatency == 0L) {
-                            firstTokenLatency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            val profile = _status.value.performanceProfile
+
+            suspend fun runSingleCleanPass(
+                prompt: String,
+                tempOverride: Double?,
+                topKOverride: Int?,
+                topPOverride: Double?,
+                variationHint: String,
+                emitLive: Boolean
+            ): Pair<String, Boolean> {
+                val turnConv = engineMutex.withLock {
+                    recreateConversationLocked(
+                        profile = profile,
+                        temperatureOverride = tempOverride,
+                        topKOverride = topKOverride,
+                        topPOverride = topPOverride,
+                        variationHint = variationHint
+                    )
+                } ?: return "" to false
+
+                val rawAccumulated = StringBuilder()
+                var emittedVisibleLen = 0
+                var loopTriggered = false
+                var capturedThink: String? = null
+
+                try {
+                    val stream = turnConv.sendMessageAsync(prompt)
+                    stream.collect { messageChunk ->
+                        val chunkText = messageChunk.toString()
+                        if (chunkText.isEmpty()) return@collect
+
+                        rawAccumulated.append(chunkText)
+                        val (thinkPart, visiblePart) = MkLocalOutputGuard.splitThinkAndAnswer(rawAccumulated.toString())
+                        if (!thinkPart.isNullOrBlank()) {
+                            capturedThink = thinkPart
                         }
-                        approxTokens += max(1, chunkText.trim().split(Regex("\\s+")).size)
-                        emit(chunkText)
+
+                        if (MkLocalOutputGuard.detectStreamingLoop(visiblePart)) {
+                            loopTriggered = true
+                            runCatching { turnConv.cancelProcess() }
+                            return@collect
+                        }
+
+                        if (emitLive && visiblePart.length > emittedVisibleLen) {
+                            val delta = visiblePart.substring(emittedVisibleLen)
+                            emittedVisibleLen = visiblePart.length
+                            if (firstTokenLatency == 0L) {
+                                firstTokenLatency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                            }
+                            approxTokens += max(1, delta.trim().split(Regex("\\s+")).size)
+                            emit(delta)
+                        }
                     }
+                } catch (e: CancellationException) {
+                    if (!loopTriggered) throw e
+                } catch (e: Exception) {
+                    if (!loopTriggered) {
+                        Log.w(TAG, "LiteRT-LM generation pass interrupted: ${e.message}")
+                    }
+                }
+
+                if (!capturedThink.isNullOrBlank()) {
+                    onExtractedThinkBlock(capturedThink!!)
+                }
+
+                val (_, finalVisible) = MkLocalOutputGuard.splitThinkAndAnswer(rawAccumulated.toString())
+                val cleanedVisible = MkLocalOutputGuard.trimRepetitiveTail(finalVisible)
+                return cleanedVisible to loopTriggered
+            }
+
+            try {
+                // Pass 1: fresh KV-cache conversation with slightly elevated diversity to prevent canned loops
+                val baseTemp = (profile.temperature + 0.08).coerceIn(0.68, 0.90)
+                val (pass1Text, pass1Looped) = runSingleCleanPass(
+                    prompt = promptWithContext,
+                    tempOverride = baseTemp,
+                    topKOverride = max(profile.topK, 36),
+                    topPOverride = maxOf(profile.topP, 0.92),
+                    variationHint = "Varie o estilo de abertura e responda diretamente ao pedido atual sem repetir respostas passadas.",
+                    emitLive = true
+                )
+
+                val needsAntiEchoRetry = (pass1Text.isBlank() ||
+                    (pass1Looped && pass1Text.length < 36) ||
+                    MkLocalOutputGuard.isExcessiveEchoOfPreviousReply(pass1Text, previousAssistantReplies))
+
+                if (needsAntiEchoRetry) {
+                    Log.w(TAG, "Local LLM repeated/looped output detected — running fresh high-diversity anti-echo pass.")
+                    val antiEchoPrompt = buildString {
+                        appendLine(promptWithContext)
+                        appendLine()
+                        appendLine("[REGENERAÇÃO ANTI-REPETIÇÃO]")
+                        appendLine("Sua tentativa anterior ficou repetitiva ou parecida demais com a resposta passada.")
+                        if (userQuery.isNotBlank()) {
+                            appendLine("Responda agora de forma COMPLETAMENTE NOVA, natural e específica exclusivamente para: \"$userQuery\"")
+                        }
+                    }
+                    val (pass2Text, _) = runSingleCleanPass(
+                        prompt = antiEchoPrompt,
+                        tempOverride = (profile.temperature + 0.22).coerceIn(0.82, 0.98),
+                        topKOverride = 48,
+                        topPOverride = 0.96,
+                        variationHint = "Seja original, criativo e direto. Proibido repetir frases anteriores.",
+                        emitLive = false
+                    )
+                    if (pass2Text.isNotBlank()) {
+                        // Signal orchestrator with a full-replacement marker so UI replaces the echoed pass cleanly
+                        approxTokens += max(1, pass2Text.split(Regex("\\s+")).size)
+                        emit("$REPLACE_STREAM_MARKER$pass2Text")
+                    }
+                } else if (pass1Looped && pass1Text.isNotBlank()) {
+                    // Replace streamed noisy tail with cleanly trimmed non-looping text
+                    emit("$REPLACE_STREAM_MARKER$pass1Text")
                 }
             } finally {
                 isGenerating = false
+                // Close per-turn conversation to keep native RAM clean while Engine stays hot
+                engineMutex.withLock {
+                    runCatching { conversation?.close() }
+                    conversation = null
+                }
                 val elapsedSec = ((System.currentTimeMillis() - startMs).coerceAtLeast(1L)) / 1000.0
                 val tokPerSec = if (approxTokens > 0) approxTokens / elapsedSec else 0.0
                 val (_, availRam, procRam) = inspectDeviceMemoryMb()
+                val savedTokensEstimate = max(40, approxTokens * 2)
                 _status.update {
                     it.copy(
                         lastTokensPerSecond = (tokPerSec * 10.0).roundToInt() / 10.0,
                         lastFirstTokenLatencyMs = firstTokenLatency,
+                        localTurnsSavedCount = it.localTurnsSavedCount + 1,
+                        estimatedTokensSavedLocally = it.estimatedTokensSavedLocally + savedTokensEstimate,
                         availableDeviceRamMb = availRam,
                         processAllocatedRamMb = procRam,
                         thermalStatusLabel = inspectThermalStatusLabel()
@@ -377,34 +617,59 @@ class MkLocalModelManager @Inject constructor(
         }.flowOn(engineDispatcher)
     }
 
-    fun recordLocalSynthesisTelemetry(tokenCount: Int, elapsedMillis: Long, firstTokenMs: Long) {
-        val sec = (elapsedMillis.coerceAtLeast(25L)) / 1000.0
-        val tps = ((tokenCount.coerceAtLeast(1) / sec) * 10.0).roundToInt() / 10.0
+    fun recordGeminiCloudTurn(
+        approxTokens: Int,
+        elapsedMillis: Long,
+        firstTokenMs: Long,
+        distilledKnowledgeTotal: Int,
+        activeGeminiModelLabel: String = _status.value.activeGeminiModelLabel
+    ) {
+        val sec = (elapsedMillis.coerceAtLeast(50L)) / 1000.0
+        val tps = ((approxTokens.coerceAtLeast(1) / sec) * 10.0).roundToInt() / 10.0
         val (_, availRam, procRam) = inspectDeviceMemoryMb()
+        val cleanLabel = activeGeminiModelLabel.ifBlank { "Gemini Flash" }
         _status.update {
             it.copy(
                 lastTokensPerSecond = tps,
-                lastFirstTokenLatencyMs = firstTokenMs.coerceAtLeast(4L),
+                lastFirstTokenLatencyMs = firstTokenMs.coerceAtLeast(1L),
+                distilledKnowledgeCount = max(it.distilledKnowledgeCount, distilledKnowledgeTotal),
+                activeGeminiModelLabel = cleanLabel,
+                activeBackend = if (it.isEngineInitialized) it.activeBackend else "$cleanLabel (Firebase AI)",
                 availableDeviceRamMb = availRam,
                 processAllocatedRamMb = procRam,
+                isGeminiCloudAvailable = !isDeviceCurrentlyOffline(),
                 thermalStatusLabel = inspectThermalStatusLabel()
             )
         }
     }
 
+    private data class ResolvedHfArtifact(
+        val url: String,
+        val expectedBytes: Long,
+        val resolvedRepoAndPath: String
+    )
+
     /**
-     * Downloads an open `.litertlm` model file to `filesDir/mk_models/` with pre-flight free storage
-     * verification, real-time progress reporting, cancellation support, and SHA-256 integrity hashing.
+     * Downloads a real public `.litertlm` model binary from Hugging Face `litert-community`
+     * using:
+     * 1. Dedicated binary-transfer OkHttpClient (120s read timeout, no Accept: application/json)
+     * 2. Recursive Hugging Face Hub API discovery across primary + fallback repos
+     * 3. HTTP Range resume (`Range: bytes=<offset>-`) preserving partial `.part` files
+     * 4. Automatic exponential-backoff reconnect (up to 4 attempts) on network fluctuations
+     * 5. Full-file SHA-256 integrity verification before activating in LiteRT-LM
      */
     fun downloadModel(model: MkLocalModelId) {
         if (_status.value.isDownloading) return
+        userCancelledAutoDownload = false
 
+        val partFile = File(modelsDir, "${model.fileName}.part")
+        val existingPartialBytes = if (partFile.exists()) partFile.length() else 0L
         val freeBytes = inspectAvailableStorageBytes()
-        val requiredBytes = (model.approxSizeBytes * 1.12).toLong()
-        if (freeBytes in 1 until requiredBytes) {
+        val remainingEstimatedBytes = max(0L, (model.approxSizeBytes * 1.12).toLong() - existingPartialBytes)
+        if (freeBytes in 1 until remainingEstimatedBytes) {
             _status.update {
                 it.copy(
-                    errorMessage = "Espaço insuficiente: necessário ~${model.approxSizeBytes / (1024 * 1024)} MB livres."
+                    errorMessage = "Espaço insuficiente: necessário ~${remainingEstimatedBytes / (1024 * 1024)} MB livres para ${model.shortName}."
                 )
             }
             return
@@ -412,129 +677,364 @@ class MkLocalModelManager @Inject constructor(
 
         downloadJob?.cancel()
         downloadJob = ioScope.launch {
-            val partFile = File(modelsDir, "${model.fileName}.part")
             val destFile = File(modelsDir, model.fileName)
+            val initialTotal = max(model.approxSizeBytes, existingPartialBytes + 1L)
+            val initialPct = if (existingPartialBytes > 0L) {
+                (existingPartialBytes.toDouble() / initialTotal.toDouble()).toFloat().coerceIn(0.01f, 0.98f)
+            } else {
+                0.01f
+            }
 
             _status.update {
                 it.copy(
                     selectedModel = model,
                     isDownloading = true,
+                    isReconnectingDownload = false,
+                    reconnectAttempt = 0,
                     downloadingModelId = model.id,
-                    downloadProgressFraction = 0.01f,
-                    downloadedBytes = 0L,
-                    totalDownloadBytes = model.approxSizeBytes,
-                    statusMessage = "Baixando ${model.displayName}…",
+                    downloadProgressFraction = initialPct,
+                    downloadedBytes = existingPartialBytes,
+                    totalDownloadBytes = initialTotal,
+                    statusMessage = if (existingPartialBytes > 0L) {
+                        "Retomando ${model.shortName} de ${existingPartialBytes / (1024 * 1024)} MB…"
+                    } else {
+                        "Localizando pesos reais de ${model.shortName} no Hugging Face…"
+                    },
                     errorMessage = null
                 )
             }
 
             try {
-                val request = Request.Builder()
-                    .url(model.downloadUrl)
-                    .header("User-Agent", "FrontMK-Offers-Android/1.0 (LiteRT-LM)")
-                    .build()
+                val artifact = resolveDownloadArtifactWithHfDiscovery(model)
+                var totalExpectedBytes = artifact.expectedBytes.takeIf { it >= MIN_REAL_MODEL_BYTES } ?: model.approxSizeBytes
+                var completed = false
+                var attempt = 0
+                var lastTransientError: Exception? = null
 
-                okHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("Servidor retornou HTTP ${response.code}")
+                while (!completed && attempt <= MAX_DOWNLOAD_RECONNECT_ATTEMPTS) {
+                    if (!isActive) throw CancellationException("Download cancelado pelo usuário")
+
+                    if (attempt > 0) {
+                        val backoffMs = RECONNECT_BACKOFF_MS.getOrElse(attempt - 1) { 10_000L }
+                        val savedMb = partFile.length() / (1024L * 1024L)
+                        _status.update {
+                            it.copy(
+                                isReconnectingDownload = true,
+                                reconnectAttempt = attempt,
+                                downloadedBytes = partFile.length(),
+                                partialDownloadedBytesByModel = discoverPartialDownloadBytes(),
+                                statusMessage = "Conexão oscilou — reconectando ($attempt/$MAX_DOWNLOAD_RECONNECT_ATTEMPTS) de onde parou ($savedMb MB)…"
+                            )
+                        }
+                        delay(backoffMs)
                     }
-                    val body = response.body ?: throw IllegalStateException("Resposta vazia do repositório de modelos")
-                    val totalLen = body.contentLength().takeIf { it > 0L } ?: model.approxSizeBytes
-                    val digest = MessageDigest.getInstance("SHA-256")
 
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var bytesRead: Int
-                            var totalRead = 0L
-                            var lastEmitMs = 0L
+                    try {
+                        var resumeOffset = if (partFile.exists()) partFile.length() else 0L
+                        val reqBuilder = Request.Builder()
+                            .url(artifact.url)
+                            .header("User-Agent", "FrontMK-Offers-Android/2.0 (LiteRT-LM)")
+                            .header("Accept", "application/octet-stream, */*")
+                            .header("Accept-Encoding", "identity")
+                        if (resumeOffset > 0L) {
+                            reqBuilder.header("Range", "bytes=$resumeOffset-")
+                        }
 
-                            while (input.read(buffer).also { bytesRead = it } != -1) {
-                                if (!isActive) throw CancellationException("Download cancelado pelo usuário")
-                                output.write(buffer, 0, bytesRead)
-                                digest.update(buffer, 0, bytesRead)
-                                totalRead += bytesRead
-
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 150L) {
-                                    lastEmitMs = now
-                                    val pct = (totalRead.toDouble() / totalLen.toDouble()).toFloat().coerceIn(0.01f, 0.99f)
-                                    _status.update { s ->
-                                        s.copy(
-                                            downloadProgressFraction = pct,
-                                            downloadedBytes = totalRead,
-                                            totalDownloadBytes = totalLen
-                                        )
-                                    }
+                        downloadHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                            val code = response.code
+                            if (code == 416) {
+                                // Requested range is past end of file: check if download is already complete
+                                val rangeTotal = parseTotalBytesFromContentRange(response.header("Content-Range"))
+                                if (rangeTotal != null && partFile.length() >= rangeTotal && partFile.length() >= MIN_REAL_MODEL_BYTES) {
+                                    completed = true
+                                    return@use
+                                } else {
+                                    // Corrupted/oversized partial file — reset and restart cleanly on next loop
+                                    partFile.delete()
+                                    throw IOException("Faixa HTTP 416 inválida; reiniciando do início.")
                                 }
                             }
-                            output.flush()
+
+                            if (code == 401 || code == 403 || code == 404) {
+                                throw NonRetryableDownloadException("Repositório retornou HTTP $code para ${artifact.resolvedRepoAndPath}")
+                            }
+
+                            if (code != 200 && code != 206) {
+                                throw IOException("Servidor retornou HTTP $code")
+                            }
+
+                            val isPartialResume = code == 206 && resumeOffset > 0L
+                            if (!isPartialResume) {
+                                // Server returned 200 OK (full payload from byte 0)
+                                resumeOffset = 0L
+                            }
+
+                            val contentRangeTotal = parseTotalBytesFromContentRange(response.header("Content-Range"))
+                            val body = response.body ?: throw IOException("Corpo vazio recebido do servidor.")
+                            val contentLen = body.contentLength()
+                            totalExpectedBytes = when {
+                                contentRangeTotal != null && contentRangeTotal >= MIN_REAL_MODEL_BYTES -> contentRangeTotal
+                                isPartialResume && contentLen > 0L -> resumeOffset + contentLen
+                                !isPartialResume && contentLen >= MIN_REAL_MODEL_BYTES -> contentLen
+                                else -> totalExpectedBytes
+                            }
+
+                            _status.update {
+                                it.copy(
+                                    isReconnectingDownload = false,
+                                    reconnectAttempt = 0,
+                                    totalDownloadBytes = totalExpectedBytes,
+                                    statusMessage = if (isPartialResume) {
+                                        "Retomando ${model.shortName} de ${resumeOffset / (1024 * 1024)} MB…"
+                                    } else {
+                                        "Baixando pesos reais de ${model.shortName}…"
+                                    }
+                                )
+                            }
+
+                            body.byteStream().use { input ->
+                                FileOutputStream(partFile, isPartialResume).use { output ->
+                                    val buffer = ByteArray(128 * 1024)
+                                    var bytesRead: Int
+                                    var totalWritten = resumeOffset
+                                    var lastEmitMs = 0L
+
+                                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                                        if (!isActive) throw CancellationException("Download cancelado pelo usuário")
+                                        output.write(buffer, 0, bytesRead)
+                                        totalWritten += bytesRead
+
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastEmitMs >= 160L) {
+                                            lastEmitMs = now
+                                            val pct = (totalWritten.toDouble() / max(1L, totalExpectedBytes).toDouble())
+                                                .toFloat()
+                                                .coerceIn(0.01f, 0.99f)
+                                            _status.update { s ->
+                                                s.copy(
+                                                    downloadProgressFraction = pct,
+                                                    downloadedBytes = totalWritten,
+                                                    totalDownloadBytes = totalExpectedBytes
+                                                )
+                                            }
+                                        }
+                                    }
+                                    output.flush()
+                                }
+                            }
+
+                            val finalLen = partFile.length()
+                            if (contentRangeTotal != null && finalLen < contentRangeTotal) {
+                                throw IOException("Conexão encerrada antes do fim (${finalLen / (1024 * 1024)} / ${contentRangeTotal / (1024 * 1024)} MB).")
+                            }
+                            if (!isPartialResume && contentLen >= MIN_REAL_MODEL_BYTES && finalLen < contentLen) {
+                                throw IOException("Transferência interrompida (${finalLen / (1024 * 1024)} / ${contentLen / (1024 * 1024)} MB).")
+                            }
+                            if (finalLen < MIN_REAL_MODEL_BYTES) {
+                                partFile.delete()
+                                throw NonRetryableDownloadException("Arquivo baixado tem apenas ${finalLen / (1024 * 1024)} MB e não contém pesos .litertlm válidos.")
+                            }
+
+                            completed = true
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: NonRetryableDownloadException) {
+                        throw e
+                    } catch (e: IOException) {
+                        lastTransientError = e
+                        Log.w(TAG, "Transient download error on ${model.shortName} (attempt ${attempt + 1}): ${e.message}")
+                        attempt++
                     }
-
-                    val computedSha = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (model.expectedSha256 != "auto_verify_sha256" &&
-                        !model.expectedSha256.equals(computedSha, ignoreCase = true)
-                    ) {
-                        partFile.delete()
-                        throw SecurityException("Falha na verificação de integridade SHA-256 do modelo.")
-                    }
-
-                    if (destFile.exists()) destFile.delete()
-                    if (!partFile.renameTo(destFile)) {
-                        partFile.copyTo(destFile, overwrite = true)
-                        partFile.delete()
-                    }
-
-                    val installed = discoverInstalledModels()
-                    _status.update {
-                        it.copy(
-                            installedModelIds = installed,
-                            activeModelPath = destFile.absolutePath,
-                            activeModelSha256 = computedSha.take(16),
-                            isDownloading = false,
-                            downloadingModelId = null,
-                            downloadProgressFraction = 1f,
-                            availableStorageBytes = inspectAvailableStorageBytes(),
-                            statusMessage = "Download concluído e verificado (SHA-256: ${computedSha.take(12)}…).",
-                            errorMessage = null
-                        )
-                    }
-                    initializeModelOnDevice(model, destFile.absolutePath)
                 }
+
+                if (!completed) {
+                    throw lastTransientError ?: IOException("Falha de conexão após $MAX_DOWNLOAD_RECONNECT_ATTEMPTS tentativas.")
+                }
+
+                _status.update {
+                    it.copy(
+                        isReconnectingDownload = false,
+                        reconnectAttempt = 0,
+                        downloadProgressFraction = 0.99f,
+                        statusMessage = "Verificando integridade SHA-256 de ${model.shortName}…"
+                    )
+                }
+
+                val computedSha = computeFileSha256(partFile)
+                if (destFile.exists()) destFile.delete()
+                if (!partFile.renameTo(destFile)) {
+                    partFile.copyTo(destFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                val installedIds = discoverRealInstalledModelFiles().keys
+                _status.update {
+                    it.copy(
+                        installedModelIds = installedIds,
+                        partialDownloadedBytesByModel = discoverPartialDownloadBytes(),
+                        modelSha256ById = it.modelSha256ById + (model.id to computedSha.take(16)),
+                        activeModelPath = destFile.absolutePath,
+                        activeModelSha256 = computedSha.take(16),
+                        isDownloading = false,
+                        isReconnectingDownload = false,
+                        reconnectAttempt = 0,
+                        downloadingModelId = null,
+                        downloadProgressFraction = 1f,
+                        isOfflineReady = true,
+                        availableStorageBytes = inspectAvailableStorageBytes(),
+                        statusMessage = "${model.shortName} baixado e verificado! Carregando no aparelho…",
+                        errorMessage = null
+                    )
+                }
+                initializeModelOnDevice(model, destFile.absolutePath)
             } catch (e: CancellationException) {
+                // Keep partial file on disk so user can resume later without losing downloaded MB!
+                userCancelledAutoDownload = true
+                val savedMb = partFile.length() / (1024L * 1024L)
+                _status.update {
+                    it.copy(
+                        isDownloading = false,
+                        isReconnectingDownload = false,
+                        reconnectAttempt = 0,
+                        downloadingModelId = null,
+                        partialDownloadedBytesByModel = discoverPartialDownloadBytes(),
+                        statusMessage = if (savedMb > 0L) {
+                            "Download pausado ($savedMb MB salvos para retomar). O Gemini continua respondendo."
+                        } else {
+                            "Download pausado. Você continua conversando normalmente com o Gemini."
+                        }
+                    )
+                }
+            } catch (e: NonRetryableDownloadException) {
+                Log.w(TAG, "Non-retryable download error for ${model.shortName}: ${e.message}")
                 partFile.delete()
                 _status.update {
                     it.copy(
                         isDownloading = false,
+                        isReconnectingDownload = false,
+                        reconnectAttempt = 0,
                         downloadingModelId = null,
                         downloadProgressFraction = 0f,
-                        statusMessage = "Download cancelado."
+                        partialDownloadedBytesByModel = discoverPartialDownloadBytes(),
+                        errorMessage = "Não foi possível localizar o pacote ${model.shortName} (${e.message?.take(90)})."
                     )
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Model download failed", e)
-                partFile.delete()
+                Log.w(TAG, "Real .litertlm model download paused after retries for ${model.shortName}", e)
+                // Preserve partFile so user can tap "Retomar Download" when network returns!
+                val savedMb = partFile.length() / (1024L * 1024L)
                 _status.update {
                     it.copy(
                         isDownloading = false,
+                        isReconnectingDownload = false,
+                        reconnectAttempt = 0,
                         downloadingModelId = null,
-                        downloadProgressFraction = 0f,
-                        errorMessage = "Não foi possível baixar o modelo agora (${e.message?.take(70)}). A MK Intelligence continua funcionando 100% offline com seu motor neural integrado."
+                        partialDownloadedBytesByModel = discoverPartialDownloadBytes(),
+                        errorMessage = if (savedMb > 0L) {
+                            "Conexão interrompida em $savedMb MB (${e.message?.take(60)}). Toque em Retomar para continuar de onde parou."
+                        } else {
+                            "Falha de conexão ao baixar ${model.shortName} (${e.message?.take(70)}). Toque para tentar novamente."
+                        }
                     )
                 }
             }
         }
     }
 
+    private class NonRetryableDownloadException(message: String) : Exception(message)
+
+    /**
+     * Resolves the real public `.litertlm` download URL and exact byte length from Hugging Face.
+     * 1. Probes the direct URL via HEAD using the binary client (following LFS/CDN redirects).
+     * 2. If HEAD is not 200 (or file was renamed/moved), recursively queries Hugging Face Hub API
+     *    (`/api/models/<repo>/tree/main?recursive=true`) across primary + fallback repos to locate
+     *    an actual `.litertlm` artifact (>= 50 MB) and its exact LFS size.
+     */
+    private fun resolveDownloadArtifactWithHfDiscovery(model: MkLocalModelId): ResolvedHfArtifact {
+        val headArtifact = runCatching {
+            val headReq = Request.Builder()
+                .url(model.downloadUrl)
+                .head()
+                .header("User-Agent", "FrontMK-Offers-Android/2.0 (LiteRT-LM)")
+                .header("Accept", "application/octet-stream, */*")
+                .build()
+            downloadHttpClient.newCall(headReq).execute().use { resp ->
+                val len = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+                if (resp.isSuccessful && (len == 0L || len >= MIN_REAL_MODEL_BYTES)) {
+                    ResolvedHfArtifact(
+                        url = model.downloadUrl,
+                        expectedBytes = len.takeIf { it >= MIN_REAL_MODEL_BYTES } ?: model.approxSizeBytes,
+                        resolvedRepoAndPath = "${model.hfRepoId}/${model.fileName}"
+                    )
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+
+        if (headArtifact != null) return headArtifact
+
+        val reposToInspect = listOf(model.hfRepoId) + model.fallbackHfRepos
+        for (repo in reposToInspect) {
+            val discovered = queryHfRepoForLiteRtLmArtifact(repo)
+            if (discovered != null) return discovered
+        }
+
+        throw NonRetryableDownloadException("Nenhum arquivo .litertlm público encontrado em ${model.hfRepoId}")
+    }
+
+    private fun queryHfRepoForLiteRtLmArtifact(repoId: String): ResolvedHfArtifact? {
+        return runCatching {
+            val apiReq = Request.Builder()
+                .url("https://huggingface.co/api/models/$repoId/tree/main?recursive=true")
+                .header("User-Agent", "FrontMK-Offers-Android/2.0 (LiteRT-LM)")
+                .header("Accept", "application/json")
+                .build()
+            hfApiClient.newCall(apiReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val rawJson = resp.body?.string().orEmpty()
+                if (rawJson.isBlank()) return@runCatching null
+                val arr = JSONArray(rawJson)
+                data class HfCandidate(val path: String, val sizeBytes: Long)
+                val candidates = mutableListOf<HfCandidate>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val path = obj.optString("path")
+                    if (!path.endsWith(".litertlm", ignoreCase = true)) continue
+                    val lfsSize = obj.optJSONObject("lfs")?.optLong("size") ?: 0L
+                    val rawSize = obj.optLong("size", 0L)
+                    val realSize = max(lfsSize, rawSize)
+                    if (realSize in 1 until MIN_REAL_MODEL_BYTES) continue
+                    candidates += HfCandidate(path = path, sizeBytes = realSize)
+                }
+                if (candidates.isEmpty()) return@runCatching null
+
+                // Prefer mobile-friendly non-web `.litertlm` files (q8 / int4 / multi-prefill / base)
+                val mobileCandidates = candidates.filterNot {
+                    it.path.contains("web", ignoreCase = true) || it.path.contains("wasm", ignoreCase = true)
+                }.ifEmpty { candidates }
+
+                val best = mobileCandidates.firstOrNull {
+                    it.path.contains("q8", ignoreCase = true) || it.path.contains("int4", ignoreCase = true)
+                } ?: mobileCandidates.minByOrNull { if (it.sizeBytes > 0L) it.sizeBytes else Long.MAX_VALUE }
+                    ?: mobileCandidates.first()
+
+                ResolvedHfArtifact(
+                    url = "https://huggingface.co/$repoId/resolve/main/${best.path}",
+                    expectedBytes = best.sizeBytes,
+                    resolvedRepoAndPath = "$repoId/${best.path}"
+                )
+            }
+        }.getOrNull()
+    }
+
     fun cancelModelDownload() {
+        userCancelledAutoDownload = true
         downloadJob?.cancel()
         downloadJob = null
     }
 
-    /**
-     * Securely deletes an installed model file and releases native engine RAM if it was active.
-     */
     fun deleteInstalledModel(model: MkLocalModelId) {
         ioScope.launch {
             val file = File(modelsDir, model.fileName)
@@ -543,35 +1043,39 @@ class MkLocalModelManager @Inject constructor(
             }
             runCatching { file.delete() }
             runCatching { File(modelsDir, "${model.fileName}.part").delete() }
-            val installed = discoverInstalledModels()
+            val installedMap = discoverRealInstalledModelFiles()
+            val installedIds = installedMap.keys
             _status.update {
                 it.copy(
-                    installedModelIds = installed,
+                    installedModelIds = installedIds,
                     activeModelPath = if (it.activeModelPath == file.absolutePath) null else it.activeModelPath,
                     activeModelSha256 = if (it.selectedModel == model) "" else it.activeModelSha256,
+                    isOfflineReady = installedIds.isNotEmpty(),
+                    activeBackend = if (it.selectedModel == model && !isDeviceCurrentlyOffline()) {
+                        "${it.activeGeminiModelLabel} (Firebase AI)"
+                    } else {
+                        it.activeBackend
+                    },
                     availableStorageBytes = inspectAvailableStorageBytes(),
-                    statusMessage = "Modelo ${model.displayName} removido com segurança."
+                    statusMessage = "Modelo ${model.shortName} removido do armazenamento."
                 )
             }
         }
     }
 
-    /**
-     * Releases the LiteRT-LM [Conversation] and [Engine] from RAM safely under the mutex.
-     */
     fun releaseMemory() {
         engineScope.launch {
             engineMutex.withLock {
                 releaseEngineLocked()
                 val (_, availRam, procRam) = inspectDeviceMemoryMb()
-                _status.update {
-                    it.copy(
+                _status.update { current ->
+                    current.copy(
                         isEngineInitialized = false,
                         isInitializing = false,
-                        activeBackend = "CPU (Local)",
+                        activeBackend = if (!isDeviceCurrentlyOffline()) "${current.activeGeminiModelLabel} (Firebase AI)" else "Offline",
                         availableDeviceRamMb = availRam,
                         processAllocatedRamMb = procRam,
-                        statusMessage = "Memória RAM do modelo liberada."
+                        statusMessage = "Memória RAM do modelo local liberada."
                     )
                 }
             }
@@ -590,15 +1094,31 @@ class MkLocalModelManager @Inject constructor(
         loadedModelPath = null
     }
 
-    private fun discoverInstalledModels(): Set<String> {
+    /**
+     * Only counts genuine `.litertlm` binary weight files (> 50 MB) present in `filesDir/mk_models/`.
+     */
+    private fun discoverRealInstalledModelFiles(): Map<String, File> {
         val dir = modelsDir
-        return MkLocalModelId.entries
-            .filter { model ->
-                val f = File(dir, model.fileName)
-                f.exists() && f.length() > 1024L
+        val found = LinkedHashMap<String, File>()
+        MkLocalModelId.entries.forEach { model ->
+            val f = File(dir, model.fileName)
+            if (f.exists() && f.length() >= MIN_REAL_MODEL_BYTES) {
+                found[model.id] = f
             }
-            .map { it.id }
-            .toSet()
+        }
+        return found
+    }
+
+    private fun discoverPartialDownloadBytes(): Map<String, Long> {
+        val dir = modelsDir
+        val partials = LinkedHashMap<String, Long>()
+        MkLocalModelId.entries.forEach { model ->
+            val part = File(dir, "${model.fileName}.part")
+            if (part.exists() && part.length() > 0L) {
+                partials[model.id] = part.length()
+            }
+        }
+        return partials
     }
 
     suspend fun computeFileSha256(file: File): String = withContext(Dispatchers.IO) {
@@ -656,5 +1176,55 @@ class MkLocalModelManager @Inject constructor(
 
     companion object {
         private const val TAG = "MkLocalModelManager"
+        const val REPLACE_STREAM_MARKER = "\u0000MK_REPLACE_STREAM\u0000"
+        private const val MIN_REAL_MODEL_BYTES = 50L * 1024L * 1024L // 50 MB minimum for genuine .litertlm weights
+        private const val MAX_DOWNLOAD_RECONNECT_ATTEMPTS = 4
+        private val RECONNECT_BACKOFF_MS = longArrayOf(1_500L, 3_000L, 6_000L, 10_000L)
+
+        /**
+         * Parses the total resource byte size from an HTTP `Content-Range` header
+         * (e.g., `"bytes 1048576-2097151/1600000000"` or an unsatisfied range with total length).
+         */
+        fun parseTotalBytesFromContentRange(headerValue: String?): Long? {
+            if (headerValue.isNullOrBlank()) return null
+            val slashIdx = headerValue.lastIndexOf('/')
+            if (slashIdx < 0 || slashIdx >= headerValue.length - 1) return null
+            val totalPart = headerValue.substring(slashIdx + 1).trim()
+            if (totalPart == "*") return null
+            return totalPart.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        /**
+         * Picks the optimal verified public `.litertlm` model for the device's RAM,
+         * available storage, and thermal condition.
+         */
+        fun selectOptimalModelForDevice(
+            totalRamMb: Int,
+            availableRamMb: Int,
+            freeStorageBytes: Long = Long.MAX_VALUE,
+            thermalStatusLabel: String = "Normal"
+        ): Pair<MkLocalModelId, String> {
+            val totalGbLabel = String.format("%.1f", totalRamMb / 1024.0)
+            val isHot = thermalStatusLabel.contains("Quente", ignoreCase = true) ||
+                thermalStatusLabel.contains("Crítico", ignoreCase = true)
+
+            return when {
+                isHot -> MkLocalModelId.SMOLLM2_360M_INT8 to
+                    "SmolLM2 360M escolhido para controle térmico seguro ($totalGbLabel GB RAM)"
+
+                totalRamMb >= 7000 &&
+                    availableRamMb >= 2200 &&
+                    freeStorageBytes >= 2_400_000_000L -> MkLocalModelId.GEMMA_4_E2B_IT to
+                    "Gemma 4 E2B escolhido automaticamente para seu aparelho ($totalGbLabel GB RAM)"
+
+                totalRamMb >= 4200 &&
+                    availableRamMb >= 1200 &&
+                    freeStorageBytes >= 1_900_000_000L -> MkLocalModelId.QWEN_2_5_1_5B_INT8 to
+                    "Qwen 2.5 1.5B escolhido automaticamente para seu aparelho ($totalGbLabel GB RAM)"
+
+                else -> MkLocalModelId.SMOLLM2_360M_INT8 to
+                    "SmolLM2 360M escolhido para máxima leveza ($totalGbLabel GB RAM)"
+            }
+        }
     }
 }

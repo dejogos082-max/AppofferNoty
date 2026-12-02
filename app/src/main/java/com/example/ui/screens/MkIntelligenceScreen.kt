@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.OfflineBolt
@@ -53,12 +54,15 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,11 +133,13 @@ fun MkIntelligenceScreen(
     onSelectReasoningDisplayMode: (MkReasoningDisplayMode) -> Unit = {},
     onSubmitMessageFeedback: (String, Boolean) -> Unit = { _, _ -> },
     onSelectLocalModel: (MkLocalModelId) -> Unit = {},
+    onEnableAutoLocalModel: () -> Unit = {},
     onDownloadLocalModel: (MkLocalModelId) -> Unit = {},
     onCancelModelDownload: () -> Unit = {},
     onDeleteLocalModel: (MkLocalModelId) -> Unit = {},
     onSelectPerformanceProfile: (MkPerformanceProfile) -> Unit = {},
     onReleaseModelMemory: () -> Unit = {},
+    onEnsureAutoDownload: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -146,6 +152,10 @@ fun MkIntelligenceScreen(
 
     val primaryBg = MaterialTheme.colorScheme.primary
     val primaryFg = resolveAuthContrastForeground(primaryBg, MaterialTheme.colorScheme.onPrimary)
+
+    LaunchedEffect(Unit) {
+        onEnsureAutoDownload()
+    }
 
     LaunchedEffect(state.messages.size, state.isAnalyzing, state.activeThinkingSteps.size) {
         if (activeTab == MkDisplayTab.CHAT) {
@@ -177,6 +187,7 @@ fun MkIntelligenceScreen(
             onSelectKnowledgePackTier = onSelectKnowledgePackTier,
             onClearKnowledgePack = onClearKnowledgePack,
             onSelectLocalModel = onSelectLocalModel,
+            onEnableAutoLocalModel = onEnableAutoLocalModel,
             onDownloadLocalModel = onDownloadLocalModel,
             onCancelModelDownload = onCancelModelDownload,
             onDeleteLocalModel = onDeleteLocalModel,
@@ -238,9 +249,9 @@ fun MkIntelligenceScreen(
                         )
                         Text(
                             text = if (state.isAnalyzing) {
-                                "Pensando nas melhores opções…"
+                                state.currentThinkingLabel.ifBlank { "Pensando na resposta…" }
                             } else {
-                                "Sua assistente de ofertas"
+                                "Conversa inteligente & ofertas"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -301,7 +312,7 @@ fun MkIntelligenceScreen(
                 }
             }
 
-            // 1B. Local Model, Offline Status & Reasoning Display Selector Bar
+            // 1B. Hybrid AI Status (Real LiteRT-LM Local / Gemini 3.8 Flash Cloud) & Display Mode Bar
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -310,11 +321,22 @@ fun MkIntelligenceScreen(
                     .testTag("mk_local_status_row")
             ) {
                 item(key = "offline_badge") {
+                    val modelStatus = state.localModelStatus
+                    val hybridModeLabel = when {
+                        modelStatus.isEngineInitialized -> "LiteRT-LM • 0 tokens"
+                        modelStatus.isDownloading && modelStatus.isReconnectingDownload -> "Reconectando (${modelStatus.reconnectAttempt}/4)…"
+                        modelStatus.isDownloading -> "Baixando Local • ${(modelStatus.downloadProgress * 100f).roundToInt()}%"
+                        !state.isDeviceOffline -> "${modelStatus.activeGeminiModelLabel} • Híbrido"
+                        else -> "Offline • Baixe .litertlm"
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier.testTag("mk_offline_ready_badge")
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showMemorySheet = true }
+                            .testTag("mk_offline_ready_badge")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -322,13 +344,13 @@ fun MkIntelligenceScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.OfflineBolt,
-                                contentDescription = "100% Local e Offline",
+                                imageVector = if (modelStatus.isDownloading) Icons.Filled.CloudDownload else Icons.Filled.OfflineBolt,
+                                contentDescription = "Status da IA híbrida",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "100% Local • Offline",
+                                text = hybridModeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -341,8 +363,8 @@ fun MkIntelligenceScreen(
                     val speedSuffix = if (modelStatus.lastTokensPerSecond > 0.0) {
                         " • ${String.format("%.0f", modelStatus.lastTokensPerSecond)} tok/s"
                     } else ""
-                    val ramSuffix = if (modelStatus.processAllocatedRamMb > 0L) {
-                        " • ${modelStatus.processAllocatedRamMb} MB"
+                    val savedSuffix = if (modelStatus.estimatedTokensSavedLocally > 0) {
+                        " • ${modelStatus.estimatedTokensSavedLocally} tok salvos"
                     } else ""
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -360,12 +382,12 @@ fun MkIntelligenceScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Memory,
-                                contentDescription = "Modelo carregado",
+                                contentDescription = "Modelo ativo",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "${modelStatus.activeBackend}$speedSuffix$ramSuffix",
+                                text = "${modelStatus.activeBackend}$speedSuffix$savedSuffix",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -402,6 +424,98 @@ fun MkIntelligenceScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                    }
+                }
+            }
+
+            // 1C. Live Auto-Download Progress Card for real .litertlm weights
+            AnimatedVisibility(
+                visible = state.localModelStatus.isDownloading,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                val modelStatus = state.localModelStatus
+                val downloadingModel = MkLocalModelId.entries.firstOrNull {
+                    it.id == modelStatus.downloadingModelId
+                } ?: modelStatus.selectedModel
+                val pct = (modelStatus.downloadProgress * 100f).roundToInt()
+                val dlMb = modelStatus.downloadedBytes / (1024L * 1024L)
+                val totalMb = (modelStatus.totalDownloadBytes.takeIf { it > 0L } ?: downloadingModel.approxSizeBytes) / (1024L * 1024L)
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mk_auto_download_progress_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudDownload,
+                                    contentDescription = "Baixando modelo local",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (modelStatus.isReconnectingDownload) {
+                                        "Reconectando (${modelStatus.reconnectAttempt}/4) • ${downloadingModel.shortName}"
+                                    } else {
+                                        "Baixando IA Local (${downloadingModel.shortName}) • $pct%"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCancelModelDownload,
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .testTag("mk_cancel_auto_download_button"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = "Pausar",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { modelStatus.downloadProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+
+                        Text(
+                            text = if (modelStatus.isReconnectingDownload) {
+                                "$dlMb / $totalMb MB preservados • Retomando automaticamente de onde parou…"
+                            } else {
+                                "$dlMb / $totalMb MB • Enquanto baixa, ${modelStatus.activeGeminiModelLabel} responde e ensina a MK."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -598,7 +712,7 @@ fun MkIntelligenceScreen(
                         onValueChange = { inputText = it },
                         placeholder = {
                             Text(
-                                text = "Ex: Quero o melhor notebook em promoção…",
+                                text = "Converse livremente ou peça uma oferta…",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

@@ -82,17 +82,19 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun localModelCatalog_includesRecommendedInt4PortugueseModelsAndProfiles() {
+    fun localModelCatalog_includesFourVerifiedUngatedLiteRtLmModelsAndProfiles() {
         val recommended = MkLocalModelId.entries.first { it.recommended }
-        assertEquals(MkLocalModelId.GEMMA_3_4B_IT_INT4, recommended)
-        assertEquals("INT4", recommended.quantization)
+        assertEquals(MkLocalModelId.QWEN_2_5_1_5B_INT8, recommended)
+        assertTrue(recommended.isPublicUngated)
         assertTrue(recommended.fileName.endsWith(".litertlm"))
+        assertTrue(recommended.downloadUrl.contains("huggingface.co/litert-community/"))
 
-        // Verify Qwen, Gemma 1B, and Llama 3.2 are also available
+        // Verify all 4 models are real verified ungated .litertlm repos
+        assertEquals(4, MkLocalModelId.entries.size)
+        assertTrue(MkLocalModelId.entries.all { it.isPublicUngated && it.fileName.endsWith(".litertlm") })
+
         val families = MkLocalModelId.entries.map { it.family }.toSet()
-        assertTrue(families.contains("Gemma 3"))
-        assertTrue(families.contains("Qwen 2.5"))
-        assertTrue(families.contains("Llama 3.2"))
+        assertEquals(setOf("Qwen 2.5", "DeepSeek R1", "Gemma 4", "SmolLM2"), families)
 
         // Verify Android performance profiles (Economy, Balanced, High Performance)
         assertEquals(3, MkPerformanceProfile.entries.size)
@@ -100,6 +102,31 @@ class MkLocalGenerativeIntelligenceTest {
             MkPerformanceProfile.ECONOMY.contextWindowTokens <
                 MkPerformanceProfile.HIGH_PERFORMANCE.contextWindowTokens
         )
+    }
+
+    @Test
+    fun geminiCloudBridge_detectsHttp404AndOrdersFallbackChainStartingWithPrimary() {
+        assertEquals("gemini-3.8-flash", MkGeminiCloudBridge.FALLBACK_CANDIDATES.first().modelName)
+        assertTrue(MkGeminiCloudBridge.FALLBACK_CANDIDATES.size >= 4)
+
+        // 404 / model-not-found detection
+        assertTrue(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 404: models/gemini-3.8-flash is not found")))
+        assertTrue(MkGeminiCloudBridge.isModelNotFound404(IllegalStateException("NOT_FOUND: model not found for API version")))
+        assertFalse(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 403 App Check token rejected")))
+
+        // Cached working candidate should be promoted to first slot
+        val working = MkGeminiCloudBridge.FALLBACK_CANDIDATES[2]
+        val ordered = MkGeminiCloudBridge.buildOrderedCandidateList(working)
+        assertEquals(working, ordered.first())
+        assertEquals(MkGeminiCloudBridge.FALLBACK_CANDIDATES.size, ordered.size)
+    }
+
+    @Test
+    fun httpRangeResumeParser_extractsTotalBytesFromContentRangeHeaders() {
+        assertEquals(1_600_000_000L, MkLocalModelManager.parseTotalBytesFromContentRange("bytes 1048576-2097151/1600000000"))
+        assertEquals(380_000_000L, MkLocalModelManager.parseTotalBytesFromContentRange("bytes */380000000"))
+        assertEquals(null, MkLocalModelManager.parseTotalBytesFromContentRange("bytes 0-100/*"))
+        assertEquals(null, MkLocalModelManager.parseTotalBytesFromContentRange(null))
     }
 
     @Test
@@ -112,7 +139,7 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun localToolTypes_includeAllSevenRequiredRealTools() {
+    fun localToolTypes_includeAllTenRealToolsIncludingClockCatalogAndWeb() {
         val toolIds = MkLocalToolType.entries.map { it.id }.toSet()
         assertEquals(
             setOf(
@@ -122,7 +149,10 @@ class MkLocalGenerativeIntelligenceTest {
                 "consultar_historico",
                 "consultar_memoria",
                 "ensinar_mk",
-                "consultar_preferencias"
+                "consultar_preferencias",
+                "consultar_data_hora",
+                "consultar_catalogo",
+                "pesquisar_internet"
             ),
             toolIds
         )
@@ -130,7 +160,6 @@ class MkLocalGenerativeIntelligenceTest {
 
     @Test
     fun followUpPriceStretchAndComparisonIntentDetection_handlesNaturalPortugueseQuestions() {
-        // Check intent parsing for the 8 open-ended questions & offer requests
         val cellOfferIntent = MkIntelligenceIntentParser.parse(
             "MK, quero um celular bom, mas não quero gastar muito até 1800"
         )
@@ -142,6 +171,58 @@ class MkLocalGenerativeIntelligenceTest {
             previousIntent = cellOfferIntent
         )
         assertNotEquals(cellOfferIntent.rawQuery, stretchIntent.rawQuery)
+    }
+
+    @Test
+    fun conversationalIntentClassifier_treatsGreetingsAndGeneralChatAsFreeChatWithoutOfferSearch() {
+        val freeChatInputs = listOf(
+            "olá",
+            "ola",
+            "oi",
+            "oi, tudo bem?",
+            "bom dia",
+            "boa noite",
+            "e aí, beleza?",
+            "qual a capital da França?",
+            "me conta uma curiosidade legal",
+            "obrigado pela ajuda!",
+            "como funciona a gravidade?"
+        )
+        freeChatInputs.forEach { prompt ->
+            val classified = MkLocalToolOrchestrator.classifyIntentStatic(
+                rawQuery = prompt,
+                hasRecentRecommendations = false,
+                availableCategoryNames = listOf("Tecnologia", "Casa", "Moda", "Games")
+            )
+            assertEquals(
+                "Prompt '$prompt' should be FREE_CHAT_OR_GREETING (never trigger product search)",
+                MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+                classified
+            )
+        }
+    }
+
+    @Test
+    fun conversationalIntentClassifier_triggersOfferSearchOnlyWhenProductOrPriceRequested() {
+        val shoppingInputs = listOf(
+            "quero um celular bom até 1800",
+            "notebook gamer em promoção",
+            "melhor oferta de fone bluetooth",
+            "procurando uma airfryer barata",
+            "qual o menor preço de smart tv 55 polegadas?"
+        )
+        shoppingInputs.forEach { prompt ->
+            val classified = MkLocalToolOrchestrator.classifyIntentStatic(
+                rawQuery = prompt,
+                hasRecentRecommendations = false,
+                availableCategoryNames = listOf("Tecnologia", "Casa", "Moda", "Games")
+            )
+            assertEquals(
+                "Prompt '$prompt' should trigger PRODUCT_SEARCH_OR_GENERAL",
+                MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+                classified
+            )
+        }
     }
 
     @Test
@@ -181,5 +262,184 @@ class MkLocalGenerativeIntelligenceTest {
         assertTrue(bullet1.bodySegments.any { it.isBold && it.text == "Tecnologia" })
         assertTrue(bullet1.bodySegments.all { !it.text.contains("*") })
     }
+
+    @Test
+    fun hybridModelRuntimeStatus_isHonestBeforeRealWeightsDownload() {
+        val status = MkLocalModelRuntimeStatus()
+        assertEquals(0, status.installedModelsCount)
+        assertTrue("Automatic RAM-based selection should be enabled by default", status.isAutoModelSelectionEnabled)
+        assertFalse("Local engine must NOT claim initialized before real .litertlm weights load", status.isEngineInitialized)
+        assertFalse("Offline readiness must be false before real .litertlm download completes", status.isOfflineReady)
+        assertTrue("Gemini Cloud should be available by default for hybrid mode", status.isGeminiCloudAvailable)
+        assertFalse(status.isModelFileReady(MkLocalModelId.QWEN_2_5_1_5B_INT8))
+    }
+
+    @Test
+    fun automaticModelSelection_picksOptimalRealLiteRtLmModelByDeviceRamStorageAndThermalState() {
+        // High-RAM device (8 GB, 3.2 GB free, plenty of storage, Normal thermal) -> Gemma 4 E2B
+        val (highRamModel, highRamReason) = MkLocalModelManager.selectOptimalModelForDevice(
+            totalRamMb = 8192,
+            availableRamMb = 3200,
+            freeStorageBytes = 5_000_000_000L,
+            thermalStatusLabel = "Normal"
+        )
+        assertEquals(MkLocalModelId.GEMMA_4_E2B_IT, highRamModel)
+        assertTrue(highRamReason.contains("Gemma 4 E2B"))
+
+        // Mid-RAM device (5 GB, 1.5 GB free, Normal thermal) -> Qwen 2.5 1.5B
+        val (midRamModel, midRamReason) = MkLocalModelManager.selectOptimalModelForDevice(
+            totalRamMb = 5120,
+            availableRamMb = 1500,
+            freeStorageBytes = 3_000_000_000L,
+            thermalStatusLabel = "Normal"
+        )
+        assertEquals(MkLocalModelId.QWEN_2_5_1_5B_INT8, midRamModel)
+        assertTrue(midRamReason.contains("Qwen 2.5 1.5B"))
+
+        // Low-RAM device (3 GB) -> SmolLM2 360M
+        val (lowRamModel, _) = MkLocalModelManager.selectOptimalModelForDevice(
+            totalRamMb = 3072,
+            availableRamMb = 800,
+            freeStorageBytes = 1_000_000_000L,
+            thermalStatusLabel = "Normal"
+        )
+        assertEquals(MkLocalModelId.SMOLLM2_360M_INT8, lowRamModel)
+
+        // Thermal throttling on a high-RAM device -> falls back safely to SmolLM2 360M
+        val (hotModel, hotReason) = MkLocalModelManager.selectOptimalModelForDevice(
+            totalRamMb = 12288,
+            availableRamMb = 6000,
+            freeStorageBytes = 8_000_000_000L,
+            thermalStatusLabel = "Quente (Controle Ativo)"
+        )
+        assertEquals(MkLocalModelId.SMOLLM2_360M_INT8, hotModel)
+        assertTrue(hotReason.contains("térmico"))
+    }
+
+    @Test
+    fun localOutputGuard_detectsLoopsEchoesAndExtractsDeepSeekThinkBlocks() {
+        // 1. DeepSeek <think>...</think> extraction keeps chat bubble clean
+        val rawWithThink = "<think>Verificando o horário local e o catálogo antes de responder.</think>Oi! Agora são 18:30 e o catálogo está cheio de novidades."
+        val (think, visible) = MkLocalOutputGuard.splitThinkAndAnswer(rawWithThink)
+        assertTrue(think != null && think.contains("horário local"))
+        assertFalse(visible.contains("<think>"))
+        assertTrue(visible.startsWith("Oi! Agora são 18:30"))
+
+        // 2. Streaming loop detection catches repeated sentences & phrase stutters
+        val looped = "Olá! Posso te ajudar com ofertas hoje mesmo no aplicativo. Olá! Posso te ajudar com ofertas hoje mesmo no aplicativo."
+        assertTrue(MkLocalOutputGuard.detectStreamingLoop(looped))
+        val normal = "Hoje é terça-feira e temos ótimas ofertas de tecnologia e casa no catálogo."
+        assertFalse(MkLocalOutputGuard.detectStreamingLoop(normal))
+
+        // 3. Echo detection catches verbatim or near-duplicate reply to previous assistant message
+        val prevReplies = listOf("Olá! Tudo ótimo por aqui, posso te ajudar a encontrar ofertas ou conversar sobre qualquer assunto.")
+        val echoed = "Olá! Tudo ótimo por aqui, posso te ajudar a encontrar ofertas ou conversar sobre qualquer assunto!"
+        val fresh = "A capital da França é Paris, famosa pela Torre Eiffel e pelo Museu do Louvre."
+        assertTrue(MkLocalOutputGuard.isExcessiveEchoOfPreviousReply(echoed, prevReplies))
+        assertFalse(MkLocalOutputGuard.isExcessiveEchoOfPreviousReply(fresh, prevReplies))
+    }
+
+    @Test
+    fun webSearchAutoTrigger_activatesForLiveFactsAndSkipsGreetingsAndLocalClock() {
+        assertFalse(
+            MkWebSearchService.shouldAutoSearchWeb(
+                rawQuery = "olá",
+                convIntent = MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+                isPureGreeting = true
+            )
+        )
+        assertFalse(
+            MkWebSearchService.shouldAutoSearchWeb(
+                rawQuery = "que horas são agora?",
+                convIntent = MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+                isPureGreeting = false
+            )
+        )
+        assertTrue(
+            MkWebSearchService.shouldAutoSearchWeb(
+                rawQuery = "qual a cotação do dólar hoje?",
+                convIntent = MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+                isPureGreeting = false
+            )
+        )
+        assertTrue(
+            MkWebSearchService.shouldAutoSearchWeb(
+                rawQuery = "pesquise na internet quem ganhou o último jogo",
+                convIntent = MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+                isPureGreeting = false
+            )
+        )
+    }
+
+    @Test
+    fun superContextPrompt_givesLocalAiLiveClockFullCatalogThinkingWebAndExactUserPrompt() {
+        val nowSnap = MkLocalContextHelper.captureCurrentDateTime(1_764_640_800_000L)
+        assertTrue(nowSnap.time24h.matches(Regex("""\d{2}:\d{2}""")))
+        assertTrue(MkLocalContextHelper.isDateOrTimeQuestion("que horas sao agora"))
+        assertTrue(MkLocalContextHelper.isCatalogExplorationQuestion("quais categorias existem no catalogo"))
+
+        val sampleOffers = listOf(
+            com.example.data.model.AffiliateOffer(
+                id = "off_1",
+                title = "Smartphone Galaxy A55 5G",
+                category = "Tecnologia",
+                originalPrice = 2499.0,
+                promoPrice = 1699.0,
+                discountPercent = 32,
+                flashDeal = true,
+                active = true
+            ),
+            com.example.data.model.AffiliateOffer(
+                id = "off_2",
+                title = "Air Fryer Mondial 5L",
+                category = "Casa",
+                originalPrice = 499.0,
+                promoPrice = 289.0,
+                discountPercent = 42,
+                flashDeal = false,
+                active = true
+            )
+        )
+        val catalogMap = MkLocalContextHelper.buildFullCatalogMap(sampleOffers, emptyList())
+        assertEquals(2, catalogMap.totalActiveOffers)
+        assertEquals(1, catalogMap.flashDealsCount)
+        assertTrue(catalogMap.compactContextBlock.contains("Tecnologia"))
+        assertTrue(catalogMap.compactContextBlock.contains("Casa"))
+
+        val prompt = MkLocalToolOrchestrator.buildSuperContextPromptStatic(
+            userQuery = "Que dia é hoje e o que tem no catálogo de casa?",
+            intentDescription = "Exploração de catálogo e relógio",
+            dateTimeSnapshot = nowSnap,
+            isOfflineNow = false,
+            catalogMap = catalogMap,
+            recommendations = emptyList(),
+            recentProducts = emptyList(),
+            webSearchResult = MkWebSearchResult(
+                query = "teste",
+                snippets = listOf(MkWebSnippet("Resumo Web", "Fato atualizado verificado na web.", "pt.wikipedia.org", "https://pt.wikipedia.org")),
+                durationMillis = 120L
+            ),
+            thinkingSteps = listOf(MkThinkingStep("s1", "Mapa carregado", "2 categorias mapeadas")),
+            executedTools = listOf(MkExecutedToolCall(MkLocalToolType.CONSULTAR_CATALOGO, "2 categorias", "2 ofertas ativas", 3L)),
+            semanticMemories = emptyList(),
+            previousMessages = emptyList(),
+            preferencesContext = "",
+            priceHistoryContext = "",
+            comparisonContext = "",
+            contradictionNote = null
+        )
+
+        assertTrue(prompt.contains("[DATA, HORA E CONEXÃO]"))
+        assertTrue(prompt.contains(nowSnap.shortDateBr))
+        assertTrue(prompt.contains("[CATÁLOGO COMPLETO DO APP]"))
+        assertTrue(prompt.contains("Air Fryer Mondial 5L"))
+        assertTrue(prompt.contains("[RESULTADOS REAIS DA INTERNET]"))
+        assertTrue(prompt.contains("pt.wikipedia.org"))
+        assertTrue(prompt.contains("[SEU PENSAMENTO COMPLETO E FERRAMENTAS DESTE TURNO]"))
+        assertTrue(prompt.contains("2 categorias mapeadas"))
+        assertTrue(prompt.contains("[MENSAGEM EXATA DO USUÁRIO AGORA]"))
+        assertTrue(prompt.contains("Que dia é hoje e o que tem no catálogo de casa?"))
+    }
 }
+
 

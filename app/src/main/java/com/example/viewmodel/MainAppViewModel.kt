@@ -52,6 +52,7 @@ import com.example.data.repository.OfflineCacheRepository
 import com.example.data.repository.OfflineCacheStats
 import com.example.domain.intelligence.MkBudgetTier
 import com.example.domain.intelligence.MkChatMessage
+import com.example.domain.intelligence.MkConversationalIntentType
 import com.example.domain.intelligence.MkDefaultQuickFilterChips
 import com.example.domain.intelligence.MkGuidedFilterState
 import com.example.domain.intelligence.MkIntelligenceEngine
@@ -309,10 +310,12 @@ class MainAppViewModel @Inject constructor(
         }
         viewModelScope.launch {
             mkLocalModelManager.status.collect { modelStatus ->
+                val distilledCount = runCatching { mkMemoryRepository.getDistilledKnowledgeCount() }.getOrDefault(0)
                 _mkIntelligenceState.update {
                     it.copy(
                         localModelStatus = modelStatus.copy(
-                            exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount()
+                            exportedLoraExamplesCount = mkMemoryRepository.getExportedLoraExamplesCount(),
+                            distilledKnowledgeCount = maxOf(modelStatus.distilledKnowledgeCount, distilledCount)
                         ),
                         isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
                     )
@@ -1147,6 +1150,11 @@ class MainAppViewModel @Inject constructor(
         mkLocalModelManager.downloadModel(model)
     }
 
+    fun enableAutoMkLocalModelSelection() {
+        mkLocalModelManager.enableAutoModelSelection()
+        _snackbarMessages.tryEmit("Modo automático ativado: melhor modelo local escolhido conforme a RAM.")
+    }
+
     fun cancelMkLocalModelDownload() {
         mkLocalModelManager.cancelModelDownload()
     }
@@ -1162,6 +1170,10 @@ class MainAppViewModel @Inject constructor(
     fun releaseMkLocalModelMemory() {
         mkLocalModelManager.releaseMemory()
         _snackbarMessages.tryEmit("Memória RAM do modelo local liberada.")
+    }
+
+    fun ensureMkLocalModelAutoDownload() {
+        mkLocalModelManager.ensureAutoDownloadIfNeeded()
     }
 
     fun cancelMkActiveGeneration() {
@@ -1376,13 +1388,31 @@ class MainAppViewModel @Inject constructor(
         }
 
         val previousHistory = _mkIntelligenceState.value.messages
+        val preCategories = availableCategories.value.map { it.name }
+        val predictedIntent = MkLocalToolOrchestrator.classifyIntentStatic(
+            rawQuery = clean,
+            hasRecentRecommendations = previousHistory.any { !it.isUser && it.recommendations.isNotEmpty() },
+            availableCategoryNames = preCategories
+        )
+        val shouldFetchOffers = predictedIntent in setOf(
+            MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            MkConversationalIntentType.GIFT_DISCOVERY,
+            MkConversationalIntentType.COMPARE_PRODUCTS,
+            MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF,
+            MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+        )
+
         _mkIntelligenceState.update { state ->
             state.copy(
                 sourceMode = effectiveSourceMode,
                 messages = state.messages + userMessage + placeholderAiMessage,
                 isAnalyzing = true,
                 isStreamingResponse = true,
-                currentThinkingLabel = "Interpretando sua mensagem no dispositivo…",
+                currentThinkingLabel = if (shouldFetchOffers) {
+                    "Analisando seu pedido e buscando ofertas…"
+                } else {
+                    "Pensando na resposta…"
+                },
                 activeThinkingSteps = emptyList(),
                 activeExecutedTools = emptyList(),
                 isDeviceOffline = mkLocalModelManager.isDeviceCurrentlyOffline()
@@ -1404,13 +1434,17 @@ class MainAppViewModel @Inject constructor(
                 price = preParsed.maxBudget
             )
 
-            val catalogOffers = (offersState.value as? UiState.Success)?.data
-                ?.takeIf { it.isNotEmpty() }
-                ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
+            val catalogOffers = if (shouldFetchOffers) {
+                (offersState.value as? UiState.Success)?.data
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
 
             val isOfflineNow = mkLocalModelManager.isDeviceCurrentlyOffline()
             val liveMlItems: List<LiveMercadoLivreItem> =
-                if (!isOfflineNow && (effectiveSourceMode == MkSourceMode.ALL_SOURCES || effectiveSourceMode == MkSourceMode.CATALOG_PLUS_ML)) {
+                if (shouldFetchOffers && !isOfflineNow && (effectiveSourceMode == MkSourceMode.ALL_SOURCES || effectiveSourceMode == MkSourceMode.CATALOG_PLUS_ML)) {
                     val mlQuery = MkIntelligenceEngine.buildMercadoLivreSearchTerm(preParsed)
                     mercadoLivreRepository.searchOffers(query = mlQuery, categoryId = null)
                         .getOrElse {
@@ -1550,26 +1584,27 @@ class MainAppViewModel @Inject constructor(
 
     private fun createInitialMkState(): MkIntelligenceUiState {
         val snap = MetricsNativeBridge.getTelemetrySnapshot()
+        val backendLabel = mkLocalModelManager.status.value.activeBackend
         return MkIntelligenceUiState(
             messages = listOf(
                 MkChatMessage(
                     id = "mk_welcome",
                     isUser = false,
                     text = buildString {
-                        appendLine("Olá! Sou a **MK Intelligence**, sua inteligência local e autônoma aqui no FrontMK Offers.")
-                        appendLine("• Busca e comparativo: encontro as melhores promoções reais e comparo produtos lado a lado.")
-                        appendLine("• Memória inteligente: aprendo com suas preferências e funciono direto no seu aparelho, mesmo sem internet.")
-                        append("O que você está procurando economizar ou comparar hoje?")
+                        appendLine("Olá! Sou a **MK Intelligence**, sua inteligência híbrida (Local Offline + Gemini) aqui no FrontMK Offers.")
+                        appendLine("• Conversa natural: você pode bater papo, tirar dúvidas de qualquer assunto ou pedir conselhos sem que eu fique buscando produtos à toa.")
+                        appendLine("• Ofertas sob demanda: quando você pedir um produto, preço ou promoção, eu pesquiso e comparo as melhores opções reais para você.")
+                        append("Sobre o que você quer conversar ou pesquisar agora?")
                     },
                     intentSummary = null,
                     followUpPrompts = listOf(
+                        "Olá, tudo bem?",
                         "Quero o melhor notebook com a melhor promoção",
                         "Celular custo-benefício até R$ 2.000",
-                        "Estou procurando algo para presentear alguém.",
-                        "Me ensine algo sobre tecnologia."
+                        "Me explique algo interessante sobre tecnologia"
                     ),
                     usedNativeCxx = MetricsNativeBridge.isNativeCxxActive,
-                    modelBackendLabel = "Motor Neural Local • Pronto Offline"
+                    modelBackendLabel = backendLabel
                 )
             ),
             telemetry = snap,

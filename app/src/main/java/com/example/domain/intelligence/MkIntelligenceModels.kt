@@ -229,72 +229,97 @@ data class MkRankedProduct(
 )
 
 /**
- * Local on-device open LLM model catalog (.litertlm INT4 quantized format).
- * None of these multi-hundred-MB / multi-GB files are bundled inside the APK.
+ * Real on-device open LLM model catalog (4 verified public `.litertlm` repositories hosted by
+ * Hugging Face `litert-community`, executed natively by LiteRT-LM on GPU OpenCL / CPU XNNPACK).
  */
 enum class MkLocalModelId(
     val id: String,
     val displayName: String,
+    val shortName: String,
     val family: String,
     val quantization: String,
+    val hfRepoId: String,
+    val fallbackHfRepos: List<String>,
     val fileName: String,
     val approxSizeBytes: Long,
     val minRecommendedRamMb: Int,
     val downloadUrl: String,
     val expectedSha256: String,
-    val description: String
+    val description: String,
+    val reasoningStyleLabel: String,
+    val isPublicUngated: Boolean = true
 ) {
-    GEMMA_3_4B_IT_INT4(
-        id = "gemma_3_4b_it_int4",
-        displayName = "Gemma 3 4B Instruct (INT4)",
-        family = "Gemma 3",
-        quantization = "INT4",
-        fileName = "gemma3-4b-it-int4.litertlm",
-        approxSizeBytes = 2_480_000_000L,
-        minRecommendedRamMb = 5500,
-        downloadUrl = "https://huggingface.co/litert-community/Gemma3-4B-IT/resolve/main/gemma3-4b-it-int4.litertlm",
-        expectedSha256 = "auto_verify_sha256",
-        description = "Modelo principal recomendado: excelente português brasileiro, raciocínio contextual e uso de ferramentas."
-    ),
-    QWEN_2_5_3B_IT_INT4(
-        id = "qwen_2_5_3b_it_int4",
-        displayName = "Qwen 2.5 3B Instruct (INT4)",
+    QWEN_2_5_1_5B_INT8(
+        id = "qwen_2_5_1_5b_litertlm",
+        displayName = "Qwen 2.5 1.5B Instruct (LiteRT-LM)",
+        shortName = "Qwen 2.5 1.5B",
         family = "Qwen 2.5",
-        quantization = "INT4",
-        fileName = "qwen2.5-3b-instruct-int4.litertlm",
-        approxSizeBytes = 1_890_000_000L,
+        quantization = "Q8_EKV4096",
+        hfRepoId = "litert-community/Qwen2.5-1.5B-Instruct",
+        fallbackHfRepos = emptyList(),
+        fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+        approxSizeBytes = 1_600_000_000L,
         minRecommendedRamMb = 4500,
-        downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-3B-Instruct/resolve/main/qwen2.5-3b-instruct-int4.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
         expectedSha256 = "auto_verify_sha256",
-        description = "Forte capacidade analítica em português, comparações técnicas de produtos e ótimo equilíbrio de RAM."
+        description = "Modelo local recomendado: ótimo português brasileiro, conversa natural e raciocínio de ofertas 100% offline.",
+        reasoningStyleLabel = "Conversa & Análise Completa",
+        isPublicUngated = true
     ),
-    GEMMA_3_1B_IT_INT4(
-        id = "gemma_3_1b_it_int4",
-        displayName = "Gemma 3 1B Instruct (INT4)",
-        family = "Gemma 3",
-        quantization = "INT4",
-        fileName = "gemma3-1b-it-int4.litertlm",
-        approxSizeBytes = 685_000_000L,
-        minRecommendedRamMb = 3000,
-        downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
+    DEEPSEEK_R1_1_5B_INT8(
+        id = "deepseek_r1_1_5b_litertlm",
+        displayName = "DeepSeek R1 Distill Qwen 1.5B (LiteRT-LM)",
+        shortName = "DeepSeek R1 1.5B",
+        family = "DeepSeek R1",
+        quantization = "Q8_EKV4096",
+        hfRepoId = "litert-community/DeepSeek-R1-Distill-Qwen-1.5B",
+        fallbackHfRepos = emptyList(),
+        fileName = "DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
+        approxSizeBytes = 1_650_000_000L,
+        minRecommendedRamMb = 4500,
+        downloadUrl = "https://huggingface.co/litert-community/DeepSeek-R1-Distill-Qwen-1.5B/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
         expectedSha256 = "auto_verify_sha256",
-        description = "Ultracompacto e veloz para aparelhos com menos RAM, mantendo conversação natural 100% offline."
+        description = "Especialista em raciocínio lógico e comparações detalhadas de custo-benefício 100% no dispositivo.",
+        reasoningStyleLabel = "Raciocínio Estruturado",
+        isPublicUngated = true
     ),
-    LLAMA_3_2_3B_IT_INT4(
-        id = "llama_3_2_3b_it_int4",
-        displayName = "Llama 3.2 3B Instruct (INT4)",
-        family = "Llama 3.2",
-        quantization = "INT4",
-        fileName = "llama3.2-3b-instruct-int4.litertlm",
-        approxSizeBytes = 1_950_000_000L,
-        minRecommendedRamMb = 5000,
-        downloadUrl = "https://huggingface.co/litert-community/Llama-3.2-3B-Instruct/resolve/main/llama3.2-3b-instruct-int4.litertlm",
+    GEMMA_4_E2B_IT(
+        id = "gemma_4_e2b_litertlm",
+        displayName = "Gemma 4 E2B Instruct (LiteRT-LM)",
+        shortName = "Gemma 4 E2B",
+        family = "Gemma 4",
+        quantization = "INT4_MIXED",
+        hfRepoId = "litert-community/gemma-4-E2B-it-litert-lm",
+        fallbackHfRepos = listOf("litert-community/gemma-4-E4B-it-litert-lm"),
+        fileName = "gemma-4-E2B-it.litertlm",
+        approxSizeBytes = 1_900_000_000L,
+        minRecommendedRamMb = 6000,
+        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
         expectedSha256 = "auto_verify_sha256",
-        description = "Alternativa aberta com boa fluência conversacional e explicações detalhadas."
+        description = "Modelo oficial Google Gemma 4 otimizado em formato .litertlm para respostas ricas e fluentes offline.",
+        reasoningStyleLabel = "Qualidade Google Edge",
+        isPublicUngated = true
+    ),
+    SMOLLM2_360M_INT8(
+        id = "smollm2_360m_litertlm",
+        displayName = "SmolLM2 360M Instruct (LiteRT-LM)",
+        shortName = "SmolLM2 360M",
+        family = "SmolLM2",
+        quantization = "Q8_EKV4096",
+        hfRepoId = "litert-community/SmolLM2-360M-Instruct",
+        fallbackHfRepos = listOf("litert-community/Qwen2.5-0.5B-Instruct", "litert-community/SmolLM2-135M-Instruct"),
+        fileName = "SmolLM2-360M-Instruct.litertlm",
+        approxSizeBytes = 380_000_000L,
+        minRecommendedRamMb = 2500,
+        downloadUrl = "https://huggingface.co/litert-community/SmolLM2-360M-Instruct/resolve/main/SmolLM2-360M-Instruct.litertlm",
+        expectedSha256 = "auto_verify_sha256",
+        description = "Ultracompacto para download rápido e celulares com pouca RAM ou controle térmico ativo.",
+        reasoningStyleLabel = "Ultracompacto & Leve",
+        isPublicUngated = true
     );
 
     val recommended: Boolean
-        get() = this == GEMMA_3_4B_IT_INT4
+        get() = this == QWEN_2_5_1_5B_INT8
 
     val estimatedSizeMb: Int
         get() = (approxSizeBytes / (1024L * 1024L)).toInt()
@@ -406,6 +431,21 @@ enum class MkLocalToolType(
         toolName = "consultar_preferencias",
         displayChip = "consultar_preferencias",
         description = "Consulta categorias favoritas, perfil, alertas e afinidades aprendidas"
+    ),
+    CONSULTAR_DATA_HORA(
+        toolName = "consultar_data_hora",
+        displayChip = "consultar_data_hora",
+        description = "Obtém data completa, hora exata, dia da semana e fuso horário do aparelho"
+    ),
+    CONSULTAR_CATALOGO(
+        toolName = "consultar_catalogo",
+        displayChip = "consultar_catalogo",
+        description = "Lê o mapa completo de categorias, totais, faixas de preço e destaques do catálogo"
+    ),
+    PESQUISAR_INTERNET(
+        toolName = "pesquisar_internet",
+        displayChip = "pesquisar_internet",
+        description = "Busca informações atualizadas em tempo real na internet quando conectado"
     );
 
     val id: String
@@ -429,15 +469,26 @@ data class MkExecutedToolCall(
 }
 
 data class MkLocalModelRuntimeStatus(
-    val selectedModel: MkLocalModelId = MkLocalModelId.GEMMA_3_4B_IT_INT4,
+    val selectedModel: MkLocalModelId = MkLocalModelId.QWEN_2_5_1_5B_INT8,
     val installedModelIds: Set<String> = emptySet(),
+    val partialDownloadedBytesByModel: Map<String, Long> = emptyMap(),
+    val modelSha256ById: Map<String, String> = emptyMap(),
+    val isAutoModelSelectionEnabled: Boolean = true,
+    val autoSelectionReason: String = "Selecionando o melhor modelo .litertlm real para a RAM do seu aparelho",
     val activeModelPath: String? = null,
-    val activeModelVersion: String = "v1.0-int4-litertlm",
+    val activeModelVersion: String = "litertlm-real-v2",
     val activeModelSha256: String = "",
     val isEngineInitialized: Boolean = false,
     val isInitializing: Boolean = false,
-    val activeBackend: String = "CPU (Local)", // "GPU OpenCL (LiteRT-LM)" | "CPU XNNPACK (LiteRT-LM)" | "Motor Neural Local"
+    val activeBackend: String = "Gemini 3.8 Flash (Firebase AI)",
+    val activeGeminiModelLabel: String = "Gemini 3.8 Flash",
+    val isGeminiCloudAvailable: Boolean = true,
+    val localTurnsSavedCount: Int = 0,
+    val distilledKnowledgeCount: Int = 0,
+    val estimatedTokensSavedLocally: Int = 0,
     val isDownloading: Boolean = false,
+    val isReconnectingDownload: Boolean = false,
+    val reconnectAttempt: Int = 0,
     val downloadingModelId: String? = null,
     val downloadProgressFraction: Float = 0f,
     val downloadedBytes: Long = 0L,
@@ -450,7 +501,7 @@ data class MkLocalModelRuntimeStatus(
     val performanceProfile: MkPerformanceProfile = MkPerformanceProfile.BALANCED,
     val lastTokensPerSecond: Double = 0.0,
     val lastFirstTokenLatencyMs: Long = 0L,
-    val isOfflineReady: Boolean = true,
+    val isOfflineReady: Boolean = false,
     val exportedLoraExamplesCount: Int = 0,
     val statusMessage: String? = null,
     val errorMessage: String? = null
@@ -463,6 +514,13 @@ data class MkLocalModelRuntimeStatus(
 
     val isModelDownloaded: Boolean
         get() = selectedModel.id in installedModelIds
+
+    val installedModelsCount: Int
+        get() = installedModelIds.size
+
+    fun isModelFileReady(modelId: MkLocalModelId): Boolean = modelId.id in installedModelIds
+
+    fun partialBytesFor(modelId: MkLocalModelId): Long = partialDownloadedBytesByModel[modelId.id] ?: 0L
 
     val installedSizeMb: Double
         get() = selectedModel.approxSizeBytes.toDouble() / (1024.0 * 1024.0)

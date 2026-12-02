@@ -73,8 +73,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import com.example.core.designsystem.FrostedGlassCard
@@ -598,5 +601,8 @@ private fun iconForTool(tool: MkLocalToolType): ImageVector = when (tool) {
     MkLocalToolType.CONSULTAR_MEMORIA -> Icons.Filled.Memory
     MkLocalToolType.ENSINAR_MK -> Icons.Filled.School
     MkLocalToolType.CONSULTAR_PREFERENCIAS -> Icons.Filled.Psychology
+    MkLocalToolType.CONSULTAR_DATA_HORA -> Icons.Filled.Schedule
+    MkLocalToolType.CONSULTAR_CATALOGO -> Icons.Filled.Inventory2
+    MkLocalToolType.PESQUISAR_INTERNET -> Icons.Filled.Public
 }
 

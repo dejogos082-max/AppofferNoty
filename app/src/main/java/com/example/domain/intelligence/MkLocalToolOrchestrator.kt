@@ -42,6 +42,7 @@ data class MkGenerativeTurnOutcome(
  * Conversational intent categories understood by MK Intelligence's local NLU.
  */
 enum class MkConversationalIntentType {
+    FREE_CHAT_OR_GREETING,
     ABOUT_USER_OR_SELF,
     WHY_RECOMMENDED,
     COMPARE_PRODUCTS,
@@ -57,114 +58,40 @@ enum class MkConversationalIntentType {
 }
 
 /**
- * 100% Local On-Device Tool Orchestrator & Generative Conversational Brain for MK Intelligence.
+ * Hybrid Generative Orchestrator & Real Tool Executor for MK Intelligence.
  *
- * - Never calls external AI APIs (Zero Gemini API, Zero OpenAI, Zero cloud LLM).
- * - Executes 7 real on-device tools against the app's repositories and [MkIntelligenceEngine]:
- *   1. `pesquisar_ofertas`
- *   2. `comparar_produtos`
- *   3. `consultar_preco`
- *   4. `consultar_historico`
- *   5. `consultar_memoria`
- *   6. `ensinar_mk`
- *   7. `consultar_preferencias`
- * - Uses LiteRT-LM (`com.google.ai.edge.litertlm`) when a `.litertlm` INT4 model is loaded in RAM,
- *   and seamlessly synthesizes original, context-grounded responses with the on-device neural
- *   reasoning engine when running in standalone mode or Airplane Mode.
+ * - Strictly separates FREE CONVERSATION / GREETINGS from SHOPPING / OFFER SEARCH so saying
+ *   "olá" or asking general questions behaves like a genuine intelligent chat — never a search bar.
+ * - Executes 7 real on-device tools against the app's repositories and [MkIntelligenceEngine]
+ *   ONLY when the user's message actually involves products, prices, memory, or preferences.
+ * - Hybrid Real Neural Architecture (zero simulated AI):
+ *   1. Local-First: When a real `.litertlm` model is loaded in RAM, runs native LiteRT-LM
+ *      (GPU OpenCL / CPU XNNPACK) at 0 cloud tokens, even in Airplane Mode.
+ *   2. Cloud Teacher (`gemini-3.8-flash` via Firebase AI Logic + App Check): Responds immediately
+ *      while `.litertlm` weights are downloading or when online without local weights, and distills
+ *      learned takeaways back into local Room semantic memory + JSONL so the local model learns
+ *      and avoids spending cloud tokens on future turns.
  */
 @Singleton
 class MkLocalToolOrchestrator @Inject constructor(
     private val mkMemoryRepository: MkMemoryRepository,
     private val priceHistoryDao: PriceHistoryDao,
-    private val localModelManager: MkLocalModelManager
+    private val localModelManager: MkLocalModelManager,
+    private val geminiCloudBridge: MkGeminiCloudBridge,
+    private val webSearchService: MkWebSearchService
 ) {
     // Anti-repetition variation counter per session
     private var turnVariationCounter: Int = 0
 
     fun classifyConversationalIntent(
         rawQuery: String,
-        previousMessages: List<MkChatMessage>
-    ): MkConversationalIntentType {
-        val norm = MkIntelligenceIntentParser.normalizeText(rawQuery)
-        val hasRecentRecommendations = previousMessages.any { !it.isUser && it.recommendations.isNotEmpty() }
-
-        return when {
-            norm.contains("acha de mim") ||
-                norm.contains("quem sou eu") ||
-                norm.contains("meu perfil") ||
-                norm.contains("quem e voce") ||
-                norm.contains("sobre voce") -> MkConversationalIntentType.ABOUT_USER_OR_SELF
-
-            norm.contains("por que voce recomendou") ||
-                norm.contains("porque voce recomendou") ||
-                norm.contains("por que recomendou") ||
-                norm.contains("motivo da recomendacao") ||
-                (norm.contains("por que") && (norm.contains("esse") || norm.contains("primeiro") || norm.contains("escolheu"))) ->
-                MkConversationalIntentType.WHY_RECOMMENDED
-
-            norm.contains("diferenca entre") ||
-                norm.contains("comparar") ||
-                norm.contains("compare") ||
-                norm.contains("qual dos dois") ||
-                norm.contains("esses dois") ||
-                norm.contains("versus") ||
-                norm.contains(" vs ") -> MkConversationalIntentType.COMPARE_PRODUCTS
-
-            norm.contains("tivesse mais dinheiro") ||
-                norm.contains("se eu pudesse gastar mais") ||
-                norm.contains("orcamento maior") ||
-                norm.contains("sem limite de preco") ||
-                (norm.contains("mais dinheiro") && norm.contains("escolheria")) ->
-                MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF
-
-            norm.contains("ultimo aprendizado") ||
-                norm.contains("o que voce aprendeu") ||
-                norm.contains("aprendeu recentemente") -> MkConversationalIntentType.LAST_LEARNING
-
-            norm.contains("lembra do que conversamos") ||
-                norm.contains("lembra da nossa conversa") ||
-                norm.contains("o que falamos") ||
-                norm.contains("voce lembra") -> MkConversationalIntentType.RECALL_CONVERSATION_OR_MEMORY
-
-            norm.contains("me ensine") ||
-                norm.contains("ensina algo") ||
-                norm.contains("explica como funciona") ||
-                (norm.contains("sobre tecnologia") && !norm.contains("oferta")) ->
-                MkConversationalIntentType.TEACH_TECH_TOPIC
-
-            norm.contains("presentear") ||
-                norm.contains("presente para") ||
-                norm.contains("comprar um presente") ||
-                norm.contains("dar de presente") -> MkConversationalIntentType.GIFT_DISCOVERY
-
-            norm.startsWith("aprenda que") ||
-                norm.startsWith("lembre que") ||
-                norm.startsWith("na verdade eu prefiro") ||
-                norm.startsWith("corrige") ||
-                norm.startsWith("corrija") ||
-                norm.contains("voce errou") ||
-                (norm.contains("eu prefiro") && norm.length >= 16) ->
-                MkConversationalIntentType.TEACH_OR_CORRECT_MK
-
-            norm.contains("historico de preco") ||
-                norm.contains("ja esteve mais barato") ||
-                norm.contains("variacao de preco") ||
-                norm.contains("desconto e real") ||
-                norm.contains("vale o preco") -> MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
-
-            norm.contains("meus favoritos") ||
-                norm.contains("minhas preferencias") ||
-                norm.contains("o que eu gosto") -> MkConversationalIntentType.CHECK_PREFERENCES_OR_FAVORITES
-
-            else -> {
-                if (hasRecentRecommendations && (norm == "por que" || norm == "explica melhor")) {
-                    MkConversationalIntentType.WHY_RECOMMENDED
-                } else {
-                    MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL
-                }
-            }
-        }
-    }
+        previousMessages: List<MkChatMessage>,
+        availableCategoryNames: List<String> = emptyList()
+    ): MkConversationalIntentType = classifyIntentStatic(
+        rawQuery = rawQuery,
+        hasRecentRecommendations = previousMessages.any { !it.isUser && it.recommendations.isNotEmpty() },
+        availableCategoryNames = availableCategoryNames
+    )
 
     /**
      * Executes the needed real on-device tools and produces a streaming response flow
@@ -194,40 +121,121 @@ class MkLocalToolOrchestrator @Inject constructor(
         val executedTools = mutableListOf<MkExecutedToolCall>()
         val categoryNames = availableCategories.map { it.name }
 
-        val convIntent = classifyConversationalIntent(rawQuery, previousMessages)
+        val convIntent = classifyConversationalIntent(rawQuery, previousMessages, categoryNames)
         val parsedIntent = MkIntelligenceIntentParser.parse(
             rawQuery = rawQuery,
             availableCategoryNames = categoryNames,
             previousIntent = previousIntent
         )
+        val normalizedRawQuery = MkIntelligenceIntentParser.normalizeText(rawQuery)
+        val isGreetingOnly = isPureGreeting(normalizedRawQuery)
+        val isOfflineNow = localModelManager.isDeviceCurrentlyOffline()
+
+        // 0. Always capture live device date/time & full catalog map so the local AI has real-world awareness
+        val clockStart = System.currentTimeMillis()
+        val dateTimeSnapshot = MkLocalContextHelper.captureCurrentDateTime()
+        val isClockQuery = MkLocalContextHelper.isDateOrTimeQuestion(normalizedRawQuery)
+        if (isClockQuery) {
+            val clockDur = (System.currentTimeMillis() - clockStart).coerceAtLeast(1L)
+            executedTools += MkExecutedToolCall(
+                tool = MkLocalToolType.CONSULTAR_DATA_HORA,
+                argumentSummary = "relogio_sistema",
+                resultSummary = dateTimeSnapshot.compactHeaderLine,
+                durationMillis = clockDur
+            )
+            steps += MkThinkingStep(
+                id = "step_tool_clock",
+                title = "Data e hora consultadas",
+                detail = dateTimeSnapshot.compactHeaderLine
+            )
+        }
+
+        val catalogMapStart = System.currentTimeMillis()
+        val catalogMap = MkLocalContextHelper.buildFullCatalogMap(catalogOffers, availableCategories)
+        val isCatalogExplore = MkLocalContextHelper.isCatalogExplorationQuestion(normalizedRawQuery)
+        if (isCatalogExplore) {
+            val catDur = (System.currentTimeMillis() - catalogMapStart).coerceAtLeast(1L)
+            executedTools += MkExecutedToolCall(
+                tool = MkLocalToolType.CONSULTAR_CATALOGO,
+                argumentSummary = "${catalogMap.categoriesCount} categorias",
+                resultSummary = "${catalogMap.totalActiveOffers} ofertas ativas (${catalogMap.flashDealsCount} relâmpago)",
+                durationMillis = catDur
+            )
+            steps += MkThinkingStep(
+                id = "step_tool_catalog_map",
+                title = "Mapa completo do catálogo carregado",
+                detail = catalogMap.compactContextBlock.take(260)
+            )
+        }
 
         steps += MkThinkingStep(
             id = "step_nlu",
-            title = "Compreensão de linguagem natural local",
-            detail = "Intenção identificada: ${describeConversationalIntent(convIntent)} (100% no dispositivo)."
+            title = "Compreensão da conversa",
+            detail = "Intenção identificada: ${describeConversationalIntent(convIntent)} • Relógio: ${dateTimeSnapshot.time24h} (${dateTimeSnapshot.shortDateBr}) • ${if (isOfflineNow) "Offline" else "Online"}."
         )
-        onThinkingUpdate("Analisando contexto e memória local…", steps.toList(), executedTools.toList())
-
-        // 1. Always consult relevant semantic memory (`consultar_memoria`)
-        val memStart = System.currentTimeMillis()
-        val semanticMemories = mkMemoryRepository.searchSemanticMemories(rawQuery, limit = 6)
-        val memDuration = (System.currentTimeMillis() - memStart).coerceAtLeast(1L)
-        executedTools += MkExecutedToolCall(
-            tool = MkLocalToolType.CONSULTAR_MEMORIA,
-            argumentSummary = "busca=\"${rawQuery.take(36)}\"",
-            resultSummary = "${semanticMemories.size} memórias semânticas relevantes",
-            durationMillis = memDuration
-        )
-        steps += MkThinkingStep(
-            id = "step_tool_memory",
-            title = "Ferramenta: consultar_memoria",
-            detail = if (semanticMemories.isNotEmpty()) {
-                "Recuperadas ${semanticMemories.size} memórias por similaridade semântica local: ${semanticMemories.take(2).joinToString("; ") { it.title }}."
+        onThinkingUpdate(
+            if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING) {
+                "Pensando na resposta…"
             } else {
-                "Nenhuma memória anterior conflitante; iniciando raciocínio contextual limpo."
-            }
+                "Analisando contexto, catálogo e memória local…"
+            },
+            steps.toList(),
+            executedTools.toList()
         )
-        onThinkingUpdate("Consultando ferramentas locais…", steps.toList(), executedTools.toList())
+
+        // 1. Consult relevant semantic memory (`consultar_memoria`) except on tiny 1-word greetings
+        val semanticMemories = if (!isGreetingOnly) {
+            val memStart = System.currentTimeMillis()
+            val found = mkMemoryRepository.searchSemanticMemories(rawQuery, limit = 6)
+            val memDuration = (System.currentTimeMillis() - memStart).coerceAtLeast(1L)
+            executedTools += MkExecutedToolCall(
+                tool = MkLocalToolType.CONSULTAR_MEMORIA,
+                argumentSummary = "busca=\"${rawQuery.take(36)}\"",
+                resultSummary = "${found.size} memórias relevantes",
+                durationMillis = memDuration
+            )
+            steps += MkThinkingStep(
+                id = "step_tool_memory",
+                title = "Memória semântica consultada",
+                detail = if (found.isNotEmpty()) {
+                    "Recuperadas ${found.size} memórias relevantes: ${found.take(2).joinToString("; ") { it.title }}."
+                } else {
+                    "Sem memórias anteriores específicas para este assunto."
+                }
+            )
+            onThinkingUpdate("Preparando resposta…", steps.toList(), executedTools.toList())
+            found
+        } else {
+            emptyList()
+        }
+
+        // 2. Automatic real internet search (`pesquisar_internet`) when online & query needs live/world facts
+        var webSearchResult: MkWebSearchResult? = null
+        if (!isOfflineNow && MkWebSearchService.shouldAutoSearchWeb(rawQuery, convIntent, isGreetingOnly)) {
+            onThinkingUpdate("Buscando informações atualizadas na internet…", steps.toList(), executedTools.toList())
+            val res = webSearchService.searchWeb(rawQuery, maxSnippets = 4)
+            webSearchResult = res
+            executedTools += MkExecutedToolCall(
+                tool = MkLocalToolType.PESQUISAR_INTERNET,
+                argumentSummary = rawQuery.take(38),
+                resultSummary = if (res.snippets.isNotEmpty()) {
+                    "${res.snippets.size} fontes (${res.snippets.map { it.sourceDomain }.distinct().take(2).joinToString(", ")})"
+                } else {
+                    res.errorMessage?.take(60) ?: "Sem trechos retornados"
+                },
+                durationMillis = res.durationMillis
+            )
+            steps += MkThinkingStep(
+                id = "step_tool_web_search",
+                title = "Pesquisa na internet concluída",
+                detail = if (res.snippets.isNotEmpty()) {
+                    res.snippets.take(3).joinToString(" | ") { "${it.title} (${it.sourceDomain}): ${it.snippet.take(90)}" }
+                } else {
+                    "Consulta na web executada sem trechos diretos; respondendo com o conhecimento da IA."
+                }
+            )
+            onThinkingUpdate("Consolidando dados da internet e do catálogo…", steps.toList(), executedTools.toList())
+        }
 
         // Recent recommended products in short-term session memory
         val recentRankedProducts: List<MkRankedProduct> = previousMessages
@@ -466,10 +474,11 @@ class MkLocalToolOrchestrator @Inject constructor(
                 recommendationsToDisplay = searchBatch.rankedProducts.take(3)
             }
 
+            MkConversationalIntentType.FREE_CHAT_OR_GREETING,
             MkConversationalIntentType.RECALL_CONVERSATION_OR_MEMORY,
             MkConversationalIntentType.LAST_LEARNING,
             MkConversationalIntentType.TEACH_TECH_TOPIC -> {
-                // Conversational / knowledge turns do not force random shopping cards
+                // Free conversation & knowledge turns NEVER trigger product search
                 recommendationsToDisplay = emptyList()
             }
 
@@ -493,98 +502,229 @@ class MkLocalToolOrchestrator @Inject constructor(
             }
         }
 
-        onThinkingUpdate("Formulando resposta generativa local…", steps.toList(), executedTools.toList())
-
-        // 2. Build tool-grounded prompt for LiteRT-LM if a .litertlm model is loaded,
-        // or synthesize directly with our on-device compositional generative engine.
-        val modelStatus = localModelManager.status.value
-        val activeBackendLabel = if (modelStatus.isEngineInitialized) {
-            "${modelStatus.selectedModel.displayName} • ${modelStatus.activeBackend}"
-        } else {
-            "MK Local Neural Engine • ${modelStatus.performanceProfile.shortLabel}"
+        // On explicit catalog exploration questions ("o que tem no catálogo?"), load top catalog deals on demand
+        if (isCatalogExplore && recommendationsToDisplay.isEmpty() && catalogOffers.isNotEmpty()) {
+            recommendationsToDisplay = catalogOffers
+                .filter { it.active }
+                .sortedWith(compareByDescending<AffiliateOffer> { it.flashDeal }.thenByDescending { it.discountPercent })
+                .take(4)
+                .mapIndexed { idx, offer ->
+                    MkRankedProduct(
+                        offer = offer,
+                        isFromMercadoLivreLive = false,
+                        rankPosition = idx + 1,
+                        finalScore = (92.0 - idx * 3.0),
+                        semanticScore = 88.0,
+                        dealScore = offer.discountPercent.toDouble().coerceIn(25.0, 95.0),
+                        priceFitScore = 85.0,
+                        affinityScore = 78.0,
+                        urgencyScore = if (offer.flashDeal) 92.0 else 65.0,
+                        confidenceScore = 88.0,
+                        memoryMatched = false,
+                        explanationHeadline = "Destaque ativo do catálogo (${offer.category}).",
+                        explanationChips = listOf("${offer.discountPercent}% OFF", offer.category)
+                    )
+                }
         }
 
-        val groundedPrompt = buildGroundedPromptForLocalLlm(
+        val isShoppingIntent = isCatalogExplore || convIntent in setOf(
+            MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            MkConversationalIntentType.COMPARE_PRODUCTS,
+            MkConversationalIntentType.WHY_RECOMMENDED,
+            MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF,
+            MkConversationalIntentType.GIFT_DISCOVERY,
+            MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+        )
+
+        val modelStatus = localModelManager.status.value
+        val hasRealLocalModel = localModelManager.isRealLocalModelLoaded()
+
+        val groundedPrompt = buildSuperContextPromptForLocalLlm(
             userQuery = rawQuery,
             convIntent = convIntent,
+            dateTimeSnapshot = dateTimeSnapshot,
+            isOfflineNow = isOfflineNow,
+            catalogMap = catalogMap,
             recommendations = recommendationsToDisplay,
             recentProducts = recentRankedProducts,
+            webSearchResult = webSearchResult,
+            thinkingSteps = steps,
+            executedTools = executedTools,
             semanticMemories = semanticMemories,
             previousMessages = previousMessages,
             preferencesContext = preferencesContextText,
             priceHistoryContext = priceHistoryContextText,
             comparisonContext = comparisonContextText,
-            contradictionNote = contradictionNote
+            contradictionNote = contradictionNote,
+            maxContextTokens = modelStatus.performanceProfile.maxContextTokens,
+            variationSeed = turnVariationCounter
         )
+
+        val liveContextSummaryForCloud = buildString {
+            appendLine("Data e hora exatas agora: ${dateTimeSnapshot.compactHeaderLine}")
+            appendLine("Status da internet: ${if (isOfflineNow) "Offline" else "Online"}")
+            appendLine("Mapa completo do catálogo: ${catalogMap.compactContextBlock}")
+            if (steps.isNotEmpty()) {
+                appendLine("Resumo do Pensamento deste turno:")
+                steps.take(6).forEach { st -> appendLine("- ${st.title}: ${st.detail.take(180)}") }
+            }
+            val webSnippets = webSearchResult?.snippets.orEmpty()
+            if (webSnippets.isNotEmpty()) {
+                appendLine("Resultados reais buscados na internet agora:")
+                webSnippets.forEach { snip ->
+                    appendLine("- ${snip.title} (${snip.sourceDomain}): ${snip.snippet}")
+                }
+            }
+        }.trim()
+
+        val memoryContextSummary = buildString {
+            if (semanticMemories.isNotEmpty()) {
+                semanticMemories.take(4).forEach { mem ->
+                    appendLine("- ${mem.title}: ${mem.content}")
+                }
+            }
+            if (preferencesContextText.isNotBlank()) appendLine("- Preferências: $preferencesContextText")
+            if (priceHistoryContextText.isNotBlank()) appendLine("- Histórico de preço: $priceHistoryContextText")
+            if (comparisonContextText.isNotBlank()) appendLine("- Comparação: $comparisonContextText")
+            if (!contradictionNote.isNullOrBlank()) appendLine("- Atualização de memória: $contradictionNote")
+        }.trim()
+
+        val offerContextSummary = if (isShoppingIntent && recommendationsToDisplay.isNotEmpty()) {
+            recommendationsToDisplay.take(5).joinToString("\n") { ranked ->
+                val o = ranked.offer
+                "#${ranked.rankPosition} ${o.title} | Preço: ${Formatters.formatBrl(o.promoPrice)} " +
+                    "(Original: ${Formatters.formatBrl(o.originalPrice)}, -${o.discountPercent}% OFF) | " +
+                    "Categoria: ${o.category} | Loja: ${o.platformEnum().displayName} | Nota: ${ranked.finalScore.roundToInt()}%"
+            }
+        } else {
+            null
+        }
+
+        val previousAssistantReplies = previousMessages
+            .filter { !it.isUser && it.id != "mk_welcome" && it.text.isNotBlank() }
+            .takeLast(3)
+            .map { MkRichResponseFormatter.toCleanPlainText(it.text) }
 
         val genStartMs = System.currentTimeMillis()
         var firstTokenLatencyMs = 0L
         val responseBuilder = StringBuilder()
+        var usedBackendLabel = ""
 
-        val liteRtStream = localModelManager.streamFromLiteRtLmOrNull(groundedPrompt)
-        if (liteRtStream != null) {
-            try {
-                liteRtStream.collect { tokenChunk ->
-                    if (firstTokenLatencyMs == 0L) {
-                        firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
-                    }
-                    responseBuilder.append(tokenChunk)
-                    onPartialTokenStream(
-                        MkRichResponseFormatter.sanitizeConversationalJargon(responseBuilder.toString())
-                    )
+        // ROUTE 1 (LOCAL-FIRST, 0 CLOUD TOKENS): Real native LiteRT-LM on-device model (clean per-turn KV cache + anti-loop)
+        if (hasRealLocalModel) {
+            onThinkingUpdate("Gerando no modelo local (${modelStatus.selectedModel.shortName})…", steps.toList(), executedTools.toList())
+            var capturedModelThink: String? = null
+            val liteRtStream = localModelManager.streamFromLiteRtLmOrNull(
+                promptWithContext = groundedPrompt,
+                previousAssistantReplies = previousAssistantReplies,
+                userQuery = rawQuery,
+                onExtractedThinkBlock = { extracted ->
+                    capturedModelThink = extracted
                 }
-            } catch (_: Exception) {
-                // If native stream was cancelled or failed mid-stream, keep partial or fall back cleanly
+            )
+            if (liteRtStream != null) {
+                try {
+                    liteRtStream.collect { tokenChunk ->
+                        if (tokenChunk.startsWith(MkLocalModelManager.REPLACE_STREAM_MARKER)) {
+                            val replacement = tokenChunk.removePrefix(MkLocalModelManager.REPLACE_STREAM_MARKER)
+                            responseBuilder.clear()
+                            responseBuilder.append(replacement)
+                            onPartialTokenStream(
+                                MkRichResponseFormatter.sanitizeConversationalJargon(responseBuilder.toString())
+                            )
+                        } else {
+                            if (firstTokenLatencyMs == 0L) {
+                                firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
+                            }
+                            responseBuilder.append(tokenChunk)
+                            onPartialTokenStream(
+                                MkRichResponseFormatter.sanitizeConversationalJargon(responseBuilder.toString())
+                            )
+                        }
+                    }
+                    if (!capturedModelThink.isNullOrBlank()) {
+                        steps += MkThinkingStep(
+                            id = "step_model_internal_think",
+                            title = "Raciocínio interno (${modelStatus.selectedModel.shortName})",
+                            detail = capturedModelThink!!.take(600)
+                        )
+                    }
+                    if (responseBuilder.isNotBlank()) {
+                        usedBackendLabel = "${modelStatus.activeBackend} • 0 tokens"
+                    }
+                } catch (_: Exception) {
+                    // Fall through to Gemini cloud if online
+                }
             }
         }
 
-        if (responseBuilder.isBlank()) {
-            // Stream tokens progressively from our 100% local compositional generative synthesizer
-            val synthesized = MkRichResponseFormatter.sanitizeConversationalJargon(
-                synthesizeOriginalPortugueseResponse(
-                    rawQuery = rawQuery,
-                    convIntent = convIntent,
-                    parsedIntent = batch?.parsedIntent ?: parsedIntent,
-                    recommendations = recommendationsToDisplay,
-                    recentProducts = recentRankedProducts,
-                    semanticMemories = semanticMemories,
-                    personalMemories = personalMemories,
-                    globalMemories = globalMemories,
-                    previousMessages = previousMessages,
-                    userProfile = userProfile,
-                    favoriteOffers = favoriteOffers,
-                    interestCategories = interestCategories,
-                    preferencesContext = preferencesContextText,
-                    priceHistoryContext = priceHistoryContextText,
-                    comparisonContext = comparisonContextText,
-                    contradictionNote = contradictionNote,
-                    isOffline = localModelManager.isDeviceCurrentlyOffline()
-                )
+        // ROUTE 2 (REAL GEMINI VIA FIREBASE AI LOGIC + TEACHER → STUDENT DISTILLATION):
+        // Used when local .litertlm is still downloading or not loaded yet and device is online
+        if (responseBuilder.isBlank() && !isOfflineNow) {
+            onThinkingUpdate("Conversando com Gemini (Firebase AI Logic)…", steps.toList(), executedTools.toList())
+            val geminiResult = geminiCloudBridge.streamResponse(
+                userMessage = rawQuery,
+                recentHistory = previousMessages,
+                memoryContext = memoryContextSummary,
+                offerCatalogContext = offerContextSummary,
+                isShoppingIntent = isShoppingIntent,
+                liveContextSummary = liveContextSummaryForCloud,
+                onPartialText = { partialText ->
+                    if (firstTokenLatencyMs == 0L) {
+                        firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
+                    }
+                    onPartialTokenStream(partialText)
+                }
             )
 
-            val words = synthesized.split(" ")
-            val chunkSize = 4
-            var i = 0
-            while (i < words.size) {
-                val end = (i + chunkSize).coerceAtMost(words.size)
-                val piece = words.subList(i, end).joinToString(" ")
-                if (responseBuilder.isNotEmpty()) responseBuilder.append(" ")
-                responseBuilder.append(piece)
-                if (firstTokenLatencyMs == 0L) {
-                    firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(4L)
+            when (geminiResult) {
+                is MkGeminiTurnResult.Success -> {
+                    responseBuilder.append(geminiResult.fullText)
+                    // Teacher → Student: distill Gemini knowledge into local Room memory + JSONL
+                    val distillCategory = batch?.parsedIntent?.detectedCategory
+                        ?: parsedIntent.detectedCategory
+                        ?: if (isShoppingIntent) "Ofertas" else "Conhecimento Geral"
+                    mkMemoryRepository.recordDistilledKnowledgeFromGemini(
+                        userPrompt = rawQuery,
+                        geminiResponse = geminiResult.fullText,
+                        category = distillCategory
+                    )
+                    val distilledCount = mkMemoryRepository.getDistilledKnowledgeCount()
+                    val genElapsed = (System.currentTimeMillis() - genStartMs).coerceAtLeast(50L)
+                    localModelManager.recordGeminiCloudTurn(
+                        approxTokens = geminiResult.approxTokens,
+                        elapsedMillis = genElapsed,
+                        firstTokenMs = geminiResult.firstTokenLatencyMs,
+                        distilledKnowledgeTotal = distilledCount,
+                        activeGeminiModelLabel = geminiResult.activeModelDisplayLabel
+                    )
+                    usedBackendLabel = if (!isGreetingOnly) {
+                        "${geminiResult.activeModelDisplayLabel} • Ensinou a MK"
+                    } else {
+                        "${geminiResult.activeModelDisplayLabel} (Firebase AI)"
+                    }
                 }
-                onPartialTokenStream(responseBuilder.toString())
-                i = end
-                if (i < words.size) {
-                    delay(14L)
+                is MkGeminiTurnResult.Failure -> {
+                    // Transparent error surfacing (never silently pretend Gemini worked)
+                    responseBuilder.append(geminiResult.userFacingMessage)
+                    usedBackendLabel = "Firebase AI Logic (Indisponível)"
                 }
             }
-            val genElapsed = (System.currentTimeMillis() - genStartMs).coerceAtLeast(25L)
-            localModelManager.recordLocalSynthesisTelemetry(
-                tokenCount = words.size,
-                elapsedMillis = genElapsed,
-                firstTokenMs = firstTokenLatencyMs
+        }
+
+        // ROUTE 3 (TRUE OFFLINE HONEST NOTICE): Only if device is offline AND .litertlm hasn't finished downloading yet
+        if (responseBuilder.isBlank()) {
+            val honestOfflineNotice = buildHonestOfflineWaitingResponse(
+                rawQuery = rawQuery,
+                convIntent = convIntent,
+                recommendations = recommendationsToDisplay,
+                isDownloading = modelStatus.isDownloading,
+                downloadPercent = (modelStatus.downloadProgress * 100f).roundToInt(),
+                modelName = modelStatus.selectedModel.shortName
             )
+            responseBuilder.append(honestOfflineNotice)
+            onPartialTokenStream(honestOfflineNotice)
+            usedBackendLabel = "Offline • Aguardando .litertlm"
         }
 
         val finalResponseText = MkRichResponseFormatter.sanitizeConversationalJargon(
@@ -596,8 +736,12 @@ class MkLocalToolOrchestrator @Inject constructor(
 
         steps += MkThinkingStep(
             id = "step_generation_done",
-            title = "Geração local concluída ($activeBackendLabel)",
-            detail = "Resposta formulada localmente a ${updatedModelStatus.lastTokensPerSecond} tok/s • RAM: ${updatedModelStatus.processAllocatedRamMb} MB."
+            title = "Resposta concluída ($usedBackendLabel)",
+            detail = if (usedBackendLabel.contains("0 tokens")) {
+                "Respondido localmente sem gastar tokens na nuvem (${updatedModelStatus.lastTokensPerSecond} tok/s)."
+            } else {
+                "Respondido via $usedBackendLabel (${updatedModelStatus.lastTokensPerSecond} tok/s)."
+            }
         )
 
         val followUps = buildContextualFollowUps(
@@ -614,16 +758,47 @@ class MkLocalToolOrchestrator @Inject constructor(
             followUpPrompts = followUps,
             thinkingSteps = steps,
             executedTools = executedTools,
-            intentSummaryLine = batch?.intentSummaryLine,
+            intentSummaryLine = if (isShoppingIntent) batch?.intentSummaryLine else null,
             thinkingDurationMillis = totalDurationMs,
             memoryHighlightsCount = semanticMemories.size,
-            usedLiveMercadoLivre = batch?.usedLiveMercadoLivre ?: false,
+            usedLiveMercadoLivre = if (isShoppingIntent) (batch?.usedLiveMercadoLivre ?: false) else false,
             computeTimeMicros = totalMicros,
             usedNativeCxx = MetricsNativeBridge.isNativeCxxActive,
-            modelBackendLabel = activeBackendLabel,
+            modelBackendLabel = usedBackendLabel,
             tokensPerSecond = updatedModelStatus.lastTokensPerSecond,
             contradictionResolvedNote = contradictionNote
         )
+    }
+
+    private fun buildHonestOfflineWaitingResponse(
+        rawQuery: String,
+        convIntent: MkConversationalIntentType,
+        recommendations: List<MkRankedProduct>,
+        isDownloading: Boolean,
+        downloadPercent: Int,
+        modelName: String
+    ): String = buildString {
+        if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING && isPureGreeting(MkIntelligenceIntentParser.normalizeText(rawQuery))) {
+            appendLine("Olá! Que bom falar com você por aqui.")
+            appendLine("• Modo offline atual: o aparelho está sem internet e os pesos neurais do $modelName ainda não foram baixados completamente.")
+            appendLine("• Próximo passo: assim que você conectar à internet, eu baixo o modelo local automaticamente uma única vez e passo a conversar livremente até em Modo Avião.")
+            append("Enquanto isso, quer que eu pesquise alguma oferta já salva no catálogo offline?")
+        } else if (recommendations.isNotEmpty()) {
+            val top = recommendations.first().offer
+            appendLine("Você está sem internet no momento, mas já encontrei **${recommendations.size} oferta(s)** salvas no catálogo offline, com destaque para **${top.title}** por **${Formatters.formatBrl(top.promoPrice)}**.")
+            appendLine("• Modelo neural local: o arquivo real de **$modelName** ainda precisa de uma conexão única para concluir o download.")
+            append("Quer ver os detalhes dessa oferta ou conectar à internet para ativar a IA completa?")
+        } else {
+            val statusPart = if (isDownloading) {
+                "o download dos pesos reais de **$modelName** está em **$downloadPercent%** e pausou sem conexão."
+            } else {
+                "os pesos neurais reais de **$modelName** ainda não foram baixados para o armazenamento do aparelho."
+            }
+            appendLine("No momento você está sem internet e $statusPart")
+            appendLine("• Transparência: prefiro não simular respostas artificiais quando o modelo neural local ainda não foi baixado.")
+            appendLine("• Como ativar: conecte-se à internet para conversar agora mesmo com o Gemini e concluir o download único do modelo local offline.")
+            append("Assim que a conexão voltar, quer que eu retome o download automaticamente?")
+        }
     }
 
     private suspend fun runOfferSearchTool(
@@ -704,62 +879,45 @@ class MkLocalToolOrchestrator @Inject constructor(
             "Diferença de ${Formatters.formatBrl(diffPrice)}; menor preço: ${cheaper.title}; maior desconto: ${bestDiscount.title}."
     }
 
-    private fun buildGroundedPromptForLocalLlm(
+    private fun buildSuperContextPromptForLocalLlm(
         userQuery: String,
         convIntent: MkConversationalIntentType,
+        dateTimeSnapshot: MkDateTimeSnapshot,
+        isOfflineNow: Boolean,
+        catalogMap: MkCatalogMapSummary,
         recommendations: List<MkRankedProduct>,
         recentProducts: List<MkRankedProduct>,
+        webSearchResult: MkWebSearchResult?,
+        thinkingSteps: List<MkThinkingStep>,
+        executedTools: List<MkExecutedToolCall>,
         semanticMemories: List<MkPersonalMemoryItem>,
         previousMessages: List<MkChatMessage>,
         preferencesContext: String,
         priceHistoryContext: String,
         comparisonContext: String,
-        contradictionNote: String?
-    ): String = buildString {
-        appendLine("[CONTEXTO REAL DO APLICATIVO - NÃO INVENTE DADOS FORA DESTA LISTA]")
-        appendLine("Intenção detectada: ${describeConversationalIntent(convIntent)}")
-        if (semanticMemories.isNotEmpty()) {
-            appendLine("Memórias recuperadas:")
-            semanticMemories.take(4).forEach { mem ->
-                appendLine("- [${mem.memoryType}] ${mem.title}: ${mem.content}")
-            }
-        }
-        if (preferencesContext.isNotBlank()) {
-            appendLine("Preferências do usuário: $preferencesContext")
-        }
-        if (priceHistoryContext.isNotBlank()) {
-            appendLine("Histórico e verificação de preço: $priceHistoryContext")
-        }
-        if (comparisonContext.isNotBlank()) {
-            appendLine("Comparação real executada: $comparisonContext")
-        }
-        if (!contradictionNote.isNullOrBlank()) {
-            appendLine("Resolução de contradição na memória: $contradictionNote")
-        }
-        val activeProducts = recommendations.ifEmpty { recentProducts.take(3) }
-        if (activeProducts.isNotEmpty()) {
-            appendLine("Ofertas reais verificadas:")
-            activeProducts.take(3).forEach { ranked ->
-                val o = ranked.offer
-                appendLine(
-                    "- #${ranked.rankPosition} ${o.title} | Preço atual: ${Formatters.formatBrl(o.promoPrice)} " +
-                        "(Original: ${Formatters.formatBrl(o.originalPrice)}, -${o.discountPercent}% OFF) | " +
-                        "Loja: ${o.platformEnum().displayName} | Compatibilidade: ${ranked.finalScore.roundToInt()}%"
-                )
-            }
-        }
-        val recentTurns = previousMessages.takeLast(4)
-        if (recentTurns.isNotEmpty()) {
-            appendLine("Últimas mensagens da conversa:")
-            recentTurns.forEach { msg ->
-                val role = if (msg.isUser) "Usuário" else "MK"
-                appendLine("$role: ${msg.text.take(180)}")
-            }
-        }
-        appendLine()
-        appendLine("Pergunta atual do usuário: $userQuery")
-        appendLine("Responda em português brasileiro natural em 3 blocos (1. Resumo direto no topo, 2. Tópicos curtos com '• Rótulo: detalhe', 3. Pergunta final), sem citar nomes técnicos de código e sem sequências de asteriscos:")
-    }
+        contradictionNote: String?,
+        maxContextTokens: Int,
+        variationSeed: Int
+    ): String = buildSuperContextPromptStatic(
+        userQuery = userQuery,
+        intentDescription = describeConversationalIntent(convIntent),
+        dateTimeSnapshot = dateTimeSnapshot,
+        isOfflineNow = isOfflineNow,
+        catalogMap = catalogMap,
+        recommendations = recommendations,
+        recentProducts = recentProducts,
+        webSearchResult = webSearchResult,
+        thinkingSteps = thinkingSteps,
+        executedTools = executedTools,
+        semanticMemories = semanticMemories,
+        previousMessages = previousMessages,
+        preferencesContext = preferencesContext,
+        priceHistoryContext = priceHistoryContext,
+        comparisonContext = comparisonContext,
+        contradictionNote = contradictionNote,
+        maxContextTokens = maxContextTokens,
+        variationSeed = variationSeed
+    )
 
     /**
      * Compositional, non-template generative response synthesizer that constructs original,
@@ -792,6 +950,9 @@ class MkLocalToolOrchestrator @Inject constructor(
         val greetingPrefix = if (userName != null && turnVariationCounter % 2 == 1) "$userName, " else ""
 
         return when (convIntent) {
+            MkConversationalIntentType.FREE_CHAT_OR_GREETING -> {
+                "Olá! Como posso te ajudar hoje?"
+            }
             MkConversationalIntentType.ABOUT_USER_OR_SELF -> {
                 val taughtFacts = personalMemories.filter { it.memoryType == "TAUGHT_FACT" }
                 val telemetry = MetricsNativeBridge.getTelemetrySnapshot()
@@ -1135,6 +1296,11 @@ class MkLocalToolOrchestrator @Inject constructor(
     ): List<String> {
         val activeList = recommendations.ifEmpty { recentProducts }
         return when (convIntent) {
+            MkConversationalIntentType.FREE_CHAT_OR_GREETING -> listOf(
+                "Me conte uma curiosidade de tecnologia",
+                "Quais ofertas estão valendo mais a pena hoje?",
+                "Me ajude a escolher um celular custo-benefício"
+            )
             MkConversationalIntentType.ABOUT_USER_OR_SELF -> listOf(
                 "Qual foi seu último aprendizado?",
                 "Me ensine algo sobre tecnologia.",
@@ -1173,6 +1339,7 @@ class MkLocalToolOrchestrator @Inject constructor(
     }
 
     private fun describeConversationalIntent(type: MkConversationalIntentType): String = when (type) {
+        MkConversationalIntentType.FREE_CHAT_OR_GREETING -> "Conversa livre e natural (sem busca de produtos)"
         MkConversationalIntentType.ABOUT_USER_OR_SELF -> "Reflexão sobre perfil do usuário e identidade da MK"
         MkConversationalIntentType.WHY_RECOMMENDED -> "Explicação detalhada do motivo da recomendação"
         MkConversationalIntentType.COMPARE_PRODUCTS -> "Comparação técnica e financeira entre produtos"
@@ -1189,8 +1356,292 @@ class MkLocalToolOrchestrator @Inject constructor(
 
     private fun describeMemoryType(type: String): String = when (type) {
         "TAUGHT_FACT" -> "conhecimento ensinado pelo usuário"
+        "DISTILLED_GEMINI" -> "conhecimento aprendido com o Gemini"
         "PREFERENCE" -> "preferência individual"
         "CATEGORY_AFFINITY" -> "afinidade de categoria observada"
         else -> "experiência de busca verificada"
+    }
+
+    companion object {
+        /**
+         * Builds the unified, token-budget-aware Supercontext prompt for on-device LiteRT-LM models.
+         * Gives the local AI direct visibility into:
+         * 1. Live date, time, day of week, timezone, and online/offline status
+         * 2. Full catalog map (all categories, totals, stores, highlights) + detailed offers on demand
+         * 3. Live internet search snippets when online & triggered
+         * 4. Complete thinking trace & executed tool summaries from this turn
+         * 5. Semantic memory, preferences, and compact recent dialogue turns
+         * 6. Exact verbatim user prompt + free natural response directive (no repetitive template)
+         */
+        fun buildSuperContextPromptStatic(
+            userQuery: String,
+            intentDescription: String,
+            dateTimeSnapshot: MkDateTimeSnapshot,
+            isOfflineNow: Boolean,
+            catalogMap: MkCatalogMapSummary,
+            recommendations: List<MkRankedProduct>,
+            recentProducts: List<MkRankedProduct>,
+            webSearchResult: MkWebSearchResult?,
+            thinkingSteps: List<MkThinkingStep>,
+            executedTools: List<MkExecutedToolCall>,
+            semanticMemories: List<MkPersonalMemoryItem>,
+            previousMessages: List<MkChatMessage>,
+            preferencesContext: String,
+            priceHistoryContext: String,
+            comparisonContext: String,
+            contradictionNote: String?,
+            maxContextTokens: Int = 2048,
+            variationSeed: Int = 1
+        ): String {
+            val isCompactBudget = maxContextTokens <= 1024
+            val maxCatChars = if (isCompactBudget) 420 else 760
+            val maxThinkSteps = if (isCompactBudget) 4 else 8
+            val maxRecentTurns = if (isCompactBudget) 2 else 4
+            val maxTurnChars = if (isCompactBudget) 120 else 190
+            val maxOffers = if (isCompactBudget) 3 else 5
+
+            val styleNudge = when (variationSeed % 4) {
+                0 -> "Responda de forma espontânea, clara e natural."
+                1 -> "Seja direto, conversacional e criativo na explicação."
+                2 -> "Use um tom amigável e original, adaptando o tamanho à pergunta."
+                else -> "Responda com fluidez e personalidade própria, sem fórmulas prontas."
+            }
+
+            return buildString {
+                appendLine("[DATA, HORA E CONEXÃO]")
+                appendLine("Agora: ${dateTimeSnapshot.compactHeaderLine}")
+                appendLine("Internet: ${if (isOfflineNow) "Offline (somente dados locais)" else "Online (acesso web ativo)"}")
+                appendLine()
+
+                appendLine("[CATÁLOGO COMPLETO DO APP]")
+                appendLine(catalogMap.compactContextBlock.take(maxCatChars))
+                val activeProducts = recommendations.ifEmpty { recentProducts.take(2) }
+                if (activeProducts.isNotEmpty()) {
+                    appendLine("Detalhes das ofertas consultadas sob demanda:")
+                    activeProducts.take(maxOffers).forEach { ranked ->
+                        val o = ranked.offer
+                        val couponPart = if (o.couponCode.isNotBlank()) " | Cupom: ${o.couponCode}" else ""
+                        appendLine(
+                            "- #${ranked.rankPosition} ${o.title} (${o.category}) | ${Formatters.formatBrl(o.promoPrice)} " +
+                                "(de ${Formatters.formatBrl(o.originalPrice)}, -${o.discountPercent}% OFF)$couponPart | ${o.platformEnum().displayName}"
+                        )
+                    }
+                }
+                appendLine()
+
+                val webSnippets = webSearchResult?.snippets.orEmpty()
+                if (webSnippets.isNotEmpty()) {
+                    appendLine("[RESULTADOS REAIS DA INTERNET]")
+                    webSnippets.take(if (isCompactBudget) 2 else 4).forEach { snip ->
+                        appendLine("- ${snip.title} (${snip.sourceDomain}): ${snip.snippet.take(if (isCompactBudget) 160 else 240)}")
+                    }
+                    appendLine()
+                }
+
+                appendLine("[SEU PENSAMENTO COMPLETO E FERRAMENTAS DESTE TURNO]")
+                appendLine("Intenção analisada: $intentDescription")
+                if (thinkingSteps.isNotEmpty()) {
+                    thinkingSteps.take(maxThinkSteps).forEach { st ->
+                        appendLine("- ${st.title}: ${st.detail.take(150)}")
+                    }
+                }
+                if (executedTools.isNotEmpty()) {
+                    appendLine(
+                        "Ferramentas executadas: " + executedTools.joinToString("; ") {
+                            "${it.tool.id} -> ${it.resultSummary.take(80)}"
+                        }
+                    )
+                }
+                appendLine()
+
+                val hasMemoryOrExtra = semanticMemories.isNotEmpty() ||
+                    preferencesContext.isNotBlank() ||
+                    priceHistoryContext.isNotBlank() ||
+                    comparisonContext.isNotBlank() ||
+                    !contradictionNote.isNullOrBlank()
+                if (hasMemoryOrExtra) {
+                    appendLine("[MEMÓRIA E PREFERÊNCIAS]")
+                    semanticMemories.take(if (isCompactBudget) 2 else 4).forEach { mem ->
+                        appendLine("- ${mem.title}: ${mem.content.take(130)}")
+                    }
+                    if (preferencesContext.isNotBlank()) appendLine("- Perfil: ${preferencesContext.take(160)}")
+                    if (priceHistoryContext.isNotBlank()) appendLine("- Histórico: ${priceHistoryContext.take(160)}")
+                    if (comparisonContext.isNotBlank()) appendLine("- Comparação: ${comparisonContext.take(180)}")
+                    if (!contradictionNote.isNullOrBlank()) appendLine("- Atualização: ${contradictionNote.take(140)}")
+                    appendLine()
+                }
+
+                val recentTurns = previousMessages
+                    .filter { it.id != "mk_welcome" && it.text.isNotBlank() && !it.isStreaming }
+                    .takeLast(maxRecentTurns)
+                if (recentTurns.isNotEmpty()) {
+                    appendLine("[HISTÓRICO RECENTE]")
+                    recentTurns.forEach { msg ->
+                        val role = if (msg.isUser) "Usuário" else "Você"
+                        val cleanTurn = MkRichResponseFormatter.toCleanPlainText(msg.text).take(maxTurnChars)
+                        appendLine("$role: $cleanTurn")
+                    }
+                    appendLine()
+                }
+
+                appendLine("[MENSAGEM EXATA DO USUÁRIO AGORA]")
+                appendLine(userQuery.trim())
+                appendLine()
+                append("Instrução: $styleNudge Responda diretamente à mensagem exata acima usando o que for útil do seu Pensamento, data/hora, catálogo ou internet, sem repetir respostas anteriores.")
+            }
+        }
+
+        private val PURE_GREETINGS = setOf(
+            "ola", "oi", "opa", "e ai", "eai", "eae", "fala", "salve", "hello", "hi", "hey",
+            "bom dia", "boa tarde", "boa noite", "tudo bem", "tudo bom", "como vai", "blz",
+            "beleza", "suave", "obrigado", "obrigada", "valeu", "vlw", "tchau", "ate mais",
+            "oi mk", "ola mk", "fala mk", "e ai mk", "oi tudo bem", "ola tudo bem"
+        )
+
+        private val SHOPPING_ACTION_SIGNALS = listOf(
+            "oferta", "promocao", "promo", "desconto", "cupom", "comprar", "compra",
+            "preco", "barato", "barata", "custo beneficio", "custobeneficio", "relampago",
+            "loja", "amazon", "mercado livre", "shopee", "magalu", "kabum", "casas bahia",
+            "r$", "reais", "orcamento", "gastar", "economizar", "parcel", "frete",
+            "indica um", "recomenda um", "indique um", "procuro um", "procurando um",
+            "quero um", "quero uma", "me mostra ofertas", "buscar produto"
+        )
+
+        private val PRODUCT_NOUN_SIGNALS = listOf(
+            "celular", "smartphone", "telefone", "iphone", "galaxy", "samsung", "xiaomi", "redmi", "poco", "motorola",
+            "notebook", "laptop", "ultrabook", "macbook", "pc", "computador", "monitor", "teclado", "mouse", "ssd",
+            "tablet", "ipad", "smartwatch", "relogio", "fone", "headset", "airpods", "caixa de som", "jbl",
+            "tv", "televisao", "smart tv", "oled", "qled", "console", "playstation", "ps5", "xbox", "nintendo",
+            "placa de video", "rtx", "processador", "ryzen", "memoria ram", "roteador", "impressora", "camera",
+            "air fryer", "airfryer", "fritadeira", "geladeira", "microondas", "fogao", "liquidificador", "cafeteira",
+            "aspirador", "robo aspirador", "ar condicionado", "ventilador", "maquina de lavar", "panela",
+            "tenis", "sapato", "camisa", "jaqueta", "mochila", "perfume", "colonia", "cadeira", "mesa", "colchao",
+            "bicicleta", "patinete", "ferramenta", "furadeira", "livro", "kindle", "whey", "creatina"
+        )
+
+        fun isPureGreeting(normalized: String): Boolean {
+            val clean = normalized.trim().replace(Regex("[^a-z0-9\\s]"), "").replace(Regex("\\s+"), " ")
+            if (clean.isBlank()) return true
+            if (clean in PURE_GREETINGS) return true
+            return PURE_GREETINGS.any { clean.startsWith("$it ") && clean.length <= 24 && !hasShoppingSignal(clean, null) }
+        }
+
+        private fun hasShoppingSignal(normalized: String, parsed: MkParsedIntent?): Boolean {
+            if (parsed != null) {
+                if (parsed.maxBudget > 0.0 || parsed.minBudget > 0.0 || parsed.minDiscountPercent > 0 || parsed.flashOnly) {
+                    return true
+                }
+                if (parsed.detectedPlatform != null || parsed.detectedBrand != null || parsed.detectedCategory != null) {
+                    return true
+                }
+            }
+            if (SHOPPING_ACTION_SIGNALS.any { normalized.contains(it) }) return true
+            val padded = " $normalized "
+            if (PRODUCT_NOUN_SIGNALS.any { padded.contains(" $it ") || normalized == it || normalized.startsWith("$it ") || normalized.endsWith(" $it") }) {
+                return true
+            }
+            return false
+        }
+
+        fun classifyIntentStatic(
+            rawQuery: String,
+            hasRecentRecommendations: Boolean = false,
+            availableCategoryNames: List<String> = emptyList()
+        ): MkConversationalIntentType {
+            val norm = MkIntelligenceIntentParser.normalizeText(rawQuery)
+            if (isPureGreeting(norm)) {
+                return MkConversationalIntentType.FREE_CHAT_OR_GREETING
+            }
+
+            val parsed = MkIntelligenceIntentParser.parse(
+                rawQuery = rawQuery,
+                availableCategoryNames = availableCategoryNames,
+                previousIntent = null
+            )
+
+            return when {
+                norm.contains("acha de mim") ||
+                    norm.contains("quem sou eu") ||
+                    norm.contains("meu perfil") ||
+                    norm.contains("quem e voce") ||
+                    norm.contains("sobre voce") -> MkConversationalIntentType.ABOUT_USER_OR_SELF
+
+                norm.contains("por que voce recomendou") ||
+                    norm.contains("porque voce recomendou") ||
+                    norm.contains("por que recomendou") ||
+                    norm.contains("motivo da recomendacao") ||
+                    (hasRecentRecommendations && norm.contains("por que") && (norm.contains("esse") || norm.contains("primeiro") || norm.contains("escolheu"))) ->
+                    MkConversationalIntentType.WHY_RECOMMENDED
+
+                norm.contains("diferenca entre") ||
+                    norm.contains("comparar") ||
+                    norm.contains("compare") ||
+                    norm.contains("qual dos dois") ||
+                    norm.contains("esses dois") ||
+                    norm.contains("versus") ||
+                    norm.contains(" vs ") -> {
+                    if (hasRecentRecommendations || hasShoppingSignal(norm, parsed)) {
+                        MkConversationalIntentType.COMPARE_PRODUCTS
+                    } else {
+                        MkConversationalIntentType.FREE_CHAT_OR_GREETING
+                    }
+                }
+
+                norm.contains("tivesse mais dinheiro") ||
+                    norm.contains("se eu pudesse gastar mais") ||
+                    norm.contains("orcamento maior") ||
+                    norm.contains("sem limite de preco") ||
+                    (norm.contains("mais dinheiro") && norm.contains("escolheria")) ->
+                    MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF
+
+                norm.contains("ultimo aprendizado") ||
+                    norm.contains("o que voce aprendeu") ||
+                    norm.contains("aprendeu recentemente") -> MkConversationalIntentType.LAST_LEARNING
+
+                norm.contains("lembra do que conversamos") ||
+                    norm.contains("lembra da nossa conversa") ||
+                    norm.contains("o que falamos") ||
+                    norm.contains("voce lembra") -> MkConversationalIntentType.RECALL_CONVERSATION_OR_MEMORY
+
+                norm.contains("me ensine") ||
+                    norm.contains("ensina algo") ||
+                    norm.contains("explica como funciona") ||
+                    (norm.contains("sobre tecnologia") && !norm.contains("oferta")) ->
+                    MkConversationalIntentType.TEACH_TECH_TOPIC
+
+                norm.contains("presentear") ||
+                    norm.contains("presente para") ||
+                    norm.contains("comprar um presente") ||
+                    norm.contains("dar de presente") -> MkConversationalIntentType.GIFT_DISCOVERY
+
+                norm.startsWith("aprenda que") ||
+                    norm.startsWith("lembre que") ||
+                    norm.startsWith("na verdade eu prefiro") ||
+                    norm.startsWith("corrige") ||
+                    norm.startsWith("corrija") ||
+                    norm.contains("voce errou") ||
+                    (norm.contains("eu prefiro") && norm.length >= 16) ->
+                    MkConversationalIntentType.TEACH_OR_CORRECT_MK
+
+                norm.contains("historico de preco") ||
+                    norm.contains("ja esteve mais barato") ||
+                    norm.contains("variacao de preco") ||
+                    norm.contains("desconto e real") ||
+                    norm.contains("vale o preco") -> MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+
+                norm.contains("meus favoritos") ||
+                    norm.contains("minhas preferencias") ||
+                    norm.contains("o que eu gosto") -> MkConversationalIntentType.CHECK_PREFERENCES_OR_FAVORITES
+
+                hasRecentRecommendations && (norm == "por que" || norm == "explica melhor") ->
+                    MkConversationalIntentType.WHY_RECOMMENDED
+
+                hasShoppingSignal(norm, parsed) ->
+                    MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL
+
+                else ->
+                    MkConversationalIntentType.FREE_CHAT_OR_GREETING
+            }
+        }
     }
 }
