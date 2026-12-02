@@ -240,11 +240,16 @@ class CloudflareR2MediaRepository @Inject constructor(
         get() = File(context.filesDir, LOCAL_MEDIA_CACHE_DIR).apply { mkdirs() }
 
     fun activeWorkerBaseUrl(): String? {
-        val remoteUrl = CloudflareR2MediaValidator.sanitizeWorkerBaseUrl(
+        // Prefer the endpoint baked into the current app build so stale Remote Config
+        // cannot silently keep the app pointed at a retired Worker.
+        val buildUrl = CloudflareR2MediaValidator.sanitizeWorkerBaseUrl(
+            BuildConfig.R2_MEDIA_WORKER_URL
+        )
+        if (buildUrl != null) return buildUrl
+
+        return CloudflareR2MediaValidator.sanitizeWorkerBaseUrl(
             remoteConfigRepository.flags.value.r2MediaWorkerUrl
         )
-        if (remoteUrl != null) return remoteUrl
-        return CloudflareR2MediaValidator.sanitizeWorkerBaseUrl(BuildConfig.R2_MEDIA_WORKER_URL)
     }
 
     /**
