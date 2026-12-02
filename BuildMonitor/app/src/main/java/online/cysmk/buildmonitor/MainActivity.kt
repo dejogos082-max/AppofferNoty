@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var retryButton: Button
     private lateinit var cancelButton: Button
     private var activeCall: okhttp3.Call? = null
+    private var latestActiveRunId: Long = 0L
+    private var apiRateRemaining: Int = 60
     private var lastDownloadUrl: String? = null
     private var lastDownloadTag: String? = null
     private var promptedInstallPath: String? = null
@@ -394,41 +396,62 @@ class MainActivity : Activity() {
     private fun request(url: String): String {
         val request = Request.Builder().url(url)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28").build()
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "MK-Build-Monitor-Android")
+            .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("GitHub HTTP " + response.code)
+            apiRateRemaining = response.header("X-RateLimit-Remaining")?.toIntOrNull() ?: apiRateRemaining
+            if (!response.isSuccessful) {
+                val resetEpoch = response.header("X-RateLimit-Reset")?.toLongOrNull()
+                val resetText = if (resetEpoch != null) java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale("pt", "BR")).format(java.util.Date(resetEpoch * 1000L)) else null
+                val detail = if (response.code == 403 && apiRateRemaining == 0) {
+                    "limite público da API GitHub atingido" + (resetText?.let { "; libera às $it" } ?: "")
+                } else "GitHub HTTP " + response.code
+                throw IOException(detail)
+            }
             return response.body?.string() ?: throw IOException("Resposta vazia do GitHub")
         }
     }
 
     private fun loadData() {
         status.text = "Sincronizando com o GitHub…"
-        releases.removeAllViews()
-        runs.removeAllViews()
         io.execute {
+            val prefs = getSharedPreferences("github_api_cache", MODE_PRIVATE)
             try {
-                val releaseArray = org.json.JSONArray(request("https://api.github.com/repos/" + repo + "/releases?per_page=20"))
-                val runArray = org.json.JSONObject(request("https://api.github.com/repos/" + repo + "/actions/runs?per_page=15"))
-                    .getJSONArray("workflow_runs")
-                runOnUiThread {
-                    checkCompletedBuildNotification(runArray)
-                    val activeBuild = (0 until runArray.length()).any { index ->
-                        val item = runArray.optJSONObject(index) ?: return@any false
-                        item.optString("path").endsWith("android-build.yml") &&
-                            item.optString("head_branch") == "main" &&
-                            item.optString("event") != "pull_request" &&
-                            (item.optString("status") == "in_progress" || item.optString("status") == "queued")
-                    }
-                    if (!activeBuild) (getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(5206)
-                    status.text = releaseArray.length().toString() + " versões publicadas  •  " + runArray.length() + " builds recentes"
-                    if (releaseArray.length() == 0) addMessage(releases, "Nenhuma versão publicada ainda.")
-                    for (i in 0 until releaseArray.length()) addRelease(releaseArray.getJSONObject(i))
-                    if (runArray.length() == 0) addMessage(runs, "Nenhuma compilação encontrada.")
-                    for (i in 0 until runArray.length()) addRun(runArray.getJSONObject(i))
-                }
+                val releaseText = request("https://api.github.com/repos/" + repo + "/releases?per_page=20")
+                val runText = request("https://api.github.com/repos/" + repo + "/actions/runs?per_page=15")
+                prefs.edit().putString("releases_json", releaseText).putString("runs_json", runText).putLong("saved_at", System.currentTimeMillis()).apply()
+                renderData(org.json.JSONArray(releaseText), org.json.JSONObject(runText).getJSONArray("workflow_runs"), null)
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Falha ao consultar GitHub: " + e.message }
+                val cachedReleases = prefs.getString("releases_json", null)
+                val cachedRuns = prefs.getString("runs_json", null)
+                if (cachedReleases != null && cachedRuns != null) {
+                    try {
+                        val savedAt = prefs.getLong("saved_at", 0L)
+                        val ageHours = if (savedAt > 0L) ((System.currentTimeMillis() - savedAt) / 3_600_000L).coerceAtLeast(0L) else -1L
+                        val age = if (ageHours >= 0) " de ${ageHours}h" else ""
+                        renderData(org.json.JSONArray(cachedReleases), org.json.JSONObject(cachedRuns).getJSONArray("workflow_runs"), "API indisponível (${e.message}); exibindo cache$age")
+                    } catch (_: Exception) { runOnUiThread { status.text = "Falha ao consultar GitHub: " + e.message } }
+                } else { runOnUiThread { status.text = "GitHub indisponível: " + e.message + ". Atualize após o limite resetar." } }
             }
+        }
+    }
+
+    private fun renderData(releaseArray: org.json.JSONArray, runArray: org.json.JSONArray, warning: String?) {
+        runOnUiThread {
+            releases.removeAllViews()
+            runs.removeAllViews()
+            latestActiveRunId = (0 until runArray.length()).mapNotNull { index ->
+                val item = runArray.optJSONObject(index) ?: return@mapNotNull null
+                if (item.optString("path").endsWith("android-build.yml") && item.optString("head_branch") == "main" && item.optString("event") != "pull_request" && (item.optString("status") == "in_progress" || item.optString("status") == "queued")) item.optLong("id").takeIf { it > 0L } else null
+            }.maxOrNull() ?: 0L
+            checkCompletedBuildNotification(runArray)
+            if (latestActiveRunId == 0L) (getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(5206)
+            status.text = warning ?: (releaseArray.length().toString() + " versões publicadas  •  " + runArray.length() + " builds recentes")
+            if (releaseArray.length() == 0) addMessage(releases, "Nenhuma versão publicada ainda.")
+            for (i in 0 until releaseArray.length()) addRelease(releaseArray.getJSONObject(i))
+            if (runArray.length() == 0) addMessage(runs, "Nenhuma compilação encontrada.")
+            for (i in 0 until runArray.length()) addRun(runArray.getJSONObject(i))
         }
     }
 
@@ -539,7 +562,7 @@ class MainActivity : Activity() {
         styleButtons(card)
         runs.addView(card, params(bottom = 10))
 
-        if (runId > 0L && (runStatus == "in_progress" || runStatus == "queued")) {
+        if (runId == latestActiveRunId && runId > 0L && apiRateRemaining > 1 && (runStatus == "in_progress" || runStatus == "queued")) {
             io.execute {
                 try {
                     val json = org.json.JSONObject(request(
