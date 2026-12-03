@@ -221,6 +221,7 @@ jobs:
             ls -lh app/build/outputs/bundle/release/app-release-unsigned.aab
           fi
 
+# Keep this artifact name in sync with publish-apk-release.yml.
       - name: Upload Android binaries
         uses: actions/upload-artifact@v5
         with:
