@@ -217,7 +217,7 @@ jobs:
           test -s app/build/outputs/bundle/debug/app-debug-unsigned.aab
           ls -lh app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/bundle/debug/app-debug-unsigned.aab
-          if [[ -s app/build/outputs/bundle/release/app-release.aab ]]; then
+          if [[ -s app/build/outputs/bundle/release/app-release-unsigned.aab ]]; then
             ls -lh app/build/outputs/bundle/release/app-release-unsigned.aab
           fi
 
