@@ -133,7 +133,7 @@ jobs:
       - name: Build unsigned Play Store release AAB
         run: |
           gradle --no-daemon --stacktrace --max-workers=2 --build-cache --configuration-cache bundleRelease
-          test -s app/build/outputs/bundle/release/app-release-unsigned.aab
+          test -s app/build/outputs/bundle/release/app-release.aab
 
       - name: Remove signing entries from release AAB
         shell: python
