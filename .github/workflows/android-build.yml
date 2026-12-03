@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Debug APK and unsigned AAB
+    name: Build Debug APK and Play Store Release AAB
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -128,6 +128,37 @@ jobs:
         run: |
           gradle --no-daemon --stacktrace --max-workers=2 --build-cache --configuration-cache assembleDebug bundleDebug
 
+      # Release signing is supplied as GitHub Actions secrets. The upload key
+      # must be the same key used for previous Play Console uploads.
+      - name: Check release signing secrets
+        id: release-signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${RELEASE_KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
+            keytool -list -keystore "$GITHUB_WORKSPACE/my-upload-key.jks" -alias upload -storepass "$STORE_PASSWORD" >/dev/null
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Release upload key validated."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are not configured. This run will still publish the Debug APK and debug AAB, but no Play Store-ready signed AAB."
+          fi
+
+      - name: Build signed Play Store release AAB
+        if: steps.release-signing.outputs.available == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon --stacktrace --max-workers=2 --build-cache --configuration-cache bundleRelease
+          test -s app/build/outputs/bundle/release/app-release.aab
+
       - name: Remove signing entries from AAB
         shell: python
         run: |
@@ -166,18 +197,24 @@ jobs:
               raise SystemExit(f"AAB still contains signature entries: {remaining}")
 
       - name: Verify output files
+        shell: bash
         run: |
+          set -euo pipefail
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/bundle/debug/app-debug-unsigned.aab
           ls -lh app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/bundle/debug/app-debug-unsigned.aab
+          if [[ -s app/build/outputs/bundle/release/app-release.aab ]]; then
+            ls -lh app/build/outputs/bundle/release/app-release.aab
+          fi
 
       - name: Upload Android binaries
         uses: actions/upload-artifact@v5
         with:
-          name: AppofferNoty-Android-${{ github.run_number }}
+          name: AppOffer-Android-${{ github.run_number }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/debug/app-debug-unsigned.aab
+            app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
