@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,7 +67,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -76,6 +80,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.RollingNumericText
+import com.example.core.designsystem.frontMkElasticPress
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
 import com.example.ui.theme.EmeraldConversion
@@ -346,13 +354,38 @@ fun FrontMkStoreRedirectOverlay(
                         )
                     }
 
-                    // Destination Product Context Strip (when offer details are available)
+                    // Destination Product Context Strip (smooth GPU entrance)
+                    val reducedMotion = rememberReducedMotionEnabled()
+                    val cardsReveal = remember(request.targetUrl) {
+                        Animatable(if (reducedMotion) 1f else 0f)
+                    }
+                    LaunchedEffect(request.targetUrl, reducedMotion) {
+                        if (reducedMotion) {
+                            cardsReveal.snapTo(1f)
+                        } else {
+                            cardsReveal.snapTo(0f)
+                            cardsReveal.animateTo(
+                                targetValue = 1f,
+                                animationSpec = LumeMotionTokens.expressiveSpatial()
+                            )
+                        }
+                    }
+
                     if (request.productTitle.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    val p = cardsReveal.value
+                                    alpha = p.coerceIn(0f, 1f)
+                                    translationY = (1f - p) * 18.dp.toPx()
+                                    val s = 0.96f + 0.04f * p
+                                    scaleX = s
+                                    scaleY = s
+                                }
                         ) {
                             Row(
                                 modifier = Modifier
@@ -419,22 +452,31 @@ fun FrontMkStoreRedirectOverlay(
                         }
                     }
 
-                    // 2 Modular Ad-Ready Sponsored Cards
+                    // 2 Modular Ad-Ready Sponsored Cards with subtle staggered entrance
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("redirect_sponsored_slots_container"),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        sponsoredSlots.forEach { slot ->
-                            FrontMkSponsoredSlotCard(slot = slot)
+                        sponsoredSlots.forEachIndexed { idx, slot ->
+                            FrontMkSponsoredSlotCard(
+                                slot = slot,
+                                modifier = Modifier.graphicsLayer {
+                                    val stagger = (cardsReveal.value * 1.18f - idx * 0.14f).coerceIn(0f, 1f)
+                                    alpha = stagger
+                                    translationY = (1f - stagger) * (22 + idx * 8).dp.toPx()
+                                }
+                            )
                         }
                     }
 
                     Spacer(Modifier.height(4.dp))
                 }
 
-                // 3. Bottom Action Row: Cancel + Immediate Skip CTA
+                // 3. Bottom Action Row: Cancel + Immediate Skip CTA with elastic tactile press
+                val cancelInteraction = remember { MutableInteractionSource() }
+                val skipNowInteraction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -444,9 +486,11 @@ fun FrontMkStoreRedirectOverlay(
                 ) {
                     OutlinedButton(
                         onClick = onCancel,
+                        interactionSource = cancelInteraction,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .height(50.dp)
+                            .frontMkElasticPress(interactionSource = cancelInteraction, pressedScale = 0.95f)
                             .testTag("redirect_cancel_button")
                     ) {
                         Text("Cancelar")
@@ -454,10 +498,12 @@ fun FrontMkStoreRedirectOverlay(
 
                     Button(
                         onClick = { dispatchOnce() },
+                        interactionSource = skipNowInteraction,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp)
+                            .frontMkElasticPress(interactionSource = skipNowInteraction, pressedScale = 0.965f)
                             .testTag("redirect_skip_now_button")
                     ) {
                         Text(
@@ -492,8 +538,12 @@ fun FrontMkAuraOrbAnimation(
     orbSize: Dp = 184.dp,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotionEnabled()
+
+    // Keep State<Float> references so reads happen ONLY in the GPU Draw phase (0 recompositions/sec)
     val infiniteTransition = rememberInfiniteTransition(label = "frontmk_aura_orb")
-    val orbitAngle by infiniteTransition.animateFloat(
+    val orbitAngleState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -502,7 +552,7 @@ fun FrontMkAuraOrbAnimation(
         ),
         label = "aura_orbit_angle"
     )
-    val counterOrbit by infiniteTransition.animateFloat(
+    val counterOrbitState = infiniteTransition.animateFloat(
         initialValue = (2.0 * PI).toFloat(),
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
@@ -511,15 +561,40 @@ fun FrontMkAuraOrbAnimation(
         ),
         label = "aura_counter_orbit"
     )
-    val breatheScale by infiniteTransition.animateFloat(
+    val breatheScaleState = infiniteTransition.animateFloat(
         initialValue = 0.90f,
-        targetValue = 1.09f,
+        targetValue = 1.11f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = EaseInOutSine),
+            animation = tween(durationMillis = 2100, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
         label = "aura_breathe_scale"
     )
+
+    // Spring pop + subtle pulse ring + haptic tick on every countdown second
+    val digitPulse = remember { Animatable(1f) }
+    val pulseRingProgress = remember { Animatable(1f) }
+    var lastSecond by remember { mutableIntStateOf(secondsLeft) }
+    LaunchedEffect(secondsLeft) {
+        if (secondsLeft != lastSecond && secondsLeft > 0) {
+            lastSecond = secondsLeft
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        if (!reducedMotion) {
+            digitPulse.snapTo(1.16f)
+            pulseRingProgress.snapTo(0f)
+            digitPulse.animateTo(1f, LumeMotionTokens.badgePopSpring())
+        }
+    }
+    LaunchedEffect(secondsLeft, reducedMotion) {
+        if (!reducedMotion && secondsLeft > 0) {
+            pulseRingProgress.snapTo(0f)
+            pulseRingProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 820, easing = EaseInOutSine)
+            )
+        }
+    }
 
     val lobeSapphire = Color(0xFF2563EB)
     val lobeCyan = Color(0xFF06B6D4)
@@ -529,6 +604,7 @@ fun FrontMkAuraOrbAnimation(
     val coreSurfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
     val coreTextColor = MaterialTheme.colorScheme.onSurface
 
+    // Preserve existing real GPU Blur untouched
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
@@ -544,12 +620,15 @@ fun FrontMkAuraOrbAnimation(
             .testTag("frontmk_aura_orb"),
         contentAlignment = Alignment.Center
     ) {
-        // Layer 1: Fluid moving multi-lobe aura with real GPU Blur
+        // Layer 1: Fluid moving multi-lobe aura with real GPU Blur (zero recompositions/sec)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .then(blurModifier)
         ) {
+            val orbitAngle = orbitAngleState.value
+            val counterOrbit = counterOrbitState.value
+            val breatheScale = breatheScaleState.value
             val cx = size.width / 2f
             val cy = size.height / 2f
             val baseRadius = size.minDimension * 0.30f * breatheScale
@@ -608,11 +687,23 @@ fun FrontMkAuraOrbAnimation(
             )
         }
 
-        // Layer 2: Luminous Inner Fluid Sphere + 5s Progress Ring
+        // Layer 2: Luminous Inner Fluid Sphere + Per-Second Pulse Halo + 5s Progress Ring
         Canvas(modifier = Modifier.size(orbSize * 0.66f)) {
+            val orbitAngle = orbitAngleState.value
             val strokePx = 4.5.dp.toPx()
             val inset = strokePx / 2f
             val arcSize = Size(size.width - strokePx, size.height - strokePx)
+
+            // Expanding subtle pulse wave synced to each second
+            val pWave = pulseRingProgress.value
+            if (pWave in 0.01f..0.98f) {
+                val waveRadius = (size.minDimension * 0.48f) + pWave * 16.dp.toPx()
+                drawCircle(
+                    color = accentColor.copy(alpha = (1f - pWave) * 0.28f),
+                    radius = waveRadius,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
 
             // Frosted inner glass sphere
             drawCircle(
@@ -663,12 +754,17 @@ fun FrontMkAuraOrbAnimation(
             )
         }
 
-        // Layer 3: High-contrast countdown readout
+        // Layer 3: High-contrast rolling spring countdown readout
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.graphicsLayer {
+                val s = digitPulse.value
+                scaleX = s
+                scaleY = s
+            }
         ) {
-            Text(
+            RollingNumericText(
                 text = secondsLeft.coerceAtLeast(0).toString(),
                 style = MaterialTheme.typography.displayMedium.copy(
                     fontFamily = OutfitFontFamily,

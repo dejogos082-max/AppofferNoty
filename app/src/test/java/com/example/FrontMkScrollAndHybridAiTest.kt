@@ -1,6 +1,11 @@
 package com.example
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.example.core.database.CachedOfferEntity
+import com.example.core.designsystem.FrontMkMotionMath
 import com.example.core.model.PriceHistoryPoint
 import com.example.data.cache.FrontMkProductImagePreloader
 import com.example.data.paging.computeOfferCacheDiff
@@ -8,6 +13,8 @@ import com.example.domain.intelligence.MkGeminiBackendChannel
 import com.example.domain.intelligence.MkGeminiCloudBridge
 import com.example.domain.intelligence.MkGeminiTransportMode
 import com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase
+import com.example.ui.components.FrontMkFlashThemeHarmonics
+import com.example.ui.components.FrontMkFlashVisualStyle
 import com.example.ui.components.FrontMkImageNegativeCache
 import com.example.ui.components.FrontMkRedirectTimerMath
 import org.junit.Assert.assertEquals
@@ -16,6 +23,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class FrontMkScrollAndHybridAiTest {
 
@@ -306,5 +314,64 @@ class FrontMkScrollAndHybridAiTest {
             ),
             selected
         )
+    }
+
+    @Test
+    fun motionMath_computesDirectionalSlideStretchAndReducedMotionCorrectly() {
+        assertEquals(1, FrontMkMotionMath.tabSlideDirection(fromIndex = 0, toIndex = 2))
+        assertEquals(-1, FrontMkMotionMath.tabSlideDirection(fromIndex = 3, toIndex = 1))
+        assertEquals(0, FrontMkMotionMath.tabSlideDirection(fromIndex = 2, toIndex = 2))
+
+        assertEquals(1.0f, FrontMkMotionMath.navPillStretchFactor(travelProgress = 0f), 0.001f)
+        assertEquals(1.0f, FrontMkMotionMath.navPillStretchFactor(travelProgress = 1f), 0.001f)
+        val midFlightStretch = FrontMkMotionMath.navPillStretchFactor(travelProgress = 0.5f)
+        assertEquals(1.14f, midFlightStretch, 0.001f)
+
+        assertTrue(FrontMkMotionMath.isReducedMotionScale(0f))
+        assertFalse(FrontMkMotionMath.isReducedMotionScale(1f))
+    }
+
+    @Test
+    fun flashHeroThemeHarmonics_adaptsAllFourStylesToDarkAndLightSchemesWithContrast() {
+        val darkScheme = darkColorScheme(
+            primary = Color(0xFF4F8BFF),
+            secondary = Color(0xFF34D399),
+            tertiary = Color(0xFFF59E0B),
+            background = Color(0xFF000000),
+            surface = Color(0xFF0B0E14)
+        )
+        val lightScheme = lightColorScheme(
+            primary = Color(0xFF2563EB),
+            secondary = Color(0xFF10B981),
+            tertiary = Color(0xFFD97706),
+            background = Color(0xFFF7F9FC),
+            surface = Color(0xFFFFFFFF)
+        )
+
+        FrontMkFlashVisualStyle.entries.forEach { style ->
+            val darkPalette = FrontMkFlashThemeHarmonics.buildPalette(
+                style = style,
+                scheme = darkScheme,
+                isDarkTheme = true
+            )
+            assertTrue(
+                "Dark theme slide $style should stay dark (bgStart lum=${darkPalette.bgStart.luminance()})",
+                darkPalette.bgStart.luminance() < 0.45f
+            )
+            assertTrue(
+                "Dark theme slide $style needs strong title contrast",
+                abs(darkPalette.titleColor.luminance() - darkPalette.bgStart.luminance()) > 0.35f
+            )
+
+            val lightPalette = FrontMkFlashThemeHarmonics.buildPalette(
+                style = style,
+                scheme = lightScheme,
+                isDarkTheme = false
+            )
+            assertTrue(
+                "Light theme slide $style needs strong title contrast",
+                abs(lightPalette.titleColor.luminance() - lightPalette.bgStart.luminance()) > 0.35f
+            )
+        }
     }
 }

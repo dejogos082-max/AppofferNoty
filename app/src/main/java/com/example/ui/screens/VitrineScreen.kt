@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,8 +77,11 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
+import com.example.core.designsystem.FrontMkEmptyStateEntrance
 import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.frontMkElasticPress
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
@@ -308,13 +314,16 @@ fun VitrineScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         if (!isSignedIn) {
+                                            val signInInteraction = remember { MutableInteractionSource() }
                                             Surface(
                                                 onClick = onRequestSignIn,
+                                                interactionSource = signInInteraction,
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer,
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
+                                                    .frontMkElasticPress(interactionSource = signInInteraction, pressedScale = 0.94f)
                                                     .testTag("vitrine_sign_in_button")
                                             ) {
                                                 Text(
@@ -325,13 +334,16 @@ fun VitrineScreen(
                                                 )
                                             }
                                         }
+                                        val syncAlertsInteraction = remember { MutableInteractionSource() }
                                         Surface(
                                             onClick = onTriggerAlertSync,
+                                            interactionSource = syncAlertsInteraction,
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.surface,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
                                             modifier = Modifier
                                                 .size(44.dp)
+                                                .frontMkElasticPress(interactionSource = syncAlertsInteraction, pressedScale = 0.90f)
                                                 .testTag("sync_alerts_button")
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -347,14 +359,17 @@ fun VitrineScreen(
                                 }
 
                                 // Interactive Editorial Search Pill
+                                val searchPillInteraction = remember { MutableInteractionSource() }
                                 Surface(
                                     onClick = onNavigateToSearch,
+                                    interactionSource = searchPillInteraction,
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
+                                        .frontMkElasticPress(interactionSource = searchPillInteraction, pressedScale = 0.98f)
                                         .testTag("vitrine_header_search_bar")
                                 ) {
                                     Row(
@@ -806,13 +821,15 @@ fun VitrineScreen(
                                 span = { GridItemSpan(maxLineSpan) },
                                 contentType = "empty_state"
                             ) {
-                                EditorialEmptyState(
-                                    icon = Icons.Filled.LocalOffer,
-                                    title = "Não foi possível carregar",
-                                    subtitle = offersState.message,
-                                    actionLabel = "Tentar novamente",
-                                    onAction = { pagedOffers.retry() }
-                                )
+                                FrontMkEmptyStateEntrance {
+                                    EditorialEmptyState(
+                                        icon = Icons.Filled.LocalOffer,
+                                        title = "Não foi possível carregar",
+                                        subtitle = offersState.message,
+                                        actionLabel = "Tentar novamente",
+                                        onAction = { pagedOffers.retry() }
+                                    )
+                                }
                             }
                         }
 
@@ -822,13 +839,15 @@ fun VitrineScreen(
                                 span = { GridItemSpan(maxLineSpan) },
                                 contentType = "empty_state"
                             ) {
-                                EditorialEmptyState(
-                                    icon = Icons.Filled.LocalOffer,
-                                    title = "Sem ofertas no momento",
-                                    subtitle = "Explore a busca para encontrar promoções ao vivo.",
-                                    actionLabel = "Ir para Busca",
-                                    onAction = onNavigateToSearch
-                                )
+                                FrontMkEmptyStateEntrance {
+                                    EditorialEmptyState(
+                                        icon = Icons.Filled.LocalOffer,
+                                        title = "Sem ofertas no momento",
+                                        subtitle = "Explore a busca para encontrar promoções ao vivo.",
+                                        actionLabel = "Ir para Busca",
+                                        onAction = onNavigateToSearch
+                                    )
+                                }
                             }
                         }
                     }
@@ -847,16 +866,23 @@ fun VitrineScreen(
         },
         detailPane = {
             AnimatedPane {
+                val reducedMotion = rememberReducedMotionEnabled()
                 AnimatedContent(
                     targetState = selectedOffer,
                     transitionSpec = {
-                        (fadeIn(LumeMotionTokens.gentleEffects()) +
-                            scaleIn(initialScale = 0.97f, animationSpec = LumeMotionTokens.defaultSpatial()))
-                            .togetherWith(
-                                fadeOut(LumeMotionTokens.gentleEffects()) +
-                                    scaleOut(targetScale = 0.985f, animationSpec = LumeMotionTokens.fastSpatial())
-                            )
+                        if (reducedMotion) {
+                            fadeIn(tween(120)).togetherWith(fadeOut(tween(80)))
+                        } else {
+                            (fadeIn(LumeMotionTokens.gentleEffects()) +
+                                slideInVertically(animationSpec = LumeMotionTokens.expressiveSpatial()) { it / 28 } +
+                                scaleIn(initialScale = 0.96f, animationSpec = LumeMotionTokens.expressiveSpatial()))
+                                .togetherWith(
+                                    fadeOut(tween(120)) +
+                                        scaleOut(targetScale = 0.98f, animationSpec = LumeMotionTokens.fastSpatial())
+                                )
+                        }
                     },
+                    contentKey = { it?.id },
                     label = "vitrineDetailTransition"
                 ) { detailOffer ->
                     if (detailOffer != null) {

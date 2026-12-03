@@ -6,8 +6,11 @@ import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -414,10 +417,32 @@ private fun FloatingBlurBottomBar(
                 label = "sliding_nav_pill_x"
             )
 
+            // Expressive horizontal squash & stretch while the pill glides between tabs (GPU-only)
+            val pillFlightProgress = remember { Animatable(0f) }
+            var lastSelectedIdx by remember { mutableStateOf(selectedIndex) }
+            LaunchedEffect(selectedIndex) {
+                if (selectedIndex != lastSelectedIdx) {
+                    lastSelectedIdx = selectedIndex
+                    pillFlightProgress.snapTo(0f)
+                    pillFlightProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                    )
+                    pillFlightProgress.snapTo(0f)
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .graphicsLayer {
+                        val stretchX = FrontMkMotionMath.navPillStretchFactor(
+                            travelProgress = pillFlightProgress.value,
+                            maxStretch = 0.14f
+                        )
+                        val squashY = 1f - ((stretchX - 1f) * 0.38f)
                         translationX = animatedIndicatorXState.value.toPx()
+                        scaleX = stretchX
+                        scaleY = squashY
                     }
                     .width(slotWidth)
                     .height(50.dp)
@@ -542,16 +567,37 @@ private fun FloatingNavDestinationButton(
             }
         }
 
+        val badgePopScale = remember { Animatable(1f) }
+        var lastBadgeCount by remember { mutableStateOf(item.badgeCount) }
+        LaunchedEffect(item.badgeCount) {
+            if (item.badgeCount != lastBadgeCount && item.badgeCount > 0) {
+                lastBadgeCount = item.badgeCount
+                badgePopScale.snapTo(1.36f)
+                badgePopScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = LumeMotionTokens.badgePopSpring()
+                )
+            } else {
+                lastBadgeCount = item.badgeCount
+            }
+        }
+
         if (item.badgeCount > 0) {
             BadgedBox(
                 badge = {
                     Badge(
                         containerColor = primaryColor,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.graphicsLayer {
+                            val bs = badgePopScale.value
+                            scaleX = bs
+                            scaleY = bs
+                        }
                     ) {
-                        Text(
+                        RollingNumericText(
                             text = item.badgeCount.coerceAtMost(99).toString(),
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }

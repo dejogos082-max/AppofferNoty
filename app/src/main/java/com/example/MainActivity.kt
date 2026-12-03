@@ -19,9 +19,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,8 +67,10 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOutUser
 import com.example.core.designsystem.FloatingBlurScaffold
 import com.example.core.designsystem.FloatingNavItem
+import com.example.core.designsystem.FrontMkMotionMath
 import com.example.core.designsystem.LumeAtmosphericBackdrop
 import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.AffiliatePlatform
 import com.example.data.model.CustomerSegment
@@ -374,32 +381,12 @@ private fun LumeOfertasAppShell(
         }
     }
 
-    if (showSettingsScreen) {
-        SettingsOverlayHost(
-            appPreferences = appPreferences,
-            notificationsGranted = notificationsGranted,
-            mainViewModel = mainViewModel,
-            themeViewModel = themeViewModel,
-            snackbarHostState = snackbarHostState,
-            onBack = { showSettingsScreen = false },
-            onRequestNotificationPermission = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-        )
-        return
-    }
-
-    if (showAdminArea && isSignedIn) {
-        AdminOverlayHost(
-            appPreferences = appPreferences,
-            mainViewModel = mainViewModel,
-            adminViewModel = adminViewModel,
-            themeViewModel = themeViewModel,
-            onBack = { showAdminArea = false }
-        )
-        return
+    val reducedMotion = rememberReducedMotionEnabled()
+    var lastRedirectRequest by remember { mutableStateOf<FrontMkStoreRedirectRequest?>(null) }
+    LaunchedEffect(pendingStoreRedirect) {
+        if (pendingStoreRedirect != null) {
+            lastRedirectRequest = pendingStoreRedirect
+        }
     }
 
     val floatingNavItems = remember(isSignedIn, cartTotalCount) {
@@ -418,139 +405,242 @@ private fun LumeOfertasAppShell(
     val atmosphericPosture = resolveAtmosphericPosture(appPreferences.themeMode)
     val atmosphericPalette = resolveAtmosphericPalette(appPreferences.accentPreset, atmosphericPosture)
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        FloatingBlurScaffold(
-            items = floatingNavItems,
-            selectedId = activeTab.route,
-            onSelect = { selectedRoute ->
-                MainTab.entries.firstOrNull { it.route == selectedRoute }?.let { activeTab = it }
-            },
-            realtimeBlurEnabled = appPreferences.realtimeBackdropBlurEnabled,
-            snackbarHost = { SnackbarHost(snackbarHostState) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                LumeAtmosphericBackdrop(
-                    posture = atmosphericPosture,
-                    activeTabIndex = activeTab.ordinal,
-                    palette = atmosphericPalette
-                )
+            FloatingBlurScaffold(
+                items = floatingNavItems,
+                selectedId = activeTab.route,
+                onSelect = { selectedRoute ->
+                    MainTab.entries.firstOrNull { it.route == selectedRoute }?.let { activeTab = it }
+                },
+                realtimeBlurEnabled = appPreferences.realtimeBackdropBlurEnabled,
+                snackbarHost = { SnackbarHost(snackbarHostState) }
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LumeAtmosphericBackdrop(
+                        posture = atmosphericPosture,
+                        activeTabIndex = activeTab.ordinal,
+                        palette = atmosphericPalette
+                    )
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                ) {
-                    // GPU-accelerated fast crossfade + SaveableStateHolder preserves scroll positions per tab
-                    AnimatedContent(
-                        targetState = activeTab,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(durationMillis = 130))
-                                .togetherWith(fadeOut(animationSpec = tween(durationMillis = 85)))
-                        },
-                        label = "mainTabTransition"
-                    ) { tab ->
-                        tabStateHolder.SaveableStateProvider(key = tab.route) {
-                            when (tab) {
-                                MainTab.VITRINE -> VitrineTabHost(
-                                    isSignedIn = isSignedIn,
-                                    deepLinkOffer = deepLinkOffer,
-                                    mainViewModel = mainViewModel,
-                                    onRequireSignIn = ::requireGoogleSignIn,
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
-                                    onRequestStoreRedirect = ::requestStoreRedirect,
-                                    onRequestSignIn = {
-                                        pendingAuthAction = null
-                                        signInPromptReason = "Entre para sincronizar favoritos, carrinho e alertas."
-                                    },
-                                    onNavigateToSearch = { activeTab = MainTab.SEARCH },
-                                    onOpenMkIntelligence = { prefillPrompt ->
-                                        activeTab = MainTab.MK_AI
-                                        if (!prefillPrompt.isNullOrBlank()) {
-                                            mainViewModel.submitMkQuery(prefillPrompt)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                    ) {
+                        // GPU-accelerated directional M3 Expressive tab transition + SaveableStateHolder
+                        AnimatedContent(
+                            targetState = activeTab,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    fadeIn(animationSpec = tween(durationMillis = 120))
+                                        .togetherWith(fadeOut(animationSpec = tween(durationMillis = 80)))
+                                } else {
+                                    val dir = FrontMkMotionMath.tabSlideDirection(
+                                        initialState.ordinal,
+                                        targetState.ordinal
+                                    )
+                                    (slideInHorizontally(animationSpec = LumeMotionTokens.tabSlideSpatial()) { width ->
+                                        dir * (width / 16)
+                                    } + scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = LumeMotionTokens.tabSlideSpatial()
+                                    ) + fadeIn(
+                                        animationSpec = LumeMotionTokens.gentleEffects()
+                                    )).togetherWith(
+                                        slideOutHorizontally(animationSpec = LumeMotionTokens.tabSlideSpatial()) { width ->
+                                            -dir * (width / 22)
+                                        } + scaleOut(
+                                            targetScale = 0.985f,
+                                            animationSpec = LumeMotionTokens.tabSlideSpatial()
+                                        ) + fadeOut(
+                                            animationSpec = tween(durationMillis = 120)
+                                        )
+                                    )
+                                }
+                            },
+                            contentKey = { it.route },
+                            label = "mainTabTransition"
+                        ) { tab ->
+                            tabStateHolder.SaveableStateProvider(key = tab.route) {
+                                when (tab) {
+                                    MainTab.VITRINE -> VitrineTabHost(
+                                        isSignedIn = isSignedIn,
+                                        deepLinkOffer = deepLinkOffer,
+                                        mainViewModel = mainViewModel,
+                                        onRequireSignIn = ::requireGoogleSignIn,
+                                        onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                        onRequestStoreRedirect = ::requestStoreRedirect,
+                                        onRequestSignIn = {
+                                            pendingAuthAction = null
+                                            signInPromptReason = "Entre para sincronizar favoritos, carrinho e alertas."
+                                        },
+                                        onNavigateToSearch = { activeTab = MainTab.SEARCH },
+                                        onOpenMkIntelligence = { prefillPrompt ->
+                                            activeTab = MainTab.MK_AI
+                                            if (!prefillPrompt.isNullOrBlank()) {
+                                                mainViewModel.submitMkQuery(prefillPrompt)
+                                            }
                                         }
-                                    }
-                                )
+                                    )
 
-                                MainTab.MK_AI -> MkIntelligenceTabHost(
-                                    mainViewModel = mainViewModel,
-                                    onRequireSignIn = ::requireGoogleSignIn,
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
-                                    onRequestStoreRedirect = ::requestStoreRedirect
-                                )
+                                    MainTab.MK_AI -> MkIntelligenceTabHost(
+                                        mainViewModel = mainViewModel,
+                                        onRequireSignIn = ::requireGoogleSignIn,
+                                        onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                        onRequestStoreRedirect = ::requestStoreRedirect
+                                    )
 
-                                MainTab.SEARCH -> SearchTabHost(
-                                    isSignedIn = isSignedIn,
-                                    mainViewModel = mainViewModel,
-                                    adminViewModel = adminViewModel,
-                                    onRequireSignIn = ::requireGoogleSignIn,
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
-                                    onRequestStoreRedirect = ::requestStoreRedirect
-                                )
+                                    MainTab.SEARCH -> SearchTabHost(
+                                        isSignedIn = isSignedIn,
+                                        mainViewModel = mainViewModel,
+                                        adminViewModel = adminViewModel,
+                                        onRequireSignIn = ::requireGoogleSignIn,
+                                        onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                        onRequestStoreRedirect = ::requestStoreRedirect
+                                    )
 
-                                MainTab.SAVED -> SavedTabHost(
-                                    isSignedIn = isSignedIn,
-                                    mainViewModel = mainViewModel,
-                                    onAuthSuccess = onRefreshUser,
-                                    onExploreDeals = { activeTab = MainTab.VITRINE },
-                                    onOpenAlertSheet = ::openTargetPriceAlertSheet,
-                                    onRequestStoreRedirect = ::requestStoreRedirect
-                                )
+                                    MainTab.SAVED -> SavedTabHost(
+                                        isSignedIn = isSignedIn,
+                                        mainViewModel = mainViewModel,
+                                        onAuthSuccess = onRefreshUser,
+                                        onExploreDeals = { activeTab = MainTab.VITRINE },
+                                        onOpenAlertSheet = ::openTargetPriceAlertSheet,
+                                        onRequestStoreRedirect = ::requestStoreRedirect
+                                    )
 
-                                MainTab.PROFILE -> ProfileTabHost(
-                                    isSignedIn = isSignedIn,
-                                    userEmail = userEmail,
-                                    userDisplayName = userDisplayName,
-                                    userPhotoUrl = userPhotoUrl,
-                                    appPreferences = appPreferences,
-                                    notificationsGranted = notificationsGranted,
-                                    mainViewModel = mainViewModel,
-                                    adminViewModel = adminViewModel,
-                                    themeViewModel = themeViewModel,
-                                    onAuthSuccess = onRefreshUser,
-                                    onRequireSignIn = ::requireGoogleSignIn,
-                                    onRequestNotificationPermission = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    },
-                                    onOpenAdminPanel = {
-                                        requireGoogleSignIn(
-                                            reason = "Entre para acessar o painel administrativo."
-                                        ) {
-                                            showAdminArea = true
-                                        }
-                                    },
-                                    onOpenSettings = { showSettingsScreen = true },
-                                    onSignOut = { signOutUser(credentialManager, scope) }
-                                )
+                                    MainTab.PROFILE -> ProfileTabHost(
+                                        isSignedIn = isSignedIn,
+                                        userEmail = userEmail,
+                                        userDisplayName = userDisplayName,
+                                        userPhotoUrl = userPhotoUrl,
+                                        appPreferences = appPreferences,
+                                        notificationsGranted = notificationsGranted,
+                                        mainViewModel = mainViewModel,
+                                        adminViewModel = adminViewModel,
+                                        themeViewModel = themeViewModel,
+                                        onAuthSuccess = onRefreshUser,
+                                        onRequireSignIn = ::requireGoogleSignIn,
+                                        onRequestNotificationPermission = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        },
+                                        onOpenAdminPanel = {
+                                            requireGoogleSignIn(
+                                                reason = "Entre para acessar o painel administrativo."
+                                            ) {
+                                                showAdminArea = true
+                                            }
+                                        },
+                                        onOpenSettings = { showSettingsScreen = true },
+                                        onSignOut = { signOutUser(credentialManager, scope) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
 
-    // Full-screen 5-second Store Redirect Overlay with moving blur aura orb & ad-ready cards
-    val activeRedirect = pendingStoreRedirect
-    if (activeRedirect != null) {
-        val spotlightOffersState by mainViewModel.offersState.collectAsStateWithLifecycle()
-        val spotlightList = (spotlightOffersState as? UiState.Success)?.data.orEmpty()
-        FrontMkStoreRedirectOverlay(
-            request = activeRedirect,
-            spotlightOffers = spotlightList,
-            onConfirmRedirect = {
-                val targetUrl = activeRedirect.targetUrl
-                pendingStoreRedirect = null
-                AffiliateUrlValidator.openSafeAffiliateLink(context, targetUrl)
+        // Animated Settings Overlay (preserves tab state underneath without hard cut)
+        AnimatedVisibility(
+            visible = showSettingsScreen,
+            enter = if (reducedMotion) {
+                fadeIn(tween(120))
+            } else {
+                slideInHorizontally(animationSpec = LumeMotionTokens.overlaySpatial()) { it / 5 } +
+                    fadeIn(animationSpec = LumeMotionTokens.gentleEffects())
             },
-            onCancel = {
-                pendingStoreRedirect = null
+            exit = if (reducedMotion) {
+                fadeOut(tween(90))
+            } else {
+                slideOutHorizontally(animationSpec = LumeMotionTokens.overlaySpatial()) { it / 5 } +
+                    fadeOut(animationSpec = tween(140))
             }
-        )
+        ) {
+            SettingsOverlayHost(
+                appPreferences = appPreferences,
+                notificationsGranted = notificationsGranted,
+                mainViewModel = mainViewModel,
+                themeViewModel = themeViewModel,
+                snackbarHostState = snackbarHostState,
+                onBack = { showSettingsScreen = false },
+                onRequestNotificationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            )
+        }
+
+        // Animated Admin Overlay
+        AnimatedVisibility(
+            visible = showAdminArea && isSignedIn,
+            enter = if (reducedMotion) {
+                fadeIn(tween(120))
+            } else {
+                slideInHorizontally(animationSpec = LumeMotionTokens.overlaySpatial()) { it / 5 } +
+                    fadeIn(animationSpec = LumeMotionTokens.gentleEffects())
+            },
+            exit = if (reducedMotion) {
+                fadeOut(tween(90))
+            } else {
+                slideOutHorizontally(animationSpec = LumeMotionTokens.overlaySpatial()) { it / 5 } +
+                    fadeOut(animationSpec = tween(140))
+            }
+        ) {
+            AdminOverlayHost(
+                appPreferences = appPreferences,
+                mainViewModel = mainViewModel,
+                adminViewModel = adminViewModel,
+                themeViewModel = themeViewModel,
+                onBack = { showAdminArea = false }
+            )
+        }
+
+        // Full-screen 5-second Store Redirect Overlay with moving blur aura orb & expressive enter/exit
+        AnimatedVisibility(
+            visible = pendingStoreRedirect != null,
+            enter = if (reducedMotion) {
+                fadeIn(tween(140))
+            } else {
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = LumeMotionTokens.expressiveSpatial()
+                ) + fadeIn(animationSpec = LumeMotionTokens.gentleEffects())
+            },
+            exit = if (reducedMotion) {
+                fadeOut(tween(100))
+            } else {
+                scaleOut(
+                    targetScale = 0.96f,
+                    animationSpec = LumeMotionTokens.fastSpatial()
+                ) + fadeOut(animationSpec = tween(150))
+            }
+        ) {
+            val activeRedirect = pendingStoreRedirect ?: lastRedirectRequest
+            if (activeRedirect != null) {
+                val spotlightOffersState by mainViewModel.offersState.collectAsStateWithLifecycle()
+                val spotlightList = (spotlightOffersState as? UiState.Success)?.data.orEmpty()
+                FrontMkStoreRedirectOverlay(
+                    request = activeRedirect,
+                    spotlightOffers = spotlightList,
+                    onConfirmRedirect = {
+                        val targetUrl = activeRedirect.targetUrl
+                        pendingStoreRedirect = null
+                        AffiliateUrlValidator.openSafeAffiliateLink(context, targetUrl)
+                    },
+                    onCancel = {
+                        pendingStoreRedirect = null
+                    }
+                )
+            }
+        }
     }
 
     // Target-Price Alert Modal Bottom Sheet

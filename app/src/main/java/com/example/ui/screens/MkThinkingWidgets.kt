@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,6 +86,8 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import com.example.core.designsystem.FrostedGlassCard
+import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.frontMkElasticPress
 import com.example.domain.intelligence.MkDefaultQuickFilterChips
 import com.example.domain.intelligence.MkExecutedToolCall
 import com.example.domain.intelligence.MkLocalToolType
@@ -207,12 +213,14 @@ fun MkGeminiThinkingLiveCard(
     var expanded by rememberSaveable { mutableStateOf(true) }
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = LumeMotionTokens.fastSpatial(),
         label = "live_thinking_chevron"
     )
 
     FrostedGlassCard(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = LumeMotionTokens.expressiveSpatial())
             .testTag("mk_live_thinking_card"),
         shape = RoundedCornerShape(18.dp),
         accentColor = MaterialTheme.colorScheme.primary
@@ -263,8 +271,8 @@ fun MkGeminiThinkingLiveCard(
 
             AnimatedVisibility(
                 visible = expanded && liveSteps.isNotEmpty(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(LumeMotionTokens.gentleEffects()) + expandVertically(LumeMotionTokens.expressiveSpatial()),
+                exit = fadeOut(LumeMotionTokens.gentleEffects()) + shrinkVertically(LumeMotionTokens.fastSpatial())
             ) {
                 Column(
                     modifier = Modifier
@@ -298,6 +306,7 @@ fun MkCollapsibleThinkingPanel(
     var expanded by rememberSaveable(steps.firstOrNull()?.id) { mutableStateOf(false) }
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = LumeMotionTokens.fastSpatial(),
         label = "completed_thinking_chevron"
     )
     val durationLabel = if (durationMillis >= 1000L) {
@@ -309,6 +318,7 @@ fun MkCollapsibleThinkingPanel(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = LumeMotionTokens.expressiveSpatial())
             .testTag("mk_thinking_panel"),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.44f),
@@ -356,8 +366,8 @@ fun MkCollapsibleThinkingPanel(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(LumeMotionTokens.gentleEffects()) + expandVertically(LumeMotionTokens.expressiveSpatial()),
+                exit = fadeOut(LumeMotionTokens.gentleEffects()) + shrinkVertically(LumeMotionTokens.fastSpatial())
             ) {
                 Column(
                     modifier = Modifier
@@ -463,17 +473,27 @@ fun MkQuickAutoFilterChipsRow(
 
         items(MkDefaultQuickFilterChips.items, key = { it.id }) { chip ->
             val selected = chip.id in activeChipIds
+            val chipInteraction = remember(chip.id) { MutableInteractionSource() }
+            val chipBg by animateColorAsState(
+                targetValue = if (selected) primaryBg else MaterialTheme.colorScheme.surface.copy(alpha = 0.56f),
+                animationSpec = LumeMotionTokens.gentleEffects(),
+                label = "mkQuickChipBg"
+            )
+            val chipBorder by animateColorAsState(
+                targetValue = if (selected) primaryBg else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                animationSpec = LumeMotionTokens.gentleEffects(),
+                label = "mkQuickChipBorder"
+            )
             Surface(
+                onClick = { onToggleChip(chip.id) },
+                enabled = !isAnalyzing,
+                interactionSource = chipInteraction,
                 shape = RoundedCornerShape(999.dp),
-                color = if (selected) primaryBg else MaterialTheme.colorScheme.surface.copy(alpha = 0.56f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) primaryBg else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                ),
+                color = chipBg,
+                border = BorderStroke(width = 1.dp, color = chipBorder),
                 modifier = Modifier
                     .height(36.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = !isAnalyzing) { onToggleChip(chip.id) }
+                    .frontMkElasticPress(interactionSource = chipInteraction, pressedScale = 0.94f)
                     .testTag("mk_quick_chip_${chip.id}")
             ) {
                 Row(

@@ -46,10 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -258,6 +259,7 @@ fun MercadoLivreOfferWidgetCard(
                             activeIcon = Icons.Filled.Favorite,
                             inactiveIcon = Icons.Outlined.FavoriteBorder,
                             contentDescription = favLabel,
+                            activeTint = Color(0xFFEF4444),
                             inactiveTint = FavoriteInactiveTint,
                             iconSize = 18.dp
                         )
@@ -474,27 +476,32 @@ private fun CompactPlatformMicroBadge(
 @Composable
 fun ShimmerOfferWidgetPlaceholder(modifier: Modifier = Modifier) {
     val infinite = rememberInfiniteTransition(label = "offer_widget_shimmer")
-    val shimmerXState = infinite.animateFloat(
-        initialValue = -260f,
-        targetValue = 760f,
+    val shimmerProgressState = infinite.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "offer_widget_shimmer_x"
+        label = "offer_widget_shimmer_progress"
     )
 
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerLowest
-    val shimmerDrawModifier = Modifier.drawBehind {
-        val x = shimmerXState.value
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(base, highlight, base),
-                start = Offset(x, 0f),
-                end = Offset(x + 220f, 150f)
-            )
+    val shimmerDrawModifier = Modifier.drawWithCache {
+        val bandWidth = (size.width * 0.72f).coerceAtLeast(160f)
+        val cachedBrush = Brush.linearGradient(
+            colors = listOf(base, highlight, base),
+            start = Offset(0f, 0f),
+            end = Offset(bandWidth, size.height.coerceAtLeast(120f) * 0.65f)
         )
+        onDrawBehind {
+            drawRect(color = base)
+            val translateX = shimmerProgressState.value * (size.width + bandWidth) - bandWidth
+            translate(left = translateX) {
+                drawRect(brush = cachedBrush)
+            }
+        }
     }
 
     Surface(

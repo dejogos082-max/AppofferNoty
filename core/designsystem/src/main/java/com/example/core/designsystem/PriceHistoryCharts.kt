@@ -51,8 +51,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.model.ConversionFunnelData
@@ -61,6 +64,7 @@ import com.example.core.model.PriceHistoryStats
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -76,16 +80,31 @@ fun PriceHistoryInteractiveChart(
 ) {
     val sorted = remember(points) { points.sortedBy { it.recordedAtMillis } }
     val latestPoint = sorted.lastOrNull()
+    val haptic = LocalHapticFeedback.current
     var selectedIndex by remember(sorted.size, latestPoint?.id, latestPoint?.promoPrice) {
         mutableIntStateOf((sorted.size - 1).coerceAtLeast(0))
     }
+    var lastHapticIndex by remember(sorted.size, latestPoint?.id) {
+        mutableIntStateOf((sorted.size - 1).coerceAtLeast(0))
+    }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex != lastHapticIndex) {
+            lastHapticIndex = selectedIndex
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    val animatedCursorIndexState = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = LumeMotionTokens.fastSpatial(),
+        label = "priceScrubCursorIndex"
+    )
 
     val drawProgress = remember(sorted.size, stats.currentPrice) { Animatable(0f) }
     LaunchedEffect(sorted.size, stats.currentPrice) {
         drawProgress.snapTo(0f)
         drawProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
         )
     }
 
@@ -108,14 +127,13 @@ fun PriceHistoryInteractiveChart(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text(
+                RollingNumericText(
                     text = if (activePoint != null) {
                         String.format(brlLocale, "R$ %,.2f", activePoint.promoPrice)
                     } else {
                         String.format(brlLocale, "R$ %,.2f", stats.currentPrice)
                     },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
@@ -280,27 +298,48 @@ fun PriceHistoryInteractiveChart(
 
                         coords.forEachIndexed { idx, offset ->
                             if (idx <= maxIdx) {
-                                val isSelected = idx == selectedIndex
-                                if (isSelected) {
-                                    drawLine(
-                                        color = lineColor.copy(alpha = 0.4f),
-                                        start = Offset(offset.x, 0f),
-                                        end = Offset(offset.x, h),
-                                        strokeWidth = lowStrokePx,
-                                        pathEffect = scrubDash
-                                    )
-                                    drawCircle(
-                                        color = lineColor.copy(alpha = 0.22f),
-                                        radius = haloRadius,
-                                        center = offset
-                                    )
-                                }
                                 drawCircle(
-                                    color = if (isSelected) lineColor else lineColor.copy(alpha = 0.75f),
-                                    radius = if (isSelected) activeDotRadius else normalDotRadius,
+                                    color = lineColor.copy(alpha = 0.68f),
+                                    radius = normalDotRadius,
                                     center = offset
                                 )
                             }
+                        }
+
+                        // Smoothly interpolated scrubber cursor + luminous halo
+                        if (maxIdx > 0) {
+                            val clampedCursor = animatedCursorIndexState.value.coerceIn(0f, maxIdx.toFloat())
+                            val lowerIdx = floor(clampedCursor).toInt().coerceIn(0, coords.lastIndex)
+                            val upperIdx = (lowerIdx + 1).coerceAtMost(coords.lastIndex)
+                            val frac = (clampedCursor - lowerIdx).coerceIn(0f, 1f)
+                            val pLower = coords[lowerIdx]
+                            val pUpper = coords[upperIdx]
+                            val cursorOffset = Offset(
+                                x = pLower.x + (pUpper.x - pLower.x) * frac,
+                                y = pLower.y + (pUpper.y - pLower.y) * frac
+                            )
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.45f),
+                                start = Offset(cursorOffset.x, 0f),
+                                end = Offset(cursorOffset.x, h),
+                                strokeWidth = lowStrokePx,
+                                pathEffect = scrubDash
+                            )
+                            drawCircle(
+                                color = lineColor.copy(alpha = 0.24f),
+                                radius = haloRadius,
+                                center = cursorOffset
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = activeDotRadius,
+                                center = cursorOffset
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = activeDotRadius * 0.44f,
+                                center = cursorOffset
+                            )
                         }
                     }
                 }
@@ -342,7 +381,7 @@ fun ConversionFunnelCanvas(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
+            animationSpec = LumeMotionTokens.expressiveSpatial()
         )
     }
 
@@ -359,7 +398,7 @@ fun ConversionFunnelCanvas(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         stages.forEachIndexed { index, (label, count, color) ->
-            val ratio = (count / maxCount).coerceIn(0.06f, 1f) * progress.value
+            val targetRatio = (count / maxCount).coerceIn(0.06f, 1f)
             val pctText = if (index == 0) {
                 "100%"
             } else {
@@ -394,25 +433,31 @@ fun ConversionFunnelCanvas(
                         color = color
                     )
                 }
-                Canvas(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(14.dp)
-                ) {
-                    val corner = CornerRadius(7.dp.toPx(), 7.dp.toPx())
-                    drawRoundRect(
-                        color = trackColor,
-                        size = Size(size.width, size.height),
-                        cornerRadius = corner
-                    )
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(color.copy(alpha = 0.78f), color)
-                        ),
-                        size = Size((size.width * ratio).coerceAtLeast(10.dp.toPx()), size.height),
-                        cornerRadius = corner
-                    )
-                }
+                        .drawWithCache {
+                            val corner = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                            val minWidth = 10.dp.toPx()
+                            val fillBrush = Brush.horizontalGradient(
+                                colors = listOf(color.copy(alpha = 0.78f), color)
+                            )
+                            onDrawBehind {
+                                drawRoundRect(
+                                    color = trackColor,
+                                    size = Size(size.width, size.height),
+                                    cornerRadius = corner
+                                )
+                                val ratio = (targetRatio * progress.value).coerceIn(0f, 1f)
+                                drawRoundRect(
+                                    brush = fillBrush,
+                                    size = Size((size.width * ratio).coerceAtLeast(minWidth), size.height),
+                                    cornerRadius = corner
+                                )
+                            }
+                        }
+                )
             }
         }
     }
@@ -420,31 +465,37 @@ fun ConversionFunnelCanvas(
 
 /**
  * Custom shimmer skeleton card shown while the offer feed is loading from Room/Firestore.
+ * Uses GPU-cached linearGradient + Canvas translation (zero per-frame Brush allocations).
  */
 @Composable
 fun ShimmerOfferPlaceholder(modifier: Modifier = Modifier) {
     val infinite = rememberInfiniteTransition(label = "lume_shimmer")
-    val shimmerXState = infinite.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
+    val shimmerProgressState = infinite.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "shimmer_offset"
+        label = "shimmer_progress"
     )
 
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerLowest
-    val shimmerDrawModifier = Modifier.drawBehind {
-        val x = shimmerXState.value
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(base, highlight, base),
-                start = Offset(x, 0f),
-                end = Offset(x + 260f, 160f)
-            )
+    val shimmerDrawModifier = Modifier.drawWithCache {
+        val bandWidth = (size.width * 0.68f).coerceAtLeast(180f)
+        val cachedBrush = Brush.linearGradient(
+            colors = listOf(base, highlight, base),
+            start = Offset(0f, 0f),
+            end = Offset(bandWidth, size.height.coerceAtLeast(120f) * 0.65f)
         )
+        onDrawBehind {
+            drawRect(color = base)
+            val translateX = shimmerProgressState.value * (size.width + bandWidth) - bandWidth
+            translate(left = translateX) {
+                drawRect(brush = cachedBrush)
+            }
+        }
     }
 
     Surface(

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,8 +65,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,26 +81,29 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.RollingNumericText
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.data.model.AffiliateOffer
-import com.example.ui.theme.CoralEditorialLight
-import com.example.ui.theme.EmeraldContainerLight
 import com.example.ui.theme.EmeraldConversion
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.MidnightEmerald
+import com.example.ui.theme.MidnightEmeraldOnContainer
 import com.example.ui.theme.OutfitFontFamily
-import com.example.ui.theme.PureWhiteBorder
 import com.example.ui.theme.PureWhiteSurface
 import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import java.util.Calendar
+import kotlin.math.PI
 import kotlin.math.absoluteValue
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Four curated visual treatments dynamically paired to each flash promotion and rotated
- * across the carousel so consecutive slides always feel vivid and varied.
+ * Four theme-harmonized visual treatments dynamically paired to each flash promotion and rotated
+ * across the carousel so consecutive slides always feel vivid while 100% matching the active app theme.
  */
 enum class FrontMkFlashVisualStyle {
     PREMIUM_DARK,
@@ -105,11 +115,12 @@ enum class FrontMkFlashVisualStyle {
 private const val FLASH_SLIDE_AUTO_INTERVAL_MS = 5000
 
 @Immutable
-private data class FlashSlidePalette(
+data class FlashSlidePalette(
     val bgStart: Color,
     val bgMid: Color,
     val bgEnd: Color,
-    val glowColor: Color,
+    val primaryAuraColor: Color,
+    val secondaryAuraColor: Color,
     val sheenColor: Color,
     val borderColor: Color,
     val titleColor: Color,
@@ -130,18 +141,260 @@ private data class FlashSlidePalette(
     val ctaContent: Color,
     val discountPillBg: Color,
     val discountPillText: Color,
+    val photoStageBg: Color,
+    val photoStageBorder: Color,
     val emphasizeBigPrice: Boolean = false
 )
 
 /**
- * Next-generation Auto-Advancing (5s) & Swipeable Flash Deals Hero Carousel for the top of the Vitrine.
+ * Pure helper (unit-testable on JVM) that derives harmonious hero palettes strictly from the
+ * active [ColorScheme] and dark/light posture so no slide ever clashes with Light, Dark, or Midnight OLED.
+ */
+object FrontMkFlashThemeHarmonics {
+
+    fun buildPalette(
+        style: FrontMkFlashVisualStyle,
+        scheme: ColorScheme,
+        isDarkTheme: Boolean
+    ): FlashSlidePalette {
+        val primary = scheme.primary
+        val onPrimary = scheme.onPrimary
+        val primaryContainer = scheme.primaryContainer
+        val onPrimaryContainer = scheme.onPrimaryContainer
+        val secondary = scheme.secondary
+        val secondaryContainer = scheme.secondaryContainer
+        val tertiary = scheme.tertiary
+        val tertiaryContainer = scheme.tertiaryContainer
+        val surface = scheme.surface
+        val surfaceLow = scheme.surfaceContainerLow
+        val surfaceHigh = scheme.surfaceContainerHigh
+        val onSurface = scheme.onSurface
+        val onSurfaceVariant = scheme.onSurfaceVariant
+        val outlineVariant = scheme.outlineVariant
+
+        val emeraldBadgeBg = if (isDarkTheme) Color(0xFF134E2E) else EmeraldConversion
+        val emeraldBadgeText = if (isDarkTheme) MidnightEmeraldOnContainer else Color.White
+        val stageBg = if (isDarkTheme) {
+            lerp(surfaceHigh, Color.White, 0.08f)
+        } else {
+            PureWhiteSurface
+        }
+        val stageBorder = if (isDarkTheme) {
+            primary.copy(alpha = 0.28f)
+        } else {
+            outlineVariant.copy(alpha = 0.72f)
+        }
+
+        return when (style) {
+            // 1. Assinatura Primária: rich gradient anchored on the app's active primary & tertiary colors
+            FrontMkFlashVisualStyle.PREMIUM_DARK -> if (isDarkTheme) {
+                FlashSlidePalette(
+                    bgStart = lerp(surfaceLow, primary, 0.22f),
+                    bgMid = lerp(surface, primaryContainer, 0.42f),
+                    bgEnd = lerp(surfaceHigh, tertiary, 0.24f),
+                    primaryAuraColor = primary.copy(alpha = 0.34f),
+                    secondaryAuraColor = tertiary.copy(alpha = 0.24f),
+                    sheenColor = Color.White.copy(alpha = 0.09f),
+                    borderColor = primary.copy(alpha = 0.46f),
+                    titleColor = onSurface,
+                    priceColor = onSurface,
+                    strikePriceColor = onSurfaceVariant,
+                    metaColor = onSurfaceVariant,
+                    tagContainer = primary,
+                    tagContent = onPrimary,
+                    timerBoxBg = surface.copy(alpha = 0.72f),
+                    timerBoxBorder = primary.copy(alpha = 0.36f),
+                    timerText = onSurface,
+                    timerColon = primary,
+                    progressTrack = onSurface.copy(alpha = 0.14f),
+                    progressFillStart = primary,
+                    progressFillEnd = tertiary,
+                    urgencyText = primary,
+                    ctaContainer = primary,
+                    ctaContent = onPrimary,
+                    discountPillBg = emeraldBadgeBg,
+                    discountPillText = emeraldBadgeText,
+                    photoStageBg = stageBg,
+                    photoStageBorder = stageBorder
+                )
+            } else {
+                val deepStart = lerp(primary, Color(0xFF0F172A), 0.28f)
+                val deepMid = primary
+                val deepEnd = lerp(primary, tertiary, 0.42f)
+                FlashSlidePalette(
+                    bgStart = deepStart,
+                    bgMid = deepMid,
+                    bgEnd = deepEnd,
+                    primaryAuraColor = Color.White.copy(alpha = 0.22f),
+                    secondaryAuraColor = tertiaryContainer.copy(alpha = 0.28f),
+                    sheenColor = Color.White.copy(alpha = 0.16f),
+                    borderColor = Color.White.copy(alpha = 0.28f),
+                    titleColor = onPrimary,
+                    priceColor = onPrimary,
+                    strikePriceColor = onPrimary.copy(alpha = 0.72f),
+                    metaColor = onPrimary.copy(alpha = 0.88f),
+                    tagContainer = Color.Black.copy(alpha = 0.24f),
+                    tagContent = onPrimary,
+                    timerBoxBg = Color.Black.copy(alpha = 0.22f),
+                    timerBoxBorder = Color.White.copy(alpha = 0.28f),
+                    timerText = onPrimary,
+                    timerColon = onPrimary.copy(alpha = 0.78f),
+                    progressTrack = Color.White.copy(alpha = 0.24f),
+                    progressFillStart = Color.White,
+                    progressFillEnd = primaryContainer,
+                    urgencyText = onPrimary,
+                    ctaContainer = PureWhiteSurface,
+                    ctaContent = deepStart,
+                    discountPillBg = EmeraldConversion,
+                    discountPillText = Color.White,
+                    photoStageBg = PureWhiteSurface,
+                    photoStageBorder = Color.White.copy(alpha = 0.45f)
+                )
+            }
+
+            // 2. Editorial Elevado: refined tonal surface derived from primaryContainer + surface
+            FrontMkFlashVisualStyle.VIBRANT_LIGHT -> FlashSlidePalette(
+                bgStart = surface,
+                bgMid = lerp(surface, primaryContainer, if (isDarkTheme) 0.36f else 0.48f),
+                bgEnd = lerp(surfaceLow, primaryContainer, if (isDarkTheme) 0.56f else 0.78f),
+                primaryAuraColor = primary.copy(alpha = if (isDarkTheme) 0.26f else 0.16f),
+                secondaryAuraColor = secondary.copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
+                sheenColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.28f),
+                borderColor = primary.copy(alpha = if (isDarkTheme) 0.38f else 0.28f),
+                titleColor = onSurface,
+                priceColor = onSurface,
+                strikePriceColor = onSurfaceVariant,
+                metaColor = onSurfaceVariant,
+                tagContainer = primary,
+                tagContent = onPrimary,
+                timerBoxBg = if (isDarkTheme) surfaceLow.copy(alpha = 0.86f) else PureWhiteSurface,
+                timerBoxBorder = primary.copy(alpha = 0.28f),
+                timerText = onSurface,
+                timerColon = primary,
+                progressTrack = primary.copy(alpha = 0.16f),
+                progressFillStart = primary,
+                progressFillEnd = secondary,
+                urgencyText = if (isDarkTheme) onPrimaryContainer else primary,
+                ctaContainer = primary,
+                ctaContent = onPrimary,
+                discountPillBg = emeraldBadgeBg,
+                discountPillText = emeraldBadgeText,
+                photoStageBg = stageBg,
+                photoStageBorder = stageBorder
+            )
+
+            // 3. Duplo Acento: cohesive blend of primary + secondary/tertiary from the active theme
+            FrontMkFlashVisualStyle.ENERGETIC_CORAL -> if (isDarkTheme) {
+                FlashSlidePalette(
+                    bgStart = lerp(surfaceLow, secondary, 0.22f),
+                    bgMid = lerp(surface, primary, 0.20f),
+                    bgEnd = lerp(surfaceHigh, primaryContainer, 0.48f),
+                    primaryAuraColor = secondary.copy(alpha = 0.30f),
+                    secondaryAuraColor = primary.copy(alpha = 0.26f),
+                    sheenColor = Color.White.copy(alpha = 0.09f),
+                    borderColor = secondary.copy(alpha = 0.42f),
+                    titleColor = onSurface,
+                    priceColor = onSurface,
+                    strikePriceColor = onSurfaceVariant,
+                    metaColor = onSurfaceVariant,
+                    tagContainer = secondary,
+                    tagContent = scheme.onSecondary,
+                    timerBoxBg = surface.copy(alpha = 0.78f),
+                    timerBoxBorder = secondary.copy(alpha = 0.36f),
+                    timerText = onSurface,
+                    timerColon = secondary,
+                    progressTrack = onSurface.copy(alpha = 0.14f),
+                    progressFillStart = secondary,
+                    progressFillEnd = primary,
+                    urgencyText = secondary,
+                    ctaContainer = onSurface,
+                    ctaContent = surface,
+                    discountPillBg = emeraldBadgeBg,
+                    discountPillText = emeraldBadgeText,
+                    photoStageBg = stageBg,
+                    photoStageBorder = secondary.copy(alpha = 0.32f),
+                    emphasizeBigPrice = true
+                )
+            } else {
+                val blendStart = lerp(primary, secondary, 0.25f)
+                val blendMid = lerp(primary, tertiary, 0.32f)
+                val blendEnd = lerp(secondary, tertiary, 0.45f)
+                FlashSlidePalette(
+                    bgStart = blendStart,
+                    bgMid = blendMid,
+                    bgEnd = blendEnd,
+                    primaryAuraColor = Color.White.copy(alpha = 0.24f),
+                    secondaryAuraColor = primaryContainer.copy(alpha = 0.30f),
+                    sheenColor = Color.White.copy(alpha = 0.18f),
+                    borderColor = Color.White.copy(alpha = 0.34f),
+                    titleColor = onPrimary,
+                    priceColor = onPrimary,
+                    strikePriceColor = onPrimary.copy(alpha = 0.76f),
+                    metaColor = onPrimary.copy(alpha = 0.90f),
+                    tagContainer = Color.Black.copy(alpha = 0.24f),
+                    tagContent = onPrimary,
+                    timerBoxBg = Color.Black.copy(alpha = 0.22f),
+                    timerBoxBorder = Color.White.copy(alpha = 0.32f),
+                    timerText = onPrimary,
+                    timerColon = onPrimary.copy(alpha = 0.80f),
+                    progressTrack = Color.White.copy(alpha = 0.26f),
+                    progressFillStart = Color.White,
+                    progressFillEnd = secondaryContainer,
+                    urgencyText = onPrimary,
+                    ctaContainer = PureWhiteSurface,
+                    ctaContent = blendStart,
+                    discountPillBg = Color.Black.copy(alpha = 0.36f),
+                    discountPillText = onPrimary,
+                    photoStageBg = PureWhiteSurface,
+                    photoStageBorder = Color.White.copy(alpha = 0.46f)
+                )
+            }
+
+            // 4. Vidro Atmosférico: luminous translucent theme surface with soft radial halo
+            FrontMkFlashVisualStyle.MINIMAL_GLASS -> FlashSlidePalette(
+                bgStart = surface.copy(alpha = if (isDarkTheme) 0.96f else 0.98f),
+                bgMid = lerp(surfaceLow, secondaryContainer, if (isDarkTheme) 0.30f else 0.42f),
+                bgEnd = lerp(surface, tertiaryContainer, if (isDarkTheme) 0.32f else 0.45f),
+                primaryAuraColor = tertiary.copy(alpha = if (isDarkTheme) 0.24f else 0.15f),
+                secondaryAuraColor = primary.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
+                sheenColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.26f),
+                borderColor = outlineVariant.copy(alpha = if (isDarkTheme) 0.72f else 0.90f),
+                titleColor = onSurface,
+                priceColor = onSurface,
+                strikePriceColor = onSurfaceVariant,
+                metaColor = onSurfaceVariant,
+                tagContainer = primaryContainer,
+                tagContent = onPrimaryContainer,
+                timerBoxBg = if (isDarkTheme) surfaceHigh.copy(alpha = 0.86f) else PureWhiteSurface.copy(alpha = 0.92f),
+                timerBoxBorder = outlineVariant.copy(alpha = 0.75f),
+                timerText = onSurface,
+                timerColon = primary,
+                progressTrack = primary.copy(alpha = 0.14f),
+                progressFillStart = primary,
+                progressFillEnd = if (isDarkTheme) MidnightEmerald else EmeraldConversion,
+                urgencyText = if (isDarkTheme) MidnightEmeraldOnContainer else EmeraldConversion,
+                ctaContainer = onSurface,
+                ctaContent = surface,
+                discountPillBg = emeraldBadgeBg,
+                discountPillText = emeraldBadgeText,
+                photoStageBg = stageBg,
+                photoStageBorder = stageBorder,
+                emphasizeBigPrice = true
+            )
+        }
+    }
+}
+
+/**
+ * Next-generation Theme-Adaptive Auto-Advancing (5s) & Swipeable Flash Deals Hero Carousel
+ * positioned directly below the Vitrine masthead.
  *
  * Rendering & Motion Architecture:
- * - GPU-only 3D depth parallax (`rotationY`, `scale`, `alpha`, and product photo counter-parallax)
- *   read strictly in the `graphicsLayer` phase from `pagerState.getOffsetDistanceInPages`.
- * - Animated diagonal specular sheen rendered strictly in `drawWithCache` / `onDrawBehind` (0 recompositions/sec).
- * - Synchronized 5-second animated progress pill that pauses automatically while the user drags.
- * - Isolated 1-second block countdown (`FrontMkCountdownBlocks`) so the slide & product image never recompose per tick.
+ * - 100% reactive to active Light / Dark / Midnight OLED theme + Accent Preset via `MaterialTheme.colorScheme`.
+ * - GPU-only ambient orbiting aurora orbs + cached specular diagonal sheen in `drawWithCache` (zero per-frame GC).
+ * - Multi-layer 3D depth parallax (`rotationY`, `scale`, text counter-glide, floating product showcase).
+ * - Isolated rolling spring countdown tiles (`HH : MM : SS`) + pulsing colon so the card never recomposes per second.
+ * - Animated stock urgency bar with glowing tip indicator + elastic press feedback on card and CTA.
  */
 @Composable
 fun FrontMkFlashHeroCarousel(
@@ -156,6 +409,7 @@ fun FrontMkFlashHeroCarousel(
     val slideStyles = remember(slides, sessionSeed) {
         assignFlashHeroStyles(slides, sessionSeed)
     }
+    val reducedMotion = rememberReducedMotionEnabled()
 
     Column(
         modifier = modifier
@@ -177,9 +431,9 @@ fun FrontMkFlashHeroCarousel(
 
         val pagerState = rememberPagerState(pageCount = { slides.size })
         val coroutineScope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
         val slideProgress = remember { Animatable(0f) }
 
-        // Clamp page safely if platform filter reduces slide count
         LaunchedEffect(slides.size) {
             if (pagerState.currentPage >= slides.size && slides.isNotEmpty()) {
                 pagerState.scrollToPage(0)
@@ -208,17 +462,14 @@ fun FrontMkFlashHeroCarousel(
                 val nextPage = (pagerState.currentPage + 1) % slides.size
                 pagerState.animateScrollToPage(
                     page = nextPage,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = Spring.StiffnessLow
-                    )
+                    animationSpec = LumeMotionTokens.slowSpatial()
                 )
             }
         }
 
-        // Subtle draw-phase sheen cycle shared across visible hero slides
-        val sheenTransition = rememberInfiniteTransition(label = "flash_hero_sheen")
-        val sheenPhaseState = sheenTransition.animateFloat(
+        // Shared GPU draw-phase animations (aurora drift + diagonal sheen + pulse breath)
+        val ambientTransition = rememberInfiniteTransition(label = "flash_hero_ambient")
+        val sheenPhaseState = ambientTransition.animateFloat(
             initialValue = -0.35f,
             targetValue = 1.35f,
             animationSpec = infiniteRepeatable(
@@ -226,6 +477,24 @@ fun FrontMkFlashHeroCarousel(
                 repeatMode = RepeatMode.Restart
             ),
             label = "flash_hero_sheen_phase"
+        )
+        val auraAngleState = ambientTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 7600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "flash_hero_aura_angle"
+        )
+        val pulseBreathState = ambientTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "flash_hero_pulse_breath"
         )
 
         HorizontalPager(
@@ -242,12 +511,18 @@ fun FrontMkFlashHeroCarousel(
                 style = style,
                 page = page,
                 pagerState = pagerState,
-                sheenPhaseProvider = { sheenPhaseState.value },
-                onOpenOffer = { onOpenOffer(offer) }
+                reducedMotion = reducedMotion,
+                sheenPhaseProvider = { if (reducedMotion) -1f else sheenPhaseState.value },
+                auraAngleProvider = { if (reducedMotion) 0f else auraAngleState.value },
+                pulseBreathProvider = { if (reducedMotion) 0.5f else pulseBreathState.value },
+                onOpenOffer = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenOffer(offer)
+                }
             )
         }
 
-        // Synchronized progress capsule indicators when there are 2+ flash slides
+        // Synchronized expressive progress capsule indicators when there are 2+ flash slides
         if (slides.size > 1) {
             Row(
                 modifier = Modifier
@@ -261,16 +536,13 @@ fun FrontMkFlashHeroCarousel(
                 repeat(slides.size) { index ->
                     val isCurrent = pagerState.currentPage == index
                     val indicatorWidth by animateDpAsState(
-                        targetValue = if (isCurrent) 34.dp else 7.dp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
+                        targetValue = if (isCurrent) 36.dp else 7.dp,
+                        animationSpec = LumeMotionTokens.expressiveSpatial(),
                         label = "flash_indicator_width"
                     )
-                    val dotColor by animateColorAsState(
-                        targetValue = if (isCurrent) trackColor else trackColor,
-                        animationSpec = tween(durationMillis = 200),
+                    val dotTrackColor by animateColorAsState(
+                        targetValue = if (isCurrent) activeFillColor.copy(alpha = 0.22f) else trackColor,
+                        animationSpec = LumeMotionTokens.gentleEffects(),
                         label = "flash_indicator_track"
                     )
                     Box(
@@ -278,7 +550,7 @@ fun FrontMkFlashHeroCarousel(
                             .height(6.dp)
                             .width(indicatorWidth)
                             .clip(CircleShape)
-                            .background(dotColor)
+                            .background(dotTrackColor)
                             .drawBehind {
                                 if (isCurrent) {
                                     val w = (size.width * slideProgress.value).coerceIn(size.height, size.width)
@@ -294,8 +566,12 @@ fun FrontMkFlashHeroCarousel(
                                 contentDescription = "Oferta relâmpago ${index + 1} de ${slides.size}"
                             }
                             .clickable(role = Role.Tab) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
+                                    pagerState.animateScrollToPage(
+                                        page = index,
+                                        animationSpec = LumeMotionTokens.defaultSpatial()
+                                    )
                                 }
                             }
                     )
@@ -306,8 +582,8 @@ fun FrontMkFlashHeroCarousel(
 }
 
 /**
- * Assigns each flash promotion one of the 4 visual styles based on its live promo attributes
- * blended with a session-random seed, guaranteeing consecutive slides never repeat the same look.
+ * Assigns each flash promotion one of the 4 theme-harmonized visual styles based on its live promo
+ * attributes blended with a session-random seed, guaranteeing consecutive slides never repeat.
  */
 private fun assignFlashHeroStyles(
     offers: List<AffiliateOffer>,
@@ -347,122 +623,14 @@ private fun assignFlashHeroStyles(
 
 @Composable
 private fun rememberSlidePalette(style: FrontMkFlashVisualStyle): FlashSlidePalette {
-    val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val surface = MaterialTheme.colorScheme.surface
-    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
-
-    return remember(style, primary, primaryContainer, surface, outlineVariant) {
-        when (style) {
-            FrontMkFlashVisualStyle.PREMIUM_DARK -> FlashSlidePalette(
-                bgStart = Color(0xFF0D111C),
-                bgMid = Color(0xFF151C2E),
-                bgEnd = Color(0xFF1F2840),
-                glowColor = primary.copy(alpha = 0.34f),
-                sheenColor = Color.White.copy(alpha = 0.08f),
-                borderColor = Color(0xFF33415F),
-                titleColor = Color(0xFFF8FAFC),
-                priceColor = Color(0xFFFFFFFF),
-                strikePriceColor = Color(0xFF94A3B8),
-                metaColor = Color(0xFFCBD5E1),
-                tagContainer = primary,
-                tagContent = Color.White,
-                timerBoxBg = Color(0xFF253049),
-                timerBoxBorder = Color(0x45FFFFFF),
-                timerText = Color(0xFFF8FAFC),
-                timerColon = Color(0xFF94A3B8),
-                progressTrack = Color(0x33FFFFFF),
-                progressFillStart = Color(0xFFF97316),
-                progressFillEnd = Color(0xFFFACC15),
-                urgencyText = Color(0xFFFDE68A),
-                ctaContainer = Color(0xFFF8FAFC),
-                ctaContent = Color(0xFF10131C),
-                discountPillBg = EmeraldConversion,
-                discountPillText = Color.White
-            )
-
-            FrontMkFlashVisualStyle.VIBRANT_LIGHT -> FlashSlidePalette(
-                bgStart = PureWhiteSurface,
-                bgMid = primaryContainer.copy(alpha = 0.42f),
-                bgEnd = primaryContainer.copy(alpha = 0.78f),
-                glowColor = primary.copy(alpha = 0.16f),
-                sheenColor = Color.White.copy(alpha = 0.24f),
-                borderColor = primary.copy(alpha = 0.30f),
-                titleColor = InkPrimary,
-                priceColor = InkPrimary,
-                strikePriceColor = InkSecondary,
-                metaColor = InkSecondary,
-                tagContainer = primary,
-                tagContent = Color.White,
-                timerBoxBg = PureWhiteSurface,
-                timerBoxBorder = primary.copy(alpha = 0.26f),
-                timerText = InkPrimary,
-                timerColon = primary,
-                progressTrack = primary.copy(alpha = 0.14f),
-                progressFillStart = primary,
-                progressFillEnd = Color(0xFFF97316),
-                urgencyText = primary,
-                ctaContainer = primary,
-                ctaContent = Color.White,
-                discountPillBg = EmeraldConversion,
-                discountPillText = Color.White
-            )
-
-            FrontMkFlashVisualStyle.ENERGETIC_CORAL -> FlashSlidePalette(
-                bgStart = Color(0xFFD62B1D),
-                bgMid = CoralEditorialLight,
-                bgEnd = Color(0xFFF57C1F),
-                glowColor = Color(0x66FDE047),
-                sheenColor = Color.White.copy(alpha = 0.14f),
-                borderColor = Color(0x66FFFFFF),
-                titleColor = Color.White,
-                priceColor = Color.White,
-                strikePriceColor = Color(0xCCFFE4D6),
-                metaColor = Color(0xF5FFF7ED),
-                tagContainer = Color(0xFF181210),
-                tagContent = Color(0xFFFDE047),
-                timerBoxBg = Color(0x4F000000),
-                timerBoxBorder = Color(0x5AFFFFFF),
-                timerText = Color.White,
-                timerColon = Color(0xCCFFFFFF),
-                progressTrack = Color(0x40000000),
-                progressFillStart = Color(0xFFFDE047),
-                progressFillEnd = Color.White,
-                urgencyText = Color(0xFFFFFBEB),
-                ctaContainer = Color.White,
-                ctaContent = Color(0xFFC8281A),
-                discountPillBg = Color(0xFF14161A),
-                discountPillText = Color(0xFFFDE047)
-            )
-
-            FrontMkFlashVisualStyle.MINIMAL_GLASS -> FlashSlidePalette(
-                bgStart = surface.copy(alpha = 0.96f),
-                bgMid = Color(0xFFF1F6FD),
-                bgEnd = EmeraldContainerLight.copy(alpha = 0.62f),
-                glowColor = EmeraldConversion.copy(alpha = 0.18f),
-                sheenColor = Color.White.copy(alpha = 0.22f),
-                borderColor = outlineVariant.copy(alpha = 0.92f),
-                titleColor = InkPrimary,
-                priceColor = InkPrimary,
-                strikePriceColor = InkSecondary,
-                metaColor = InkSecondary,
-                tagContainer = EmeraldContainerLight,
-                tagContent = EmeraldConversion,
-                timerBoxBg = Color(0xECFFFFFF),
-                timerBoxBorder = PureWhiteBorder,
-                timerText = InkPrimary,
-                timerColon = InkSecondary,
-                progressTrack = Color(0x1F0E9F6E),
-                progressFillStart = EmeraldConversion,
-                progressFillEnd = Color(0xFF14B8A6),
-                urgencyText = EmeraldConversion,
-                ctaContainer = InkPrimary,
-                ctaContent = Color.White,
-                discountPillBg = EmeraldConversion,
-                discountPillText = Color.White,
-                emphasizeBigPrice = true
-            )
-        }
+    val scheme = MaterialTheme.colorScheme
+    val isDarkTheme = scheme.background.luminance() < 0.5f
+    return remember(style, scheme, isDarkTheme) {
+        FrontMkFlashThemeHarmonics.buildPalette(
+            style = style,
+            scheme = scheme,
+            isDarkTheme = isDarkTheme
+        )
     }
 }
 
@@ -472,18 +640,19 @@ private fun FrontMkFlashHeroSlide(
     style: FrontMkFlashVisualStyle,
     page: Int,
     pagerState: PagerState,
+    reducedMotion: Boolean,
     sheenPhaseProvider: () -> Float,
+    auraAngleProvider: () -> Float,
+    pulseBreathProvider: () -> Float,
     onOpenOffer: () -> Unit
 ) {
     val palette = rememberSlidePalette(style)
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScaleState = animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        targetValue = if (isPressed) 0.972f else 1f,
+        animationSpec = LumeMotionTokens.tactilePress(),
         label = "flash_slide_press"
     )
 
@@ -501,21 +670,23 @@ private fun FrontMkFlashHeroSlide(
         interactionSource = interactionSource,
         shape = cardShape,
         color = Color.Transparent,
-        shadowElevation = if (style == FrontMkFlashVisualStyle.PREMIUM_DARK || style == FrontMkFlashVisualStyle.ENERGETIC_CORAL) 4.dp else 2.dp,
+        shadowElevation = if (isDarkTheme) 0.dp else 4.dp,
         border = BorderStroke(1.dp, palette.borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .height(228.dp)
+            .height(232.dp)
             .graphicsLayer {
                 val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
                 val absOffset = pageOffset.absoluteValue
-                val depthScale = 1f - (absOffset * 0.055f)
+                val depthScale = if (reducedMotion) 1f else (1f - (absOffset * 0.055f))
                 val combinedScale = depthScale * pressScaleState.value
                 scaleX = combinedScale
                 scaleY = combinedScale
                 alpha = (1f - absOffset * 0.24f).coerceIn(0.72f, 1f)
-                rotationY = pageOffset * -5.5f
-                cameraDistance = 14f * density
+                if (!reducedMotion) {
+                    rotationY = pageOffset * -5.8f
+                    cameraDistance = 14f * density
+                }
             }
             .testTag("flash_hero_slide_${offer.id}")
     ) {
@@ -523,36 +694,69 @@ private fun FrontMkFlashHeroSlide(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
+                    val w = size.width
+                    val h = size.height
                     val baseBrush = Brush.linearGradient(
                         colors = listOf(palette.bgStart, palette.bgMid, palette.bgEnd),
                         start = Offset.Zero,
-                        end = Offset(size.width, size.height)
+                        end = Offset(w, h)
                     )
-                    val glowBrush = Brush.radialGradient(
-                        colors = listOf(palette.glowColor, Color.Transparent),
-                        center = Offset(size.width * 0.84f, size.height * 0.20f),
-                        radius = size.maxDimension * 0.68f
+                    val auraRadius1 = size.maxDimension * 0.62f
+                    val auraRadius2 = size.maxDimension * 0.54f
+                    val primaryAuraBrush = Brush.radialGradient(
+                        colors = listOf(palette.primaryAuraColor, Color.Transparent),
+                        center = Offset.Zero,
+                        radius = auraRadius1
+                    )
+                    val secondaryAuraBrush = Brush.radialGradient(
+                        colors = listOf(palette.secondaryAuraColor, Color.Transparent),
+                        center = Offset.Zero,
+                        radius = auraRadius2
                     )
                     val subtleTopRim = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        colors = listOf(Color.White.copy(alpha = if (isDarkTheme) 0.11f else 0.20f), Color.Transparent),
                         startY = 0f,
-                        endY = size.height * 0.30f
+                        endY = h * 0.34f
                     )
+                    // Cached specular sheen band translated on GPU (zero per-frame Brush creation)
+                    val sheenBandWidth = w * 0.42f
+                    val cachedSheenBrush = Brush.linearGradient(
+                        colors = listOf(Color.Transparent, palette.sheenColor, Color.Transparent),
+                        start = Offset(0f, 0f),
+                        end = Offset(sheenBandWidth, h)
+                    )
+
                     onDrawBehind {
                         drawRect(brush = baseBrush)
-                        drawRect(brush = glowBrush)
+
+                        // Two smoothly orbiting theme-colored ambient aurora blobs (zero GC allocations)
+                        val angle = auraAngleProvider()
+                        val orb1X = w * 0.80f + cos(angle) * (w * 0.12f)
+                        val orb1Y = h * 0.22f + sin(angle) * (h * 0.16f)
+                        translate(left = orb1X, top = orb1Y) {
+                            drawCircle(brush = primaryAuraBrush, radius = auraRadius1, center = Offset.Zero)
+                        }
+
+                        val orb2X = w * 0.20f + sin(angle * 0.85f) * (w * 0.10f)
+                        val orb2Y = h * 0.86f + cos(angle * 0.85f) * (h * 0.14f)
+                        translate(left = orb2X, top = orb2Y) {
+                            drawCircle(brush = secondaryAuraBrush, radius = auraRadius2, center = Offset.Zero)
+                        }
+
                         drawRect(brush = subtleTopRim)
 
-                        // Animated diagonal specular sheen rendered strictly on GPU (zero recompositions)
+                        // Cached diagonal specular sheen sweep
                         val phase = sheenPhaseProvider()
-                        val sweepX = size.width * phase
-                        val sheenWidth = size.width * 0.36f
-                        val sheenBrush = Brush.linearGradient(
-                            colors = listOf(Color.Transparent, palette.sheenColor, Color.Transparent),
-                            start = Offset(sweepX - sheenWidth, 0f),
-                            end = Offset(sweepX + sheenWidth, size.height)
-                        )
-                        drawRect(brush = sheenBrush)
+                        if (phase > -0.5f && phase < 1.5f) {
+                            val sweepLeft = (w * phase) - (sheenBandWidth * 0.5f)
+                            translate(left = sweepLeft, top = 0f) {
+                                drawRect(
+                                    brush = cachedSheenBrush,
+                                    topLeft = Offset.Zero,
+                                    size = Size(sheenBandWidth, h)
+                                )
+                            }
+                        }
                     }
                 }
                 .padding(16.dp)
@@ -561,7 +765,7 @@ private fun FrontMkFlashHeroSlide(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Header: Flash Badge + Isolated Block Countdown (HH:MM:SS)
+                // Top Header: Pulsing Flash Badge + Isolated Rolling Block Countdown (HH:MM:SS)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -571,7 +775,7 @@ private fun FrontMkFlashHeroSlide(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.tagContainer)
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -579,7 +783,15 @@ private fun FrontMkFlashHeroSlide(
                             imageVector = if (offer.stockCount in 1L..8L) Icons.Filled.LocalFireDepartment else Icons.Filled.Bolt,
                             contentDescription = null,
                             tint = palette.tagContent,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier
+                                .size(13.dp)
+                                .graphicsLayer {
+                                    val pulse = pulseBreathProvider()
+                                    val s = 0.94f + (pulse * 0.16f)
+                                    scaleX = s
+                                    scaleY = s
+                                    rotationZ = (pulse - 0.5f) * 8f
+                                }
                         )
                         Text(
                             text = if (offer.flashDeal) "RELÂMPAGO" else "DESTAQUE",
@@ -598,11 +810,12 @@ private fun FrontMkFlashHeroSlide(
                         boxBg = palette.timerBoxBg,
                         boxBorder = palette.timerBoxBorder,
                         textColor = palette.timerText,
-                        colonColor = palette.timerColon
+                        colonColor = palette.timerColon,
+                        pulseBreathProvider = pulseBreathProvider
                     )
                 }
 
-                // Middle Body: Left Details + Stock Urgency | Right Depth-Parallax Real Product Photo
+                // Middle Body: Counter-Parallax Details + Stock Urgency | Floating Depth-Parallax Product Stage
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -614,7 +827,13 @@ private fun FrontMkFlashHeroSlide(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                if (!reducedMotion) {
+                                    val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
+                                    translationX = pageOffset * -10.dp.toPx()
+                                }
+                            },
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
@@ -665,7 +884,7 @@ private fun FrontMkFlashHeroSlide(
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         ).tabularNumbers(),
-                                        color = EmeraldConversion,
+                                        color = if (isDarkTheme) MidnightEmeraldOnContainer else EmeraldConversion,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -679,28 +898,33 @@ private fun FrontMkFlashHeroSlide(
                             trackColor = palette.progressTrack,
                             fillStart = palette.progressFillStart,
                             fillEnd = palette.progressFillEnd,
-                            labelColor = palette.urgencyText
+                            labelColor = palette.urgencyText,
+                            pulseBreathProvider = pulseBreathProvider
                         )
                     }
 
-                    // Right Showcase with GPU Parallax Glide
+                    // Right Product Showcase with GPU Depth Parallax + Subtle Floating Breath
                     Box(
                         modifier = Modifier
                             .width(108.dp)
                             .fillMaxHeight()
                             .graphicsLayer {
                                 val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
-                                translationX = pageOffset * 26.dp.toPx()
-                                scaleX = 1f - (pageOffset.absoluteValue * 0.06f)
-                                scaleY = 1f - (pageOffset.absoluteValue * 0.06f)
+                                if (!reducedMotion) {
+                                    val floatY = sin(auraAngleProvider()) * 2.2.dp.toPx()
+                                    translationX = pageOffset * 26.dp.toPx()
+                                    translationY = floatY
+                                    scaleX = 1f - (pageOffset.absoluteValue * 0.06f)
+                                    scaleY = 1f - (pageOffset.absoluteValue * 0.06f)
+                                }
                             }
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(PureWhiteSurface)
-                                .border(0.9.dp, Color(0xFFE6EAF2), RoundedCornerShape(18.dp))
+                                .background(palette.photoStageBg)
+                                .border(1.dp, palette.photoStageBorder, RoundedCornerShape(18.dp))
                         ) {
                             SmartOfferImage(
                                 imageUrl = offer.imageUrl,
@@ -738,7 +962,7 @@ private fun FrontMkFlashHeroSlide(
                     }
                 }
 
-                // Bottom Footer: Store / Coupon metadata + High-Contrast CTA Pill
+                // Bottom Footer: Store / Coupon metadata + High-Contrast Theme-Matched CTA Pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -801,7 +1025,7 @@ private fun FrontMkFlashHeroSlide(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(palette.ctaContainer)
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -828,8 +1052,8 @@ private fun FrontMkFlashHeroSlide(
 }
 
 /**
- * Isolated 1-second block countdown (`HH : MM : SS`) so only these 3 compact tiles
- * recompose every second while the rest of the Hero Carousel stays 100% static in Compose.
+ * Isolated 1-second rolling block countdown (`HH : MM : SS`) so only these 3 compact tiles
+ * recompose every second while the rest of the Hero Carousel stays static in Compose.
  */
 @Composable
 private fun FrontMkCountdownBlocks(
@@ -837,7 +1061,8 @@ private fun FrontMkCountdownBlocks(
     boxBg: Color,
     boxBorder: Color,
     textColor: Color,
-    colonColor: Color
+    colonColor: Color,
+    pulseBreathProvider: () -> Float
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(endsAtMillis) {
@@ -881,7 +1106,10 @@ private fun FrontMkCountdownBlocks(
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
             ),
-            color = colonColor
+            color = colonColor,
+            modifier = Modifier.graphicsLayer {
+                alpha = 0.45f + (pulseBreathProvider() * 0.55f)
+            }
         )
         CountdownUnitTile(value = minutes, bg = boxBg, border = boxBorder, textColor = textColor)
         Text(
@@ -891,7 +1119,10 @@ private fun FrontMkCountdownBlocks(
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
             ),
-            color = colonColor
+            color = colonColor,
+            modifier = Modifier.graphicsLayer {
+                alpha = 0.45f + (pulseBreathProvider() * 0.55f)
+            }
         )
         CountdownUnitTile(value = seconds, bg = boxBg, border = boxBorder, textColor = textColor)
     }
@@ -909,9 +1140,9 @@ private fun CountdownUnitTile(
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .border(0.7.dp, border, RoundedCornerShape(6.dp))
-            .padding(horizontal = 5.dp, vertical = 2.5.dp)
+            .padding(horizontal = 5.5.dp, vertical = 2.5.dp)
     ) {
-        Text(
+        RollingNumericText(
             text = value,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = OutfitFontFamily,
@@ -924,7 +1155,7 @@ private fun CountdownUnitTile(
 }
 
 /**
- * GPU-drawn stock urgency bar computed strictly from real offer inventory & conversion metrics.
+ * GPU-drawn animated stock urgency bar with smooth spring fill + luminous tip pulse dot.
  */
 @Composable
 private fun FrontMkStockUrgencyBar(
@@ -933,9 +1164,10 @@ private fun FrontMkStockUrgencyBar(
     trackColor: Color,
     fillStart: Color,
     fillEnd: Color,
-    labelColor: Color
+    labelColor: Color,
+    pulseBreathProvider: () -> Float
 ) {
-    val (fillRatio, statusText) = remember(stockCount, conversionCount) {
+    val (targetFillRatio, statusText) = remember(stockCount, conversionCount) {
         when {
             stockCount in 1L..5L -> {
                 val ratio = (1f - (stockCount / 10f)).coerceIn(0.75f, 0.94f)
@@ -963,6 +1195,12 @@ private fun FrontMkStockUrgencyBar(
         }
     }
 
+    val animatedFillState = animateFloatAsState(
+        targetValue = targetFillRatio,
+        animationSpec = LumeMotionTokens.expressiveSpatial(),
+        label = "flash_urgency_bar_fill"
+    )
+
     val fillBrush = remember(fillStart, fillEnd) {
         Brush.horizontalGradient(colors = listOf(fillStart, fillEnd))
     }
@@ -982,11 +1220,24 @@ private fun FrontMkStockUrgencyBar(
                         size = size,
                         cornerRadius = corner
                     )
-                    val filledWidth = (size.width * fillRatio).coerceAtLeast(size.height)
+                    val filledWidth = (size.width * animatedFillState.value).coerceIn(size.height, size.width)
                     drawRoundRect(
                         brush = fillBrush,
                         size = Size(filledWidth, size.height),
                         cornerRadius = corner
+                    )
+                    // Subtle luminous pulse tip at the leading edge
+                    val pulse = pulseBreathProvider()
+                    val tipCenter = Offset(filledWidth - (size.height * 0.5f), size.height * 0.5f)
+                    drawCircle(
+                        color = fillEnd.copy(alpha = 0.25f + (pulse * 0.30f)),
+                        radius = size.height * (0.70f + pulse * 0.35f),
+                        center = tipCenter
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.85f),
+                        radius = size.height * 0.32f,
+                        center = tipCenter
                     )
                 }
         )
@@ -1010,14 +1261,27 @@ private fun FrontMkFlashEmptySlide(
     onExploreSearch: () -> Unit
 ) {
     val palette = rememberSlidePalette(style)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = LumeMotionTokens.tactilePress(),
+        label = "flash_empty_press"
+    )
     Surface(
         onClick = onExploreSearch,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(24.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, palette.borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .height(176.dp)
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
     ) {
         Box(
             modifier = Modifier
@@ -1028,7 +1292,15 @@ private fun FrontMkFlashEmptySlide(
                         start = Offset.Zero,
                         end = Offset(size.width, size.height)
                     )
-                    onDrawBehind { drawRect(brush = bgBrush) }
+                    val auraBrush = Brush.radialGradient(
+                        colors = listOf(palette.primaryAuraColor, Color.Transparent),
+                        center = Offset(size.width * 0.85f, size.height * 0.22f),
+                        radius = size.maxDimension * 0.65f
+                    )
+                    onDrawBehind {
+                        drawRect(brush = bgBrush)
+                        drawRect(brush = auraBrush)
+                    }
                 }
                 .padding(18.dp)
         ) {
@@ -1069,7 +1341,7 @@ private fun FrontMkFlashEmptySlide(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Preços e estoques atualizados em tempo real.",
+                        text = "Preços e estoques atualizados automaticamente.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.metaColor,
                         maxLines = 1,

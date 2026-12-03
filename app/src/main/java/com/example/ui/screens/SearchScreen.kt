@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,10 +80,12 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import com.example.core.database.SearchHistoryEntity
+import com.example.core.designsystem.FrontMkEmptyStateEntrance
 import com.example.core.designsystem.LumeLottieLoadingIndicator
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.ShimmerOfferPlaceholder
-import com.example.core.designsystem.StaggeredSpringReveal
+import com.example.core.designsystem.frontMkElasticPress
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
@@ -219,10 +224,13 @@ fun SearchScreen(
                                 }
                             })
                         )
+                        val filterBtnInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { showFilterSheet = true },
+                            interactionSource = filterBtnInteraction,
                             modifier = Modifier
                                 .size(54.dp)
+                                .frontMkElasticPress(interactionSource = filterBtnInteraction, pressedScale = 0.91f)
                                 .testTag("open_filters_button"),
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -467,24 +475,22 @@ fun SearchScreen(
                                         contentType = { "search_offer_card" }
                                     ) { idx ->
                                         val offer = pagedCatalogOffers[idx] ?: return@items
-                                        StaggeredSpringReveal(index = idx) {
-                                            EditorialOfferCard(
-                                                offer = offer,
-                                                isFavorite = favoriteIds.contains(offer.id),
-                                                isInCart = cartItemIds.contains(offer.id),
-                                                hasAlert = alertOfferIds.contains(offer.id),
-                                                isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                                onSelectDetail = {
-                                                    navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                                },
-                                                onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                                onAddToCart = { onAddToCart(offer) },
-                                                onRegisterOrder = { onRegisterOrder(offer) },
-                                                onToggleFavorite = { onToggleFavorite(offer) },
-                                                onToggleAlert = { onToggleAlert(offer) },
-                                                onShare = { onShareOffer(offer) }
-                                            )
-                                        }
+                                        EditorialOfferCard(
+                                            offer = offer,
+                                            isFavorite = favoriteIds.contains(offer.id),
+                                            isInCart = cartItemIds.contains(offer.id),
+                                            hasAlert = alertOfferIds.contains(offer.id),
+                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                            onSelectDetail = {
+                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                            },
+                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
+                                            onAddToCart = { onAddToCart(offer) },
+                                            onRegisterOrder = { onRegisterOrder(offer) },
+                                            onToggleFavorite = { onToggleFavorite(offer) },
+                                            onToggleAlert = { onToggleAlert(offer) },
+                                            onShare = { onShareOffer(offer) }
+                                        )
                                     }
                                 }
                                 filteredCatalogOffers.isNotEmpty() -> {
@@ -494,35 +500,35 @@ fun SearchScreen(
                                         contentType = { "search_offer_card" }
                                     ) { idx ->
                                         val offer = filteredCatalogOffers[idx]
-                                        StaggeredSpringReveal(index = idx) {
-                                            EditorialOfferCard(
-                                                offer = offer,
-                                                isFavorite = favoriteIds.contains(offer.id),
-                                                isInCart = cartItemIds.contains(offer.id),
-                                                hasAlert = alertOfferIds.contains(offer.id),
-                                                isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                                onSelectDetail = {
-                                                    navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                                },
-                                                onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                                onAddToCart = { onAddToCart(offer) },
-                                                onRegisterOrder = { onRegisterOrder(offer) },
-                                                onToggleFavorite = { onToggleFavorite(offer) },
-                                                onToggleAlert = { onToggleAlert(offer) },
-                                                onShare = { onShareOffer(offer) }
-                                            )
-                                        }
+                                        EditorialOfferCard(
+                                            offer = offer,
+                                            isFavorite = favoriteIds.contains(offer.id),
+                                            isInCart = cartItemIds.contains(offer.id),
+                                            hasAlert = alertOfferIds.contains(offer.id),
+                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                            onSelectDetail = {
+                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                            },
+                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
+                                            onAddToCart = { onAddToCart(offer) },
+                                            onRegisterOrder = { onRegisterOrder(offer) },
+                                            onToggleFavorite = { onToggleFavorite(offer) },
+                                            onToggleAlert = { onToggleAlert(offer) },
+                                            onShare = { onShareOffer(offer) }
+                                        )
                                     }
                                 }
                                 else -> {
                                     item {
-                                        EditorialEmptyState(
-                                            icon = Icons.Filled.Search,
-                                            title = "Sem resultados",
-                                            subtitle = "Ajuste os filtros ou busque no Mercado Livre.",
-                                            actionLabel = "Limpar filtros",
-                                            onAction = onResetFilters
-                                        )
+                                        FrontMkEmptyStateEntrance {
+                                            EditorialEmptyState(
+                                                icon = Icons.Filled.Search,
+                                                title = "Sem resultados",
+                                                subtitle = "Ajuste os filtros ou busque no Mercado Livre.",
+                                                actionLabel = "Limpar filtros",
+                                                onAction = onResetFilters
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -554,11 +560,14 @@ fun SearchScreen(
                             }
                         }
 
+                        val mlSearchInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) },
+                            interactionSource = mlSearchInteraction,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
+                                .frontMkElasticPress(interactionSource = mlSearchInteraction, pressedScale = 0.97f)
                                 .testTag("search_ml_live_button"),
                             shape = RoundedCornerShape(999.dp)
                         ) {
@@ -580,13 +589,15 @@ fun SearchScreen(
                                 }
                             }
                             is UiState.Error -> {
-                                EditorialEmptyState(
-                                    icon = Icons.Filled.Search,
-                                    title = "Resposta do Mercado Livre",
-                                    subtitle = mlLiveState.message,
-                                    actionLabel = "Tentar novamente",
-                                    onAction = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) }
-                                )
+                                FrontMkEmptyStateEntrance {
+                                    EditorialEmptyState(
+                                        icon = Icons.Filled.Search,
+                                        title = "Resposta do Mercado Livre",
+                                        subtitle = mlLiveState.message,
+                                        actionLabel = "Tentar novamente",
+                                        onAction = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) }
+                                    )
+                                }
                             }
                             is UiState.Success -> {
                                 val liveItems = remember(mlLiveState.data, filters.minPrice, filters.maxPrice, filters.minDiscount) {
@@ -603,35 +614,35 @@ fun SearchScreen(
                                 ) {
                                     if (liveItems.isEmpty()) {
                                         item(key = "ml_empty", contentType = "empty_state") {
-                                            EditorialEmptyState(
-                                                icon = Icons.Filled.Search,
-                                                title = "Nenhum anúncio encontrado",
-                                                subtitle = "Digite um produto e toque em Buscar."
-                                            )
+                                            FrontMkEmptyStateEntrance {
+                                                EditorialEmptyState(
+                                                    icon = Icons.Filled.Search,
+                                                    title = "Nenhum anúncio encontrado",
+                                                    subtitle = "Digite um produto e toque em Buscar."
+                                                )
+                                            }
                                         }
                                     } else {
                                         itemsIndexed(
                                             items = liveItems,
                                             key = { _, item -> item.id },
                                             contentType = { _, _ -> "live_ml_card" }
-                                        ) { idx, item ->
+                                        ) { _, item ->
                                             val safeKey = remember(item.id) {
                                                 item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
                                             }
-                                            StaggeredSpringReveal(index = idx) {
-                                                LiveMercadoLivreCard(
-                                                    item = item,
-                                                    isFavorite = favoriteIds.contains(safeKey),
-                                                    isInCart = cartItemIds.contains(safeKey),
-                                                    hasAlert = alertOfferIds.contains(safeKey),
-                                                    isAdminUnlocked = isAdminUnlocked,
-                                                    onOpenLink = { onOpenMercadoLivreItem(item) },
-                                                    onToggleFavorite = { onToggleFavoriteMlItem(item) },
-                                                    onAddToCart = { onAddToCartMlItem(item) },
-                                                    onToggleAlert = { onToggleAlertMlItem(item) },
-                                                    onImportToCatalog = { onImportMercadoLivreItem(item) }
-                                                )
-                                            }
+                                            LiveMercadoLivreCard(
+                                                item = item,
+                                                isFavorite = favoriteIds.contains(safeKey),
+                                                isInCart = cartItemIds.contains(safeKey),
+                                                hasAlert = alertOfferIds.contains(safeKey),
+                                                isAdminUnlocked = isAdminUnlocked,
+                                                onOpenLink = { onOpenMercadoLivreItem(item) },
+                                                onToggleFavorite = { onToggleFavoriteMlItem(item) },
+                                                onAddToCart = { onAddToCartMlItem(item) },
+                                                onToggleAlert = { onToggleAlertMlItem(item) },
+                                                onImportToCatalog = { onImportMercadoLivreItem(item) }
+                                            )
                                         }
                                     }
                                 }
@@ -643,16 +654,23 @@ fun SearchScreen(
         },
         detailPane = {
             AnimatedPane {
+                val reducedMotion = rememberReducedMotionEnabled()
                 AnimatedContent(
                     targetState = selectedOffer,
                     transitionSpec = {
-                        (fadeIn(LumeMotionTokens.gentleEffects()) +
-                            scaleIn(initialScale = 0.97f, animationSpec = LumeMotionTokens.defaultSpatial()))
-                            .togetherWith(
-                                fadeOut(LumeMotionTokens.gentleEffects()) +
-                                    scaleOut(targetScale = 0.985f, animationSpec = LumeMotionTokens.fastSpatial())
-                            )
+                        if (reducedMotion) {
+                            fadeIn(tween(120)).togetherWith(fadeOut(tween(80)))
+                        } else {
+                            (fadeIn(LumeMotionTokens.gentleEffects()) +
+                                slideInVertically(animationSpec = LumeMotionTokens.expressiveSpatial()) { it / 28 } +
+                                scaleIn(initialScale = 0.96f, animationSpec = LumeMotionTokens.expressiveSpatial()))
+                                .togetherWith(
+                                    fadeOut(tween(120)) +
+                                        scaleOut(targetScale = 0.98f, animationSpec = LumeMotionTokens.fastSpatial())
+                                )
+                        }
                     },
+                    contentKey = { it?.id },
                     label = "searchDetailTransition"
                 ) { detailOffer ->
                     if (detailOffer != null) {

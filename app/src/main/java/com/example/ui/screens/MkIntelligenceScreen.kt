@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,11 +12,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +81,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -87,6 +94,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.FrostedGlassCard
+import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.frontMkElasticPress
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.data.model.AffiliateOffer
 import com.example.domain.intelligence.MkChatMessage
 import com.example.domain.intelligence.MkGeminiTransportMode
@@ -135,6 +145,7 @@ fun MkIntelligenceScreen(
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val seenMessageIds = remember { HashSet<String>() }
 
     val primaryBg = MaterialTheme.colorScheme.primary
     val primaryFg = resolveAuthContrastForeground(primaryBg, MaterialTheme.colorScheme.onPrimary)
@@ -427,8 +438,14 @@ fun MkIntelligenceScreen(
                     key = { it.id },
                     contentType = { if (it.isUser) "mk_user_msg" else "mk_ai_msg" }
                 ) { msg ->
+                    val shouldAnimateEntrance = remember(msg.id) {
+                        val isNew = !seenMessageIds.contains(msg.id) && msg.id != "mk_welcome"
+                        seenMessageIds.add(msg.id)
+                        isNew
+                    }
                     MkChatBubbleItem(
                         message = msg,
+                        animateEntrance = shouldAnimateEntrance,
                         reasoningDisplayMode = state.reasoningDisplayMode,
                         favoriteIds = favoriteIds,
                         cartItemIds = cartItemIds,
@@ -526,49 +543,64 @@ fun MkIntelligenceScreen(
                             .testTag("mk_prompt_input")
                     )
 
-                    if (state.isAnalyzing || state.isStreamingResponse) {
-                        Surface(
-                            onClick = onCancelGeneration,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("mk_cancel_generation_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Cancelar geração",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                    AnimatedContent(
+                        targetState = state.isAnalyzing || state.isStreamingResponse,
+                        transitionSpec = {
+                            (scaleIn(initialScale = 0.72f, animationSpec = LumeMotionTokens.iconPopSpring()) + fadeIn())
+                                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = LumeMotionTokens.fastSpatial()) + fadeOut())
+                        },
+                        label = "mkComposerActionMorph"
+                    ) { isBusy ->
+                        if (isBusy) {
+                            val cancelInteraction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = onCancelGeneration,
+                                interactionSource = cancelInteraction,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .frontMkElasticPress(interactionSource = cancelInteraction, pressedScale = 0.88f)
+                                    .testTag("mk_cancel_generation_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Cancelar geração",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                        }
-                    } else {
-                        Surface(
-                            onClick = { sendCurrentPrompt() },
-                            enabled = inputText.isNotBlank(),
-                            shape = CircleShape,
-                            color = if (inputText.isNotBlank()) {
-                                AuraBlue
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("mk_send_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Enviar pergunta",
-                                    tint = if (inputText.isNotBlank()) {
-                                        Color.White
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
+                        } else {
+                            val sendInteraction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { sendCurrentPrompt() },
+                                enabled = inputText.isNotBlank(),
+                                interactionSource = sendInteraction,
+                                shape = CircleShape,
+                                color = if (inputText.isNotBlank()) {
+                                    AuraBlue
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .frontMkElasticPress(interactionSource = sendInteraction, pressedScale = 0.88f)
+                                    .testTag("mk_send_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Enviar pergunta",
+                                        tint = if (inputText.isNotBlank()) {
+                                            Color.White
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -701,6 +733,7 @@ private fun MkAuraGradientBackground(
 @Composable
 private fun MkChatBubbleItem(
     message: MkChatMessage,
+    animateEntrance: Boolean,
     reasoningDisplayMode: MkReasoningDisplayMode,
     favoriteIds: Set<String>,
     cartItemIds: Set<String>,
@@ -712,9 +745,36 @@ private fun MkChatBubbleItem(
     onToggleAlert: (AffiliateOffer) -> Unit,
     onSubmitFeedback: (String, Boolean) -> Unit
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val entranceProgress = remember(message.id) {
+        Animatable(if (animateEntrance && !reducedMotion) 0f else 1f)
+    }
+    LaunchedEffect(message.id) {
+        if (animateEntrance && !reducedMotion && entranceProgress.value < 1f) {
+            entranceProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = LumeMotionTokens.expressiveSpatial()
+            )
+        }
+    }
+    val bubbleEntranceModifier = if (entranceProgress.value < 0.999f) {
+        Modifier.graphicsLayer {
+            val p = entranceProgress.value
+            alpha = p.coerceIn(0f, 1f)
+            translationY = (1f - p) * 14.dp.toPx()
+            val s = 0.96f + 0.04f * p
+            scaleX = s
+            scaleY = s
+        }
+    } else {
+        Modifier
+    }
+
     if (message.isUser) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(bubbleEntranceModifier),
             horizontalArrangement = Arrangement.End
         ) {
             Box(
@@ -744,7 +804,9 @@ private fun MkChatBubbleItem(
         }
     } else {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(bubbleEntranceModifier),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FrostedGlassCard(
@@ -930,15 +992,18 @@ private fun MkChatBubbleItem(
 
             AnimatedVisibility(
                 visible = message.followUpPrompts.isNotEmpty(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(LumeMotionTokens.gentleEffects()) + expandVertically(LumeMotionTokens.expressiveSpatial()),
+                exit = fadeOut(LumeMotionTokens.gentleEffects()) + shrinkVertically(LumeMotionTokens.fastSpatial())
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     message.followUpPrompts.forEach { prompt ->
+                        val chipInteraction = remember(prompt) { MutableInteractionSource() }
                         Surface(
+                            onClick = { onPromptChipClick(prompt) },
+                            interactionSource = chipInteraction,
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                             border = BorderStroke(
@@ -946,8 +1011,7 @@ private fun MkChatBubbleItem(
                                 color = AuraBlue.copy(alpha = 0.32f)
                             ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { onPromptChipClick(prompt) }
+                                .frontMkElasticPress(interactionSource = chipInteraction, pressedScale = 0.94f)
                                 .testTag("mk_followup_${prompt.hashCode()}")
                         ) {
                             Text(

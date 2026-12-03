@@ -1,10 +1,14 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.designsystem.LumeMotionTokens
+import com.example.core.designsystem.frontMkElasticPress
 import com.example.data.model.AffiliateOffer
 import com.example.data.model.OfferCategory
 import com.example.ui.theme.EmeraldConversion
@@ -103,24 +108,26 @@ fun FrontMkCompactCategoryCard(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.25f
     val accent = rememberCategoryAccent(category.name, isDark)
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = LumeMotionTokens.tactilePress(),
-        label = "compact_category_scale"
-    )
 
-    val containerColor = when {
-        selected && isDark -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        isDark -> MaterialTheme.colorScheme.surfaceContainerLow
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val borderColor = when {
-        selected -> MaterialTheme.colorScheme.primary
-        isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
-    }
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            selected && isDark -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            isDark -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "compact_category_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected -> MaterialTheme.colorScheme.primary
+            isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+        },
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "compact_category_border"
+    )
 
     Surface(
         onClick = onClick,
@@ -128,10 +135,7 @@ fun FrontMkCompactCategoryCard(
         modifier = modifier
             .width(96.dp)
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.94f)
             .testTag("compact_category_card_${category.name}"),
         shape = RoundedCornerShape(18.dp),
         color = containerColor,
@@ -143,10 +147,14 @@ fun FrontMkCompactCategoryCard(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 10.dp)
         ) {
-            if (selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = scaleIn(initialScale = 0.55f, animationSpec = LumeMotionTokens.iconPopSpring()) + fadeIn(),
+                exit = scaleOut(targetScale = 0.55f, animationSpec = LumeMotionTokens.fastSpatial()) + fadeOut(),
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
                         .size(16.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary),
@@ -224,21 +232,19 @@ fun FrontMkCompactHighlightCard(
     val hasVideo = remember(offer.videoUrl) { FrontMkProductVideoParser.isValidVideoLink(offer.videoUrl) }
     val storeAccent = remember(offer.platform) { platformAccentColor(offer.platformEnum()) }
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = LumeMotionTokens.tactilePress(),
-        label = "compact_highlight_scale"
-    )
 
     val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        isFlashStyle && isDark -> Color(0xFFF59E0B).copy(alpha = 0.42f)
-        isFlashStyle -> Color(0xFFF59E0B).copy(alpha = 0.45f)
-        isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
-    }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.primary
+            isFlashStyle && isDark -> Color(0xFFF59E0B).copy(alpha = 0.42f)
+            isFlashStyle -> Color(0xFFF59E0B).copy(alpha = 0.45f)
+            isDark -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+        },
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "compact_highlight_border"
+    )
     val priceColor = if (isDark) MidnightEmerald else EmeraldConversion
     val discountBg = if (isFlashStyle) Color(0xFFF59E0B) else EmeraldConversion
     val discountFg = if (isFlashStyle) Color(0xFF1A1200) else Color.White
@@ -248,10 +254,7 @@ fun FrontMkCompactHighlightCard(
         interactionSource = interactionSource,
         modifier = modifier
             .width(168.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.96f)
             .semantics(mergeDescendants = true) {
                 contentDescription = "${offer.title}, ${Formatters.formatBrl(offer.promoPrice)}"
             }

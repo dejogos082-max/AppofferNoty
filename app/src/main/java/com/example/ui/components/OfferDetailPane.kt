@@ -1,16 +1,21 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,8 +89,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -94,11 +101,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.designsystem.FrontMkEmptyStateEntrance
 import com.example.core.designsystem.LumeLottieEmptyBadge
 import com.example.core.designsystem.LumeLottieSuccessStamp
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.PriceHistoryInteractiveChart
 import com.example.core.designsystem.RollingNumericText
+import com.example.core.designsystem.SpringAnimatedActionIcon
+import com.example.core.designsystem.frontMkElasticPress
+import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.core.model.OfferMarketContext
 import com.example.core.model.PriceHistoryPoint
 import com.example.core.model.PriceHistoryStats
@@ -321,17 +332,27 @@ fun OfferDetailPane(
 
                 // Interactive Coupon Card (preserved when couponCode exists)
                 if (offer.couponCode.isNotBlank()) {
+                    val couponInteraction = remember { MutableInteractionSource() }
+                    val couponHaptics = LocalHapticFeedback.current
+                    val couponBorderColor by animateColorAsState(
+                        targetValue = if (couponCopied) emeraldPriceColor else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        animationSpec = LumeMotionTokens.gentleEffects(),
+                        label = "couponBorderColor"
+                    )
                     Surface(
                         onClick = {
                             clipboard.setText(AnnotatedString(offer.couponCode))
+                            couponHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             couponCopied = true
                         },
+                        interactionSource = couponInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .frontMkElasticPress(interactionSource = couponInteraction, pressedScale = 0.975f)
                             .testTag("copy_coupon_button"),
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkTheme) 0.72f else 0.9f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        border = BorderStroke(1.dp, couponBorderColor)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -353,30 +374,34 @@ fun OfferDetailPane(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AnimatedVisibility(
-                                    visible = couponCopied,
-                                    enter = scaleIn(LumeMotionTokens.fastSpatial()) + fadeIn(),
-                                    exit = fadeOut()
+                            AnimatedContent(
+                                targetState = couponCopied,
+                                transitionSpec = {
+                                    (scaleIn(initialScale = 0.86f, animationSpec = LumeMotionTokens.fastSpatial()) + fadeIn())
+                                        .togetherWith(scaleOut(targetScale = 0.86f, animationSpec = LumeMotionTokens.fastSpatial()) + fadeOut())
+                                },
+                                label = "couponCopyMorph"
+                            ) { copied ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    LumeLottieSuccessStamp(size = 28.dp)
-                                }
-                                if (!couponCopied) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = "Copiar cupom",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
+                                    if (copied) {
+                                        LumeLottieSuccessStamp(size = 26.dp)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "Copiar cupom",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (copied) "Copiado!" else "Copiar",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (copied) emeraldPriceColor else MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                Text(
-                                    text = if (couponCopied) "Copiado!" else "Copiar",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }
@@ -604,6 +629,7 @@ private fun FrontMkInlineActionSection(
             ) {
                 val isCompactWidth = maxWidth < 336.dp
 
+                val primaryCtaInteraction = remember { MutableInteractionSource() }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -611,9 +637,11 @@ private fun FrontMkInlineActionSection(
                     Button(
                         onClick = onOpenAffiliate,
                         enabled = inStock,
+                        interactionSource = primaryCtaInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
+                            .frontMkElasticPress(interactionSource = primaryCtaInteraction, pressedScale = 0.965f)
                             .testTag("detail_open_offer_button"),
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -645,7 +673,8 @@ private fun FrontMkInlineActionSection(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 DetailCompactPillButton(
-                                    icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                                    activeIcon = Icons.Filled.ShoppingCart,
+                                    inactiveIcon = Icons.Filled.AddShoppingCart,
                                     label = if (isInCart) "No Carrinho" else "Carrinho",
                                     active = isInCart,
                                     enabled = inStock,
@@ -655,10 +684,12 @@ private fun FrontMkInlineActionSection(
                                         .testTag("detail_add_cart_button")
                                 )
                                 DetailCompactPillButton(
-                                    icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                    activeIcon = Icons.Filled.NotificationsActive,
+                                    inactiveIcon = Icons.Outlined.NotificationsNone,
                                     label = alertLabel,
                                     active = hasAlert,
                                     enabled = true,
+                                    bellWiggle = true,
                                     onClick = onToggleAlert,
                                     modifier = Modifier
                                         .weight(1f)
@@ -666,7 +697,8 @@ private fun FrontMkInlineActionSection(
                                 )
                             }
                             DetailCompactPillButton(
-                                icon = Icons.Filled.ShoppingBag,
+                                activeIcon = Icons.Filled.ShoppingBag,
+                                inactiveIcon = Icons.Filled.ShoppingBag,
                                 label = "Registrar Pedido",
                                 active = false,
                                 enabled = true,
@@ -682,7 +714,8 @@ private fun FrontMkInlineActionSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             DetailCompactPillButton(
-                                icon = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                                activeIcon = Icons.Filled.ShoppingCart,
+                                inactiveIcon = Icons.Filled.AddShoppingCart,
                                 label = if (isInCart) "No Carrinho" else "Carrinho",
                                 active = isInCart,
                                 enabled = inStock,
@@ -692,17 +725,20 @@ private fun FrontMkInlineActionSection(
                                     .testTag("detail_add_cart_button")
                             )
                             DetailCompactPillButton(
-                                icon = if (hasAlert) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                activeIcon = Icons.Filled.NotificationsActive,
+                                inactiveIcon = Icons.Outlined.NotificationsNone,
                                 label = alertLabel,
                                 active = hasAlert,
                                 enabled = true,
+                                bellWiggle = true,
                                 onClick = onToggleAlert,
                                 modifier = Modifier
                                     .weight(1.1f)
                                     .testTag("detail_alert_button")
                             )
                             DetailCompactPillButton(
-                                icon = Icons.Filled.ShoppingBag,
+                                activeIcon = Icons.Filled.ShoppingBag,
+                                inactiveIcon = Icons.Filled.ShoppingBag,
                                 label = "Registrar Pedido",
                                 active = false,
                                 enabled = true,
@@ -829,12 +865,11 @@ private fun FrontMkDetailMediaGallery(
                         testTag = "detail_share_button"
                     )
                 }
-                FloatingCircularActionIcon(
-                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remover dos favoritos" else "Salvar nos favoritos",
+                FloatingCircularFavoriteIcon(
+                    isFavorite = isFavorite,
                     bg = floatingBtnBg,
                     border = floatingBtnBorder,
-                    tint = if (isFavorite) Color(0xFFEF4444) else floatingIconTint,
+                    inactiveTint = floatingIconTint,
                     onClick = onToggleFavorite,
                     testTag = "detail_favorite_button"
                 )
@@ -1001,10 +1036,23 @@ private fun GalleryModeChip(
     showPlayIcon: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "galleryChipBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "galleryChipContent"
+    )
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+        color = bgColor,
+        modifier = Modifier.frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.94f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1015,7 +1063,7 @@ private fun GalleryModeChip(
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
-                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = contentColor,
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -1025,7 +1073,7 @@ private fun GalleryModeChip(
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                color = contentColor
             )
         }
     }
@@ -1041,12 +1089,14 @@ private fun FloatingCircularActionIcon(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.88f)
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag(testTag)
     ) {
         Surface(
@@ -1062,6 +1112,47 @@ private fun FloatingCircularActionIcon(
                     contentDescription = contentDescription,
                     tint = tint,
                     modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingCircularFavoriteIcon(
+    isFavorite: Boolean,
+    bg: Color,
+    border: Color,
+    inactiveTint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.88f)
+            .clip(CircleShape)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bg,
+            border = BorderStroke(0.8.dp, border),
+            shadowElevation = 2.dp,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                SpringAnimatedActionIcon(
+                    isActive = isFavorite,
+                    activeIcon = Icons.Filled.Favorite,
+                    inactiveIcon = Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remover dos favoritos" else "Salvar nos favoritos",
+                    activeTint = Color(0xFFEF4444),
+                    inactiveTint = inactiveTint,
+                    iconSize = 20.dp
                 )
             }
         }
@@ -1167,56 +1258,82 @@ private fun FrontMkOfferThermometerCard(
                 }
             }
 
-            // Continuous Green -> Yellow -> Orange Gradient Gauge Bar + Glowing Thumb
+            // Continuous Green -> Yellow -> Orange Gradient Gauge Bar + Glowing Thumb (GPU cached)
+            val reducedMotion = rememberReducedMotionEnabled()
+            var gaugeRevealed by remember(offer.id) { mutableStateOf(reducedMotion) }
+            LaunchedEffect(offer.id, reducedMotion) {
+                gaugeRevealed = true
+            }
+            val animatedHeatScore by animateFloatAsState(
+                targetValue = if (gaugeRevealed) heatScore else 0.08f,
+                animationSpec = LumeMotionTokens.expressiveSpatial(),
+                label = "thermometerHeatFill"
+            )
             val trackBg = if (isDarkTheme) Color(0xFF283044) else Color(0xFFE8ECF2)
-            Canvas(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(22.dp)
+                    .drawWithCache {
+                        val barHeight = 10.dp.toPx()
+                        val topY = (size.height - barHeight) / 2f
+                        val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
+                        val gaugeBrush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF10B981),
+                                Color(0xFF84CC16),
+                                Color(0xFFFACC15),
+                                Color(0xFFF97316)
+                            ),
+                            startX = 0f,
+                            endX = size.width.coerceAtLeast(1f)
+                        )
+                        val thumbHaloR = 11.dp.toPx()
+                        val thumbOuterR = 9.dp.toPx()
+                        val thumbInnerR = 5.8.dp.toPx()
+                        val minThumbX = 10.dp.toPx()
+                        val maxThumbX = (size.width - 10.dp.toPx()).coerceAtLeast(minThumbX)
+
+                        onDrawBehind {
+                            drawRoundRect(
+                                color = trackBg,
+                                topLeft = Offset(0f, topY),
+                                size = Size(size.width, barHeight),
+                                cornerRadius = corner
+                            )
+                            val fillW = (size.width * animatedHeatScore).coerceIn(barHeight, size.width.coerceAtLeast(barHeight))
+                            drawRoundRect(
+                                brush = gaugeBrush,
+                                topLeft = Offset(0f, topY),
+                                size = Size(fillW, barHeight),
+                                cornerRadius = corner
+                            )
+                            val thumbX = fillW.coerceIn(minThumbX, maxThumbX)
+                            val thumbCenter = Offset(thumbX, size.height / 2f)
+                            drawCircle(
+                                color = Color(0xFFF97316).copy(alpha = 0.24f),
+                                radius = thumbHaloR,
+                                center = thumbCenter
+                            )
+                            drawCircle(
+                                color = Color(0xFFF97316),
+                                radius = thumbOuterR,
+                                center = thumbCenter
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = thumbInnerR,
+                                center = thumbCenter
+                            )
+                        }
+                    }
+            )
+
+            AnimatedVisibility(
+                visible = showInfoTip,
+                enter = expandVertically(LumeMotionTokens.expressiveSpatial()) + fadeIn(LumeMotionTokens.gentleEffects()),
+                exit = shrinkVertically(LumeMotionTokens.fastSpatial()) + fadeOut(LumeMotionTokens.gentleEffects())
             ) {
-                val barHeight = 10.dp.toPx()
-                val topY = (size.height - barHeight) / 2f
-                val corner = CornerRadius(barHeight / 2f, barHeight / 2f)
-
-                drawRoundRect(
-                    color = trackBg,
-                    topLeft = Offset(0f, topY),
-                    size = Size(size.width, barHeight),
-                    cornerRadius = corner
-                )
-
-                val fillW = (size.width * heatScore).coerceAtLeast(barHeight)
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFF10B981),
-                            Color(0xFF84CC16),
-                            Color(0xFFFACC15),
-                            Color(0xFFF97316)
-                        ),
-                        startX = 0f,
-                        endX = fillW
-                    ),
-                    topLeft = Offset(0f, topY),
-                    size = Size(fillW, barHeight),
-                    cornerRadius = corner
-                )
-
-                val thumbX = fillW.coerceIn(10.dp.toPx(), size.width - 10.dp.toPx())
-                val thumbCenter = Offset(thumbX, size.height / 2f)
-                drawCircle(
-                    color = Color(0xFFF97316),
-                    radius = 9.5.dp.toPx(),
-                    center = thumbCenter
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 6.2.dp.toPx(),
-                    center = thumbCenter
-                )
-            }
-
-            AnimatedVisibility(visible = showInfoTip) {
                 Text(
                     text = "Pontuação calculada a partir do desconto atual, estoque disponível e menor preço registrado no histórico.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1282,14 +1399,13 @@ private fun ThermometerMetricCell(
         )
         Spacer(Modifier.width(6.dp))
         Column {
-            Text(
+            RollingNumericText(
                 text = primary,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold
                 ).tabularNumbers(),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = label,
@@ -1304,36 +1420,59 @@ private fun ThermometerMetricCell(
 
 @Composable
 private fun DetailCompactPillButton(
-    icon: ImageVector,
+    activeIcon: ImageVector,
+    inactiveIcon: ImageVector,
     label: String,
     active: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bellWiggle: Boolean = false
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val borderColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "detailPillBorder"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (active) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "detailPillBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        animationSpec = LumeMotionTokens.gentleEffects(),
+        label = "detailPillContent"
+    )
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        ),
+        border = BorderStroke(width = 1.dp, color = borderColor),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (active) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-            contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            containerColor = containerColor,
+            contentColor = contentColor
         ),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        modifier = modifier.height(48.dp)
+        modifier = modifier
+            .height(48.dp)
+            .frontMkElasticPress(interactionSource = interactionSource, pressedScale = 0.95f)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(15.dp)
+        SpringAnimatedActionIcon(
+            isActive = active,
+            activeIcon = activeIcon,
+            inactiveIcon = inactiveIcon,
+            contentDescription = label,
+            activeTint = MaterialTheme.colorScheme.primary,
+            inactiveTint = contentColor,
+            iconSize = 15.dp,
+            bellWiggle = bellWiggle
         )
         Spacer(Modifier.width(4.dp))
         Text(
@@ -1454,28 +1593,30 @@ fun OfferDetailEmptyPlaceholder(
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        FrontMkEmptyStateEntrance {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                LumeLottieEmptyBadge(size = 76.dp)
-                Text(
-                    text = "Selecione uma oferta",
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Toque em uma oferta para ver preço, vídeo, cupom e histórico.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LumeLottieEmptyBadge(size = 76.dp)
+                    Text(
+                        text = "Selecione uma oferta",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Toque em uma oferta para ver preço, vídeo, cupom e histórico.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
