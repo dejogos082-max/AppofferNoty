@@ -57,7 +57,17 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      // Release bundle is intentionally unsigned in CI. Attach a release
+      // signing config only when explicit credentials and the keystore exist.
+      val releaseKeystore = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      if (System.getenv("STORE_PASSWORD") != null &&
+          System.getenv("KEY_PASSWORD") != null &&
+          file(releaseKeystore).exists()
+      ) {
+        signingConfig = signingConfigs.getByName("release")
+      } else {
+        signingConfig = null
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
