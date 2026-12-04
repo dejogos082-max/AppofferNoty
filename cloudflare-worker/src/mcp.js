@@ -344,7 +344,7 @@ function clampLimit(raw, fallback = 15, maxVal = 50) {
   return Math.min(Math.floor(n), maxVal);
 }
 
-async function executeMcpTool(name, args, env) {
+export async function executeMcpTool(name, args, env) {
   const safeArgs = args && typeof args === "object" ? args : {};
 
   switch (name) {
