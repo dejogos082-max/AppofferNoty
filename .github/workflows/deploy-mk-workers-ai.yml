@@ -80,7 +80,7 @@ jobs:
           const config = JSON.parse(fs.readFileSync('../app/google-services.json', 'utf8'));
           const client = config.client.find(x => x.client_info?.android_client_info?.package_name === 'com.frontmk.appoffer');
           const key = client?.api_key?.[0]?.current_key;
-          if (key) process.stdout.write('::add-mask::' + key + '\\n');
+          if (key) process.stdout.write('::add-mask::' + key + '\n');
           if (!key) throw new Error('Firebase API key missing for com.frontmk.appoffer');
           const base = fs.readFileSync('wrangler.mk-ai.toml', 'utf8');
           const marker = 'FIREBASE_API_KEY = ""';
