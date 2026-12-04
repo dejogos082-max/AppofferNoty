@@ -41,7 +41,7 @@ enum class MkGeminiTransportMode(
 ) {
     AUTO(
         shortLabel = "Híbrido Auto",
-        description = "Usa Cloudflare Workers AI primeiro e mantém Firebase AI Logic como fallback."
+        description = "Usa Cloudflare Workers AI. Firebase AI Logic só quando selecionado manualmente."
     ),
     FIREBASE_AI_LOGIC(
         shortLabel = "Firebase AI",
@@ -294,8 +294,8 @@ class MkGeminiCloudBridge @Inject constructor(
                 val userMsg = if (isAppCheckTokenError(e)) {
                     buildString {
                         appendLine("O Firebase App Check recusou o token de segurança deste aparelho.")
-                        appendLine("• Alternativa imediata: toque no seletor de motor no topo e escolha **Gateway FrontMK** (ou mantenha em **Híbrido Auto** com sua conta conectada).")
-                        append("• Para usar direto via Firebase AI Logic: abra **Perfil → Configurações → Firebase App Check** e valide o token.")
+                        appendLine("• Híbrido Auto usa Cloudflare Workers AI e não deve depender do Firebase App Check.")
+                        append("• Firebase AI Logic é uma opção separada; selecione-a manualmente apenas se quiser validar o App Check deste aparelho.")
                     }
                 } else {
                     "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(120) ?: "erro de conexão"})."
@@ -522,9 +522,12 @@ class MkGeminiCloudBridge @Inject constructor(
             mode: MkGeminiTransportMode,
             hasGatewayUrl: Boolean
         ): List<MkGeminiBackendChannel> = when (mode) {
-            MkGeminiTransportMode.AUTO -> buildList {
-                if (hasGatewayUrl) add(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
-                add(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
+            MkGeminiTransportMode.AUTO -> if (hasGatewayUrl) {
+                // Do not silently fall back to Firebase AI Logic: App Check can reject
+                // the device token and mask the actual Cloudflare gateway failure.
+                listOf(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
+            } else {
+                listOf(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
             }
 
             MkGeminiTransportMode.FIREBASE_AI_LOGIC -> listOf(
