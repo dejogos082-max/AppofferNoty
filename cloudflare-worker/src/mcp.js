@@ -231,34 +231,62 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
     filters.push(addFilter("offerActive", true));
   }
 
+  const pageLimit = Math.min(Math.max(pageSize, 1), 300);
   const structuredQuery = {
     from: [{ collectionId, ...(collectionId === "price_history" && pathParts.length === 1 ? { allDescendants: true } : {}) }],
-    limit: Math.min(Math.max(pageSize, 1), 300),
+    limit: pageLimit,
   };
   if (filters.length === 1) structuredQuery.where = filters[0];
   else if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: "AND", filters } };
 
+  // Firestore runQuery has no pageToken. Use an ordered document-name cursor
+  // for the complete active-offer catalog and per-offer price history.
+  const shouldPage = collectionId === "offers" || (collectionId === "price_history" && pathParts.length >= 3);
+  if (shouldPage) {
+    structuredQuery.orderBy = [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }];
+  }
   const parentPath = pathParts.length > 1 ? "/" + pathParts.slice(0, -1).join("/") : "";
   const endpoint = baseUrl + parentPath + ":runQuery" + (apiKey ? "?key=" + encodeURIComponent(apiKey) : "");
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ structuredQuery }),
-  });
+  const documents = [];
+  let cursor = null;
+  const maxPages = shouldPage ? 20 : 1;
 
-  if (!res.ok) {
-    const errorBody = await res.text();
-    if (res.status === 404) return [];
-    throw new Error("Firestore public read failed (HTTP " + res.status + ") for " + collectionPath);
+  for (let page = 0; page < maxPages; page += 1) {
+    const query = { ...structuredQuery };
+    if (cursor) {
+      query.startAt = {
+        values: [{ referenceValue: cursor }],
+        before: false,
+      };
+    }
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ structuredQuery: query }),
+    });
+
+    if (!res.ok) {
+      await res.text();
+      if (res.status === 404) return [];
+      throw new Error("Firestore public read failed (HTTP " + res.status + ") for " + collectionPath);
+    }
+
+    const rows = await res.json();
+    const batch = (Array.isArray(rows) ? rows : [])
+      .filter((row) => row && row.document)
+      .map((row) => row.document);
+    documents.push(...batch);
+    if (!shouldPage || batch.length < pageLimit) break;
+
+    const nextCursor = batch[batch.length - 1]?.name;
+    if (!nextCursor || nextCursor === cursor) break;
+    cursor = nextCursor;
   }
 
-  const rows = await res.json();
-  return (Array.isArray(rows) ? rows : [])
-    .filter((row) => row && row.document)
-    .map((row) => decodeFirestoreDocument(row.document));
+  return documents.map(decodeFirestoreDocument);
 }
 async function fetchActiveOffers(env) {
-  const docs = await fetchPublicCollection(env, "offers", 250);
+  const docs = await fetchPublicCollection(env, "offers", 300);
   return docs
     .filter((o) => o.active !== false)
     .map((o) => ({
@@ -462,7 +490,7 @@ export async function executeMcpTool(name, args, env) {
       if (!found) {
         return { found: false, offerId, error: "Oferta não encontrada ou inativa." };
       }
-      const priceHistory = await fetchPublicCollection(env, `offers/${encodeURIComponent(offerId)}/price_history`, 50);
+      const priceHistory = await fetchPublicCollection(env, `offers/${encodeURIComponent(offerId)}/price_history`, 300);
       return {
         found: true,
         offer: found,
