@@ -6,7 +6,7 @@
  */
 import { executeMcpTool } from "./mcp.js";
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+const MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 const MAX_BODY_BYTES = 24 * 1024;
 const MAX_QUERY_CHARS = 1200;
 const MAX_PROMPT_CHARS = 9000;
