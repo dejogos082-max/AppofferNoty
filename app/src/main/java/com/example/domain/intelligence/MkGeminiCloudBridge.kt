@@ -1,7 +1,6 @@
 package com.example.domain.intelligence
 
 import android.util.Log
-import com.example.data.repository.CloudflareR2MediaRepository
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -103,8 +102,7 @@ private data class FirebaseModelKey(
 @Singleton
 class MkGeminiCloudBridge @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val firebaseAuth: FirebaseAuth,
-    private val mediaRepository: CloudflareR2MediaRepository
+    private val firebaseAuth: FirebaseAuth
 ) {
     private val modelCache = ConcurrentHashMap<FirebaseModelKey, GenerativeModel>()
 
@@ -165,7 +163,7 @@ class MkGeminiCloudBridge @Inject constructor(
             liveContextSummary = liveContextSummary
         )
 
-        val gatewayBaseUrl = mediaRepository.activeWorkerBaseUrl()
+        val gatewayBaseUrl = MK_AI_WORKER_BASE_URL
         val executionPlan = buildTransportExecutionPlan(
             mode = transportMode,
             hasGatewayUrl = !gatewayBaseUrl.isNullOrBlank()
@@ -497,7 +495,7 @@ class MkGeminiCloudBridge @Inject constructor(
     )
 
     companion object {
-        private const val TAG = "MkGeminiCloudBridge"
+        private const val TAG = "MkGeminiCloudBridge"\n        private const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
         const val MODEL_NAME = "gemini-3.8-flash"
         const val PRIMARY_MODEL_LABEL = "Gemini 3.8 Flash"
         private const val TIMEOUT_MS = 60_000L
