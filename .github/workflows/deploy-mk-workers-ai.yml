@@ -21,6 +21,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  smoke-live:
+    name: Verify live MK Workers AI endpoint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test live health endpoint
+        run: |
+          health="$(curl --fail --silent --show-error --max-time 25 https://frontmk-mk-ai.frontmk-rafael.workers.dev/health)"
+          printf '%s' "$health" | grep -q '"workersAiConfigured":true' || {
+            echo "::error::Live MK Worker health check failed or AI binding is missing"
+            exit 1
+          }
+
+      - name: Test live MK chat inference
+        run: |
+          response="$(curl --fail --silent --show-error --max-time 60 \\
+            -H 'Content-Type: application/json' \\
+            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \\
+            https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat)"
+          printf '%s' "$response" | grep -q '"text"' || {
+            echo "::error::Live MK chat endpoint did not return an SSE text frame"
+            exit 1
+          }
+          echo "Live MK Workers AI inference passed."
+
   deploy:
     name: Test and deploy dedicated MK AI Worker
     runs-on: ubuntu-latest
@@ -56,6 +80,7 @@ jobs:
           const config = JSON.parse(fs.readFileSync('../app/google-services.json', 'utf8'));
           const client = config.client.find(x => x.client_info?.android_client_info?.package_name === 'com.frontmk.appoffer');
           const key = client?.api_key?.[0]?.current_key;
+          if (key) process.stdout.write('::add-mask::' + key + '\\n');
           if (!key) throw new Error('Firebase API key missing for com.frontmk.appoffer');
           const base = fs.readFileSync('wrangler.mk-ai.toml', 'utf8');
           const marker = 'FIREBASE_API_KEY = ""';
