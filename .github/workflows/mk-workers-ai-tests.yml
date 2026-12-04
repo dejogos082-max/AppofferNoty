@@ -28,3 +28,7 @@ jobs:
       - name: Run Cloudflare Worker tests
         working-directory: cloudflare-worker
         run: npm test
+      - name: Smoke test deployed MK Worker
+        run: |
+          curl --fail --silent --show-error --max-time 20 https://frontmk-mk-ai.frontmk-rafael.workers.dev/health \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!r.ok||!r.workersAiConfigured)process.exit(1);console.log("MK Worker health OK; Workers AI binding active.");});'
