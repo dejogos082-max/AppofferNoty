@@ -34,6 +34,10 @@ import kotlin.math.max
 
 /**
  * Selectable connection strategy for Gemini inside MK Intelligence.
+ *
+ * GitHub sync checkpoint (2026-12-04):
+ * AUTO routes to the FrontMK Cloudflare Workers AI endpoint when configured.
+ * Firebase AI Logic is only used when explicitly selected or when no Worker URL exists.
  */
 enum class MkGeminiTransportMode(
     val shortLabel: String,
