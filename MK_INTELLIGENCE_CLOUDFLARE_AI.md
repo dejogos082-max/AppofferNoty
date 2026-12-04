@@ -153,3 +153,11 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Atualizada a versão do plugin KSP no catálogo de versões de `2.3.5` para `2.3.12`, versão indicada na documentação atual do KSP como compatível com Kotlin 2.4.x e AGP 8.13+.
 - Arquivo alterado: `gradle/libs.versions.toml`. Nenhuma tela/layout ou workflow de APK/AAB foi alterado.
 - A validação automática da nova versão está pendente neste commit; registrar o resultado do Android Build assim que o GitHub Actions concluir.
+
+
+### Correção do erro App Check exibido na MK — 2026-12-04
+- O print do aparelho mostrou que o modo Híbrido Auto estava exibindo a falha do Firebase App Check. A inspeção de `MkGeminiCloudBridge.kt` confirmou que AUTO tentava Cloudflare e, se falhasse, caía automaticamente para Firebase AI Logic; assim, o erro App Check do fallback mascarava a falha inicial do Worker.
+- Corrigido AUTO para usar somente Cloudflare Workers AI quando a URL do Worker está configurada. Firebase AI Logic permanece disponível apenas quando o usuário seleciona explicitamente esse modo. Se Cloudflare falhar, o app agora deve mostrar o erro real do Gateway em vez de trocar silenciosamente para Firebase/App Check.
+- Atualizada a descrição de Híbrido Auto e a orientação de erro App Check para não sugerir que AUTO depende do App Check.
+- Arquivo alterado: `app/src/main/java/com/example/domain/intelligence/MkGeminiCloudBridge.kt`. Sem alterações de layout.
+- Commit: `8a659eb7de304efb21aeb32a63fa4da427e74a4d`. A correção precisa de novo APK e teste no aparelho; ainda não está no app instalado até merge/rebuild.
