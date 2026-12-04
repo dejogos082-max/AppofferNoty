@@ -104,7 +104,7 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Branch de implementação: `feature/mk-workers-ai-backend`.
 - Foi criado um Worker separado `frontmk-mk-ai` para a MK. O Worker existente `appoffer-media-api` (R2/mídia) não foi alterado em produção, evitando risco aos bindings e secrets já configurados.
 - URL do Worker dedicado: `https://frontmk-mk-ai.frontmk-rafael.workers.dev`.
-- Deploy Cloudflare confirmado: version id `ce02b41bce234c1faece759f66bc3969`, deployment id `36c5da9c-775a-4f44-b184-eb9ecdd8e031`.
+- Deploy Cloudflare confirmado: version id `2074586f-636b-494b-a56d-bfa48ef826a6`, deployment id `411698d9-0aeb-45f3-8079-a588860d0b73`.
 - Binding de Workers AI `AI` e variáveis de projeto Firestore foram configurados no Worker dedicado. Não registrar valores de chaves neste arquivo.
 
 ### Arquivos criados/alterados na branch
@@ -138,7 +138,9 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 
 
 ### Resultados de CI — 2026-12-04
-- Workflow `MK Workers AI Backend Tests`: **success** no commit `0923dd45dc6f22a733bfc1b00adf14f3234b8634` (run `47293593986`). Os testes Node passaram.
+- Workflow `MK Workers AI Backend Tests`: **success** nos testes Node e smoke test HTTP do Worker (run `47294101021`, tentativa 2).
 - Workflow `Android Build`: **failure antes da compilação Kotlin**, no guard `test -s app/google-services.json`. O arquivo esperado não existe na árvore do repositório; há `google-services (1).json` na raiz, mas não foi copiado para `app/google-services.json` para respeitar o escopo de alteração somente da MK. Portanto, o código Android ainda não foi validado por Gradle nesta execução.
-- O Worker `frontmk-mk-ai` e seu binding `AI` estão implantados; a versão ativa foi confirmada pela API Cloudflare. O teste de inferência direta do modelo passou.
+- O Worker `frontmk-mk-ai` e seu binding `AI` estão implantados; o subdomínio `workers.dev` foi habilitado. O smoke test HTTP `/health` passou no GitHub Actions (run `47294101021`, tentativa 2), confirmando que o Worker está acessível e o binding ativo. O teste de inferência direta do modelo também passou.
 - Próximo bloqueio para validar o app: disponibilizar o Firebase config no caminho esperado pelo workflow, sem alterar o workflow APK/AAB.
+
+- O Worker foi redeployado após corrigir a busca por termos de higiene; versão ativa Cloudflare `2074586f-636b-494b-a56d-bfa48ef826a6`.
