@@ -1,0 +1,129 @@
+{
+  "project_info": {
+    "project_number": "449222916834",
+    "project_id": "appatualizacao-7216a",
+    "storage_bucket": "appatualizacao-7216a.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:449222916834:android:1a3f0a81177bbd401f7cbb",
+        "android_client_info": {
+          "package_name": "com.aistudio.lumeofertas.qvxrmk"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "449222916834-ohaisnpvn7vdii4bem36cetn3v3uorqb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.lumeofertas.qvxrmk",
+            "certificate_hash": "1234e2c2bfdcba6c907cb3a2e251c9394b29ed6a"
+          }
+        },
+        {
+          "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAxH3SYyxEw0iQnJDsR9YUCy5L0btslqOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:449222916834:android:70b267d677327a7e1f7cbb",
+        "android_client_info": {
+          "package_name": "com.frontmk.appoffer"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "449222916834-3gnjr97gq6m4mljgb0vlvatbqcf45mvr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.frontmk.appoffer",
+            "certificate_hash": "19ce41dbccd00a03c6c54131fe65e684a1bb57c1"
+          }
+        },
+        {
+          "client_id": "449222916834-46e56pd5t2odg9o21m9ptbfeuaoo9l3g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.frontmk.appoffer",
+            "certificate_hash": "1234e2c2bfdcba6c907cb3a2e251c9394b29ed6a"
+          }
+        },
+        {
+          "client_id": "449222916834-odd0gfud6ek8uuanppcgnsdf7rrgbiq6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.frontmk.appoffer",
+            "certificate_hash": "71927ea99021b1c5e84970cce4b9aa357676d657"
+          }
+        },
+        {
+          "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAxH3SYyxEw0iQnJDsR9YUCy5L0btslqOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:449222916834:android:e9056aff89833e1b1f7cbb",
+        "android_client_info": {
+          "package_name": "com.frontmk.offer"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAxH3SYyxEw0iQnJDsR9YUCy5L0btslqOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "449222916834-olv37b05vu6rlupfdn6ui5gsmj4rggll.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
