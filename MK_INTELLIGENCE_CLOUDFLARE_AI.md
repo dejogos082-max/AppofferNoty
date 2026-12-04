@@ -104,13 +104,13 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Branch de implementação: `feature/mk-workers-ai-backend`.
 - Foi criado um Worker separado `frontmk-mk-ai` para a MK. O Worker existente `appoffer-media-api` (R2/mídia) não foi alterado em produção, evitando risco aos bindings e secrets já configurados.
 - URL do Worker dedicado: `https://frontmk-mk-ai.frontmk-rafael.workers.dev`.
-- Deploy Cloudflare confirmado: version id `2074586f-636b-494b-a56d-bfa48ef826a6`, deployment id `411698d9-0aeb-45f3-8079-a588860d0b73`.
+- Deploy Cloudflare confirmado: version id `d8c8a6a0-251f-4bce-a31d-e5c5749e7fab`, deployment id `9d1bc298-ca64-497f-bf60-d624be032b5c`.
 - Binding de Workers AI `AI` e variáveis de projeto Firestore foram configurados no Worker dedicado. Não registrar valores de chaves neste arquivo.
 
 ### Arquivos criados/alterados na branch
 - `cloudflare-worker/src/workersAiGateway.js`: endpoint de chat, autenticação, limites, recuperação de produtos/histórico e contexto de memória coletiva.
 - `cloudflare-worker/src/mkAiWorker.js`: entrypoint isolado com `/health`, `/mcp` e `/ai/mk-chat`.
-- `cloudflare-worker/src/mcp.js`: exporta ferramenta MCP somente leitura para uso interno e pagina ofertas/histórico por cursor (até 20 páginas de 300 registros por consulta).
+- `cloudflare-worker/src/mcp.js`: exporta ferramenta MCP somente leitura para uso interno, pagina ofertas/histórico por cursor (até 20 páginas de 300 registros por consulta) e aplica cache de borda de 60 s para catálogo/histórico.
 - `cloudflare-worker/src/index.js`: adiciona rota `/ai/mk-chat` para uso no Worker de mídia caso binding seja configurado no futuro; Worker atual de mídia não foi redeployado.
 - `cloudflare-worker/wrangler.toml`: binding `AI` documentado para desenvolvimento/deploy via Wrangler.
 - `cloudflare-worker/test-workersAiGateway.mjs`: testes de autenticação, catálogo/histórico e binding ausente.
@@ -143,4 +143,6 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - O Worker `frontmk-mk-ai` e seu binding `AI` estão implantados; o subdomínio `workers.dev` foi habilitado. O smoke test HTTP `/health` passou no GitHub Actions (run `47294101021`, tentativa 2), confirmando que o Worker está acessível e o binding ativo. O teste de inferência direta do modelo também passou.
 - Próximo bloqueio para validar o app: disponibilizar o Firebase config no caminho esperado pelo workflow, sem alterar o workflow APK/AAB.
 
-- O Worker foi redeployado após corrigir a busca por termos de higiene; versão ativa Cloudflare `2074586f-636b-494b-a56d-bfa48ef826a6`.
+- O Worker foi redeployado após corrigir busca de termos de higiene e adicionar cache de borda; versão ativa Cloudflare `d8c8a6a0-251f-4bce-a31d-e5c5749e7fab`.
+
+- O cache de borda foi adicionado para catálogo e histórico com TTL de 60 segundos; o smoke test /health continua passando após o redeploy.
