@@ -121,11 +121,13 @@ val verifySingleFirebaseConfig by tasks.registering {
 
     val appClient = matchingClients.single()
     val clientInfo = appClient["client_info"] as? Map<*, *>
-    require(!clientInfo?.get("mobilesdk_app_id").toString().isNullOrBlank()) {
+    val mobileAppId = clientInfo?.get("mobilesdk_app_id") as? String
+    require(!mobileAppId.isNullOrBlank()) {
       "Firebase mobilesdk_app_id is missing for com.frontmk.appoffer"
     }
     val apiKeys = appClient["api_key"] as? List<*>
-    require(!((apiKeys?.firstOrNull() as? Map<*, *>)?.get("current_key").toString()).isNullOrBlank()) {
+    val apiKey = (apiKeys?.firstOrNull() as? Map<*, *>)?.get("current_key") as? String
+    require(!apiKey.isNullOrBlank()) {
       "Firebase API key is missing for com.frontmk.appoffer"
     }
 
