@@ -90,6 +90,61 @@ android {
   }
 }
 
+// Fail early in Android Studio and CI if any Firebase config other than the
+// single committed app/google-services.json is present or selected.
+val verifySingleFirebaseConfig by tasks.registering {
+  val configFile = layout.projectDirectory.file("google-services.json")
+  inputs.file(configFile)
+
+  doLast {
+    require(configFile.asFile.isFile) {
+      "Missing app/google-services.json. This is the only supported Firebase configuration."
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    val config = groovy.json.JsonSlurper().parse(configFile.asFile) as Map<String, Any?>
+    val projectInfo = config["project_info"] as? Map<*, *>
+      ?: error("Firebase project_info is missing")
+    require(projectInfo["project_id"] == "appatualizacao-7216a") {
+      "Unexpected Firebase project_id. Use the committed FrontMK Offers Firebase JSON."
+    }
+
+    val clients = config["client"] as? List<*> ?: error("Firebase client list is missing")
+    val matchingClients = clients.filterIsInstance<Map<*, *>>().filter { client ->
+      val clientInfo = client["client_info"] as? Map<*, *>
+      val androidInfo = clientInfo?.get("android_client_info") as? Map<*, *>
+      androidInfo?.get("package_name") == "com.frontmk.appoffer"
+    }
+    require(matchingClients.size == 1) {
+      "Expected exactly one Firebase client for com.frontmk.appoffer; found ${matchingClients.size}"
+    }
+
+    val appClient = matchingClients.single()
+    val clientInfo = appClient["client_info"] as? Map<*, *>
+    require(!clientInfo?.get("mobilesdk_app_id").toString().isNullOrBlank()) {
+      "Firebase mobilesdk_app_id is missing for com.frontmk.appoffer"
+    }
+    val apiKeys = appClient["api_key"] as? List<*>
+    require(!((apiKeys?.firstOrNull() as? Map<*, *>)?.get("current_key").toString()).isNullOrBlank()) {
+      "Firebase API key is missing for com.frontmk.appoffer"
+    }
+
+    val configs = rootProject.fileTree(rootProject.projectDir) {
+      include("**/google-services.json")
+      exclude("**/build/**", ".git/**", ".gradle/**")
+    }.files
+    require(configs.size == 1 && configs.single().canonicalFile == configFile.asFile.canonicalFile) {
+      "Only app/google-services.json may exist as a Firebase config. Found: ${configs.joinToString()}"
+    }
+
+    logger.lifecycle("Firebase config verified: app/google-services.json -> com.frontmk.appoffer")
+  }
+}
+
+tasks.named("preBuild") {
+  dependsOn(verifySingleFirebaseConfig)
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
