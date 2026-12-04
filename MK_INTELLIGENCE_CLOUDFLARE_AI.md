@@ -302,3 +302,9 @@ O proprietário confirmou que o FrontMK Offers já estava funcionando; o único 
 - Commits desta correção: 79523a73b05ad5f8672472b823cf0022aad1131d, d9cd1686fb9ea867ec264dff1c6b700ff1f5fd31, 02871a5aeba1ae16603a1727963dcb14315c3c87.
 - Deploy ativo confirmado antes da última atualização do workflow: versão 4a21fe8a-6292-4625-b47e-408f92172da5, 100% do tráfego. Após a correção do binding, a validação de chat real fica no workflow de deploy; não marcar como validada até o job concluir.
 - Nenhum arquivo de UI ou workflow APK/AAB foi alterado nesta correção. O Worker de mídia/R2 permanece separado.
+
+
+### Validação ao vivo — 2026-12-04
+- O job independente `Verify live MK Workers AI endpoint` passou no workflow `47328086365`: `/health` confirmou `workersAiConfigured=true` e o POST real em `/ai/mk-chat` retornou um frame SSE com texto. Portanto, o Worker ativo está respondendo via Workers AI.
+- O job de deploy do mesmo workflow continua falhando exclusivamente na autenticação/permissão do token de deploy (`Authentication error [code: 10000]`) na chamada Wrangler; `npm test` (19/19) e dry-run passaram. A próxima ação para automação de deploy é corrigir o secret `CLOUDFLARE_API_TOKEN` no GitHub com permissões Workers Scripts Edit/Workers Editor e Workers AI Edit para a conta correta. Não colar token no chat.
+- A implantação ativa do Worker permanece com 100% do tráfego e o binding `AI` e a variável `FIREBASE_API_KEY` estão presentes. A chamada de chat ao vivo passou sem exigir Authorization, compatível com a bridge Android atual.
