@@ -129,3 +129,9 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - A consulta do catálogo e histórico é paginada com limite defensivo de 20 páginas × 300 documentos; se o volume superar 6.000 registros por consulta, será necessário índice/cache dedicado e paginação adicional.
 - Testes Node não puderam ser executados localmente nesta sessão porque o ambiente não conseguiu resolver `github.com` para clonar o repositório. O workflow dedicado foi adicionado para executar os testes no GitHub Actions quando a PR for aberta.
 - O app Android ainda precisa ser recompilado com a branch e validado em dispositivo. Nenhum layout foi modificado.
+
+
+### Revisão GitHub
+- Pull request aberta: [#1 — Implement Cloudflare Workers AI backend for MK Intelligence](https://github.com/dejogos082-max/AppofferNoty/pull/1).
+- O workflow de testes foi adicionado, mas não apareceu execução associada ao commit/PR até a última consulta. Testes automatizados permanecem pendentes de resultado.
+- O Worker foi publicado isoladamente; o app Android só passará a chamá-lo após a branch ser integrada e um novo APK ser compilado/instalado.
