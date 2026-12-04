@@ -73,7 +73,7 @@ function searchTerms(query) {
   ]);
   const words = normalized.split(/\s+/).filter((w) => w.length > 1 && !stopwords.has(w));
   const candidates = [];
-  if (/banho|sabonete|shampoo|higiene|body\\s?wash/i.test(query)) {
+  if (/banho|sabonete|shampoo|higiene|body\s?wash/i.test(query)) {
     candidates.push("sabonete", "shampoo", "higiene", "banho");
   }
   const gpu = normalized.match(/\b(?:rtx|gtx)\s*\d{3,4}\s*(?:ti|super)?\b/i);
