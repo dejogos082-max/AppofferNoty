@@ -14,11 +14,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Lightweight Firebase AI Logic Runtime & Connectivity Manager for MK Intelligence.
+ * Lightweight Cloudflare Workers AI Runtime & Connectivity Manager for MK Intelligence.
  *
- * Local `.litertlm` model downloading has been removed by design — MK Intelligence runs
- * exclusively on Firebase AI Logic (Gemini) + local semantic memory, live clock, full catalog
- * awareness, and real-time internet search.
+ * MK Intelligence runs exclusively on Cloudflare Workers AI (`frontmk-mk-ai` / Granite 4.0 Micro)
+ * with server-side MCP catalog, price history, and shared cloud memory (`mk_global_memory`).
  */
 @Singleton
 class MkLocalModelManager @Inject constructor(
@@ -49,14 +48,14 @@ class MkLocalModelManager @Inject constructor(
             current.copy(
                 isGeminiCloudAvailable = !isOffline,
                 activeBackend = if (!isOffline) {
-                    "${current.activeGeminiModelLabel} (Firebase AI)"
+                    "${current.activeGeminiModelLabel} (Cloudflare Workers AI)"
                 } else {
-                    "Sem conexão • Firebase AI Logic"
+                    "Sem conexão • Cloudflare Workers AI"
                 },
                 statusMessage = if (!isOffline) {
-                    "MK Intelligence conectada ao Firebase AI Logic (${current.activeGeminiModelLabel})."
+                    "MK Intelligence conectada ao Cloudflare Workers AI (${current.activeGeminiModelLabel})."
                 } else {
-                    "Conecte-se à internet para conversar com o Gemini via Firebase AI Logic."
+                    "Conecte-se à internet para conversar com a MK Intelligence via Cloudflare Workers AI."
                 }
             )
         }
@@ -71,16 +70,16 @@ class MkLocalModelManager @Inject constructor(
     ) {
         val sec = (elapsedMillis.coerceAtLeast(50L)) / 1000.0
         val tps = ((approxTokens.coerceAtLeast(1) / sec) * 10.0).roundToInt() / 10.0
-        val cleanLabel = activeGeminiModelLabel.ifBlank { "Gemini Flash" }
+        val cleanLabel = activeGeminiModelLabel.ifBlank { MkGeminiCloudBridge.WORKERS_AI_MODEL_LABEL }
         _status.update {
             it.copy(
                 lastTokensPerSecond = tps,
                 lastFirstTokenLatencyMs = firstTokenMs.coerceAtLeast(1L),
                 distilledKnowledgeCount = max(it.distilledKnowledgeCount, distilledKnowledgeTotal),
                 activeGeminiModelLabel = cleanLabel,
-                activeBackend = "$cleanLabel (Firebase AI)",
+                activeBackend = "$cleanLabel (Cloudflare Workers AI)",
                 isGeminiCloudAvailable = !isDeviceCurrentlyOffline(),
-                statusMessage = "Ativo com $cleanLabel via Firebase AI Logic."
+                statusMessage = "Ativo com $cleanLabel via Cloudflare Workers AI."
             )
         }
     }

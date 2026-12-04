@@ -22,16 +22,21 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,12 +75,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,7 +131,9 @@ fun MkGeminiSpinningHalo(
 fun MkGeminiThinkingLiveCard(
     currentLabel: String,
     liveSteps: List<MkThinkingStep>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    auraVisible: Boolean = true,
+    onAuraBoundsChanged: ((Rect) -> Unit)? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     val chevronAngle by animateFloatAsState(
@@ -130,38 +141,45 @@ fun MkGeminiThinkingLiveCard(
         animationSpec = LumeMotionTokens.fastSpatial(),
         label = "live_thinking_chevron"
     )
-    val shape = RoundedCornerShape(22.dp)
+    val stepsScrollState = rememberScrollState()
+    LaunchedEffect(liveSteps.size, expanded) {
+        if (expanded && liveSteps.isNotEmpty()) {
+            stepsScrollState.animateScrollTo(stepsScrollState.maxValue)
+        }
+    }
+    val shape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
             .mkAuraLuminanceBorder(
                 active = true,
-                cornerRadius = 22.dp,
+                cornerRadius = 20.dp,
                 accentColor = MaterialTheme.colorScheme.primary
             )
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.80f))
-            .animateContentSize(animationSpec = LumeMotionTokens.expressiveSpatial())
             .testTag("mk_live_thinking_card")
     ) {
-        // Multi-lobe GPU-blurred aura backdrop synchronized with the orb
+        // Multi-lobe GPU-blurred aura backdrop synchronized with the moving aura
         MkAuraCardBackdrop(
             active = true,
             accentColor = MaterialTheme.colorScheme.primary,
-            intensity = 0.24f,
+            intensity = 0.20f,
             modifier = Modifier.matchParentSize()
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(15.dp),
+                .animateContentSize(animationSpec = LumeMotionTokens.expressiveSpatial())
+                .padding(horizontal = 15.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { expanded = !expanded }
                     .padding(vertical = 2.dp),
@@ -169,10 +187,15 @@ fun MkGeminiThinkingLiveCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 MkFluidAuraOrb(
-                    size = 46.dp,
+                    size = 40.dp,
                     active = true,
                     accentColor = MaterialTheme.colorScheme.primary,
-                    showPulseWaves = true
+                    showPulseWaves = true,
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            onAuraBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
+                        .alpha(if (auraVisible) 1f else 0f)
                 )
 
                 Column(
@@ -186,17 +209,22 @@ fun MkGeminiThinkingLiveCard(
                         Text(
                             text = "Pensando",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = MkAuraPalette.Sapphire.copy(alpha = 0.14f),
-                            border = BorderStroke(0.8.dp, MkAuraPalette.Cyan.copy(alpha = 0.42f))
+                            color = MkAuraPalette.Sapphire.copy(alpha = 0.12f),
+                            border = BorderStroke(0.75.dp, MkAuraPalette.Cyan.copy(alpha = 0.36f))
                         ) {
                             Text(
                                 text = if (liveSteps.isNotEmpty()) "${liveSteps.size} etapas" else "Ao vivo",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MkAuraPalette.Sapphire,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -213,9 +241,9 @@ fun MkGeminiThinkingLiveCard(
 
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.56f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.size(32.dp)
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -235,21 +263,32 @@ fun MkGeminiThinkingLiveCard(
                 enter = fadeIn(LumeMotionTokens.gentleEffects()) + expandVertically(LumeMotionTokens.expressiveSpatial()),
                 exit = fadeOut(LumeMotionTokens.gentleEffects()) + shrinkVertically(LumeMotionTokens.fastSpatial())
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.52f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.66f),
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    liveSteps.forEachIndexed { idx, step ->
-                        val isLatest = idx == liveSteps.lastIndex
-                        MkThinkingStepRow(
-                            step = step,
-                            isActiveStep = isLatest,
-                            animateEntrance = true
-                        )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 224.dp)
+                            .verticalScroll(stepsScrollState)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        liveSteps.forEachIndexed { idx, step ->
+                            val isLatest = idx == liveSteps.lastIndex
+                            MkThinkingStepRow(
+                                step = step,
+                                isActiveStep = isLatest,
+                                isLastStep = isLatest,
+                                animateEntrance = true
+                            )
+                        }
                     }
                 }
             }
@@ -304,6 +343,7 @@ fun MkCollapsibleThinkingPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable { expanded = !expanded }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -324,7 +364,10 @@ fun MkCollapsibleThinkingPanel(
                         Text(
                             text = "Raciocínio concluído",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = buildString {
@@ -334,6 +377,7 @@ fun MkCollapsibleThinkingPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -356,13 +400,16 @@ fun MkCollapsibleThinkingPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    steps.forEach { step ->
+                    steps.forEachIndexed { idx, step ->
                         MkThinkingStepRow(
                             step = step,
                             isActiveStep = false,
+                            isLastStep = idx == steps.lastIndex,
                             animateEntrance = false
                         )
                     }
@@ -376,6 +423,7 @@ fun MkCollapsibleThinkingPanel(
 private fun MkThinkingStepRow(
     step: MkThinkingStep,
     isActiveStep: Boolean = false,
+    isLastStep: Boolean = true,
     animateEntrance: Boolean = false
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
@@ -403,6 +451,8 @@ private fun MkThinkingStepRow(
         1f
     }
 
+    val connectorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -411,38 +461,56 @@ private fun MkThinkingStepRow(
                 alpha = p.coerceIn(0f, 1f)
                 translationY = (1f - p) * 10.dp.toPx()
             },
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
-        if (isActiveStep) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(MkAuraPalette.Cyan.copy(alpha = 0.24f)),
-                contentAlignment = Alignment.Center
-            ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(16.dp)
+        ) {
+            if (isActiveStep) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .padding(top = 3.dp)
+                        .size(14.dp)
                         .clip(CircleShape)
-                        .background(MkAuraPalette.Sapphire.copy(alpha = pulseAlpha))
+                        .background(MkAuraPalette.Cyan.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(MkAuraPalette.Sapphire.copy(alpha = pulseAlpha))
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MkAuraPalette.Emerald.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(14.dp)
                 )
             }
-        } else {
-            Icon(
-                imageVector = Icons.Filled.CheckCircle,
-                contentDescription = null,
-                tint = MkAuraPalette.Emerald.copy(alpha = 0.90f),
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(14.dp)
-            )
+
+            if (!isLastStep) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp, bottom = 2.dp)
+                        .width(1.5.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(connectorColor)
+                )
+            }
         }
 
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = if (isLastStep) 2.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -450,11 +518,13 @@ private fun MkThinkingStepRow(
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = if (isActiveStep) MkAuraPalette.Sapphire else MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = step.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (step.detail.isNotBlank()) {
+                Text(
+                    text = step.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -583,7 +653,9 @@ private fun iconForQuickChip(chip: MkQuickFilterChip): ImageVector = when (chip.
 fun MkDiscreteTypingIndicator(
     currentLabel: String,
     backendLabel: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    auraVisible: Boolean = true,
+    onAuraBoundsChanged: ((Rect) -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(18.dp)
     Box(
@@ -615,7 +687,12 @@ fun MkDiscreteTypingIndicator(
             MkFluidAuraOrb(
                 size = 32.dp,
                 active = true,
-                showPulseWaves = true
+                showPulseWaves = true,
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        onAuraBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
+                    .alpha(if (auraVisible) 1f else 0f)
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -626,7 +703,7 @@ fun MkDiscreteTypingIndicator(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "MK Intelligence • $backendLabel",
+                    text = "MK Intelligence",
                     style = MaterialTheme.typography.labelSmall,
                     color = MkAuraPalette.Sapphire,
                     maxLines = 1,
@@ -638,8 +715,10 @@ fun MkDiscreteTypingIndicator(
 }
 
 /**
- * Visible horizontal rail of chips showing each real tool consulted during response formulation.
+ * Wrapping horizontal rail of chips showing each real tool consulted during response formulation.
+ * Uses FlowRow and concise Portuguese labels so chips never clip awkwardly at the screen edge.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MkExecutedToolsChipsRow(
     tools: List<MkExecutedToolCall>,
@@ -647,14 +726,15 @@ fun MkExecutedToolsChipsRow(
 ) {
     if (tools.isEmpty()) return
 
-    LazyRow(
+    FlowRow(
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = 2.dp)
             .testTag("mk_executed_tools_chips_row"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        contentPadding = PaddingValues(vertical = 2.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(tools, key = { "${it.tool.id}_${it.summaryResult.hashCode()}" }) { call ->
+        tools.forEach { call ->
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
@@ -671,20 +751,35 @@ fun MkExecutedToolsChipsRow(
                 ) {
                     Icon(
                         imageVector = iconForTool(call.tool),
-                        contentDescription = call.tool.displayLabel,
+                        contentDescription = formatMkToolChipTitle(call.tool),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "${call.tool.id} (${call.durationMs}ms)",
+                        text = "${formatMkToolChipTitle(call.tool)} • ${call.durationMs}ms",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
     }
+}
+
+internal fun formatMkToolChipTitle(tool: MkLocalToolType): String = when (tool) {
+    MkLocalToolType.PESQUISAR_OFERTAS -> "Ofertas"
+    MkLocalToolType.COMPARAR_PRODUTOS -> "Comparar"
+    MkLocalToolType.CONSULTAR_PRECO -> "Preço"
+    MkLocalToolType.CONSULTAR_HISTORICO -> "Histórico"
+    MkLocalToolType.CONSULTAR_MEMORIA -> "Memória"
+    MkLocalToolType.ENSINAR_MK -> "Aprender"
+    MkLocalToolType.CONSULTAR_PREFERENCIAS -> "Preferências"
+    MkLocalToolType.CONSULTAR_DATA_HORA -> "Data e hora"
+    MkLocalToolType.CONSULTAR_CATALOGO -> "Catálogo"
+    MkLocalToolType.PESQUISAR_INTERNET -> "Internet"
 }
 
 private fun iconForTool(tool: MkLocalToolType): ImageVector = when (tool) {

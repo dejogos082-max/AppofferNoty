@@ -230,7 +230,7 @@ dependencies {
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.converter.kotlinx.serialization)
-  implementation(libs.firebase.ai)
+  // implementation(libs.firebase.ai) // Removido: MK Intelligence usa exclusivamente Cloudflare Workers AI
   implementation(libs.firebase.config)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
@@ -251,7 +251,7 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.mlkit.subject.segmentation)
   implementation(libs.frontmk.ads.sdk)
-  // implementation(libs.litertlm.android) // Removido: MK Intelligence usa apenas Firebase AI Logic (Gemini)
+  // implementation(libs.litertlm.android) // Removido: MK Intelligence usa exclusivamente Cloudflare Workers AI
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -88,22 +88,23 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun geminiCloudBridge_detectsHttp404AndAppCheckErrorsAndOrdersFallbackChain() {
-        assertEquals("gemini-3.8-flash", MkGeminiCloudBridge.FALLBACK_CANDIDATES.first().modelName)
-        assertTrue(MkGeminiCloudBridge.FALLBACK_CANDIDATES.size >= 4)
-
-        assertTrue(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 404: models/gemini-3.8-flash is not found")))
-        assertTrue(MkGeminiCloudBridge.isModelNotFound404(IllegalStateException("NOT_FOUND: model not found for API version")))
-        assertFalse(MkGeminiCloudBridge.isModelNotFound404(RuntimeException("HTTP 403 App Check token rejected")))
-
-        assertTrue(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("Firebase App Check token is invalid.")))
-        assertTrue(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("HTTP 403: X-Firebase-AppCheck attestation failed")))
-        assertFalse(MkGeminiCloudBridge.isAppCheckTokenError(RuntimeException("HTTP 404 model not found")))
-
-        val working = MkGeminiCloudBridge.FALLBACK_CANDIDATES[2]
-        val ordered = MkGeminiCloudBridge.buildOrderedCandidateList(working)
-        assertEquals(working, ordered.first())
-        assertEquals(MkGeminiCloudBridge.FALLBACK_CANDIDATES.size, ordered.size)
+    fun cloudBridge_usesExclusivelyCloudflareWorkersAiWithoutFirebaseAiLogicOrGemini() {
+        assertEquals(
+            "https://frontmk-mk-ai.frontmk-rafael.workers.dev",
+            MkGeminiCloudBridge.MK_AI_WORKER_BASE_URL
+        )
+        assertEquals(
+            "@cf/ibm-granite/granite-4.0-h-micro",
+            MkGeminiCloudBridge.WORKERS_AI_MODEL_ID
+        )
+        assertEquals(
+            listOf(MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI),
+            MkGeminiTransportMode.entries
+        )
+        assertEquals(
+            listOf(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY),
+            MkGeminiBackendChannel.entries
+        )
     }
 
     @Test
@@ -275,11 +276,13 @@ class MkLocalGenerativeIntelligenceTest {
     }
 
     @Test
-    fun cloudRuntimeStatus_reflectsFirebaseAiLogicOnlyArchitecture() {
+    fun cloudRuntimeStatus_reflectsCloudflareWorkersAiOnlyArchitecture() {
         val status = MkLocalModelRuntimeStatus()
-        assertTrue("Gemini Cloud should be available by default", status.isGeminiCloudAvailable)
-        assertTrue(status.activeBackend.contains("Firebase AI"))
-        assertTrue(status.activeGeminiModelLabel.contains("Gemini"))
+        assertTrue("Cloudflare Workers AI should be available by default", status.isGeminiCloudAvailable)
+        assertTrue(status.activeBackend.contains("Cloudflare Workers AI"))
+        assertTrue(status.activeGeminiModelLabel.contains("Granite"))
+        assertFalse(status.activeBackend.contains("Gemini", ignoreCase = true))
+        assertFalse(status.activeBackend.contains("Firebase AI", ignoreCase = true))
     }
 
     @Test

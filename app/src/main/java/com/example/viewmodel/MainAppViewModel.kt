@@ -1383,7 +1383,7 @@ class MainAppViewModel @Inject constructor(
         super.onCleared()
     }
 
-    // --- MK Intelligence Deep Thinking (Firebase AI Logic + Gemini) & Unlimited Memory Actions ---
+    // --- MK Intelligence Deep Thinking (Cloudflare Workers AI) & Shared Cloud Memory Actions ---
 
     private var activeMkGenerationJob: kotlinx.coroutines.Job? = null
 
@@ -1805,7 +1805,7 @@ class MainAppViewModel @Inject constructor(
                     id = "mk_welcome",
                     isUser = false,
                     text = buildString {
-                        appendLine("Olá! Sou a **MK Intelligence**, conectada ao **Firebase AI Logic (Gemini)** aqui no FrontMK Offers.")
+                        appendLine("Olá! Sou a **MK Intelligence**, sua assistente inteligente de ofertas no FrontMK Offers.")
                         appendLine("• Escolha automática: eu seleciono sozinha as melhores fontes, categorias, busca na web e ofertas do catálogo conforme o que você pedir.")
                         appendLine("• Conversa livre & compras: pode bater papo, perguntar a hora/notícias ou pedir promoções reais.")
                         append("Sobre o que você quer conversar ou pesquisar agora?")

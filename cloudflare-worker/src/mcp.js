@@ -196,16 +196,39 @@ function decodeFirestoreDocument(doc) {
   return obj;
 }
 
+const FIRESTORE_FETCH_TIMEOUT_MS = 8000;
+
+async function fetchWithTimeout(url, options, timeoutMs = FIRESTORE_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error(`Firestore public read timed out after ${timeoutMs}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
-  // Test hook allowing offline unit tests without external network calls
+  // Test hooks allowing deterministic offline unit tests for both data and failure modes
+  if (env && env.__TEST_FIRESTORE_ERRORS && env.__TEST_FIRESTORE_ERRORS[collectionPath]) {
+    throw new Error(String(env.__TEST_FIRESTORE_ERRORS[collectionPath]));
+  }
   if (env && env.__TEST_FIRESTORE_DATA) {
     const mockData = env.__TEST_FIRESTORE_DATA[collectionPath];
     return Array.isArray(mockData) ? mockData : [];
   }
 
-  // Short-lived edge cache keeps catalog/history lookups fast without making
-  // the product list or price history stale for long.
-  const cacheable = collectionPath === "offers" || collectionPath.includes("/price_history");
+  // Short-lived edge cache keeps catalog, price history, and shared memory fast
+  // without making public data stale for long.
+  const cacheable =
+    collectionPath === "offers" ||
+    collectionPath === "mk_global_memory" ||
+    collectionPath.includes("/price_history");
   const edgeCache = globalThis.caches?.default;
   const cacheKey = new Request("https://mk-data-cache.invalid/" + encodeURIComponent(collectionPath) + "?pageSize=" + pageSize);
   if (cacheable && edgeCache) {
@@ -264,6 +287,9 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
   const documents = [];
   let cursor = null;
   const maxPages = shouldPage ? 20 : 1;
+  const timeoutMs = Number(env?.FIRESTORE_FETCH_TIMEOUT_MS) > 0
+    ? Number(env.FIRESTORE_FETCH_TIMEOUT_MS)
+    : FIRESTORE_FETCH_TIMEOUT_MS;
 
   for (let page = 0; page < maxPages; page += 1) {
     const query = { ...structuredQuery };
@@ -273,11 +299,15 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
         before: false,
       };
     }
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ structuredQuery: query }),
-    });
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ structuredQuery: query }),
+      },
+      timeoutMs
+    );
 
     if (!res.ok) {
       await res.text();

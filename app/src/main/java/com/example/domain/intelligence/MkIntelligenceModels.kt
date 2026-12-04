@@ -313,16 +313,16 @@ data class MkExecutedToolCall(
 }
 
 /**
- * Runtime status for MK Intelligence powered exclusively by Firebase AI Logic (Gemini).
+ * Runtime status for MK Intelligence powered exclusively by Cloudflare Workers AI.
  */
 data class MkLocalModelRuntimeStatus(
-    val activeBackend: String = "Gemini 3.8 Flash (Firebase AI)",
-    val activeGeminiModelLabel: String = "Gemini 3.8 Flash",
+    val activeBackend: String = "Granite 4.0 Micro (Cloudflare Workers AI)",
+    val activeGeminiModelLabel: String = "Granite 4.0 Micro",
     val isGeminiCloudAvailable: Boolean = true,
     val distilledKnowledgeCount: Int = 0,
     val lastTokensPerSecond: Double = 0.0,
     val lastFirstTokenLatencyMs: Long = 0L,
-    val statusMessage: String? = "Firebase AI Logic pronto.",
+    val statusMessage: String? = "Cloudflare Workers AI pronto.",
     val errorMessage: String? = null
 )
 
@@ -342,7 +342,7 @@ data class MkChatMessage(
     val computeTimeMicros: Long = 0L,
     val usedNativeCxx: Boolean = false,
     val isStreaming: Boolean = false,
-    val modelBackendLabel: String = "Gemini (Firebase AI)",
+    val modelBackendLabel: String = "Granite 4.0 Micro • Cloudflare Workers AI",
     val tokensPerSecond: Double = 0.0,
     val userFeedback: Int = 0,
     val contradictionResolvedNote: String? = null
@@ -379,6 +379,6 @@ data class MkIntelligenceUiState(
     val totalMemoryCount: Int = 0,
     val knowledgePackStatus: MkKnowledgePackStatus = MkKnowledgePackStatus(),
     val localModelStatus: MkLocalModelRuntimeStatus = MkLocalModelRuntimeStatus(),
-    val geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
+    val geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
     val isDeviceOffline: Boolean = false
 )

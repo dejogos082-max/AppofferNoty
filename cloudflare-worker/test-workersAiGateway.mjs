@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMkWorkersAiChatRequest } from "./src/workersAiGateway.js";
+import mkAiWorker from "./src/mkAiWorker.js";
+import {
+  MK_WORKERS_AI_MODEL,
+  handleMkWorkersAiChatRequest,
+  resetRateLimiterForTests,
+} from "./src/workersAiGateway.js";
 
-const offer = {
+const notebookOffer = {
   id: "offer-notebook-1",
   title: "Notebook Gamer RTX 5060 Ti",
   description: "Notebook com GPU RTX 5060 Ti, 16 GB RAM",
@@ -16,73 +21,290 @@ const offer = {
   stockCount: 4,
 };
 
-function makeEnv() {
+const airFryerOffer = {
+  id: "offer-airfryer-1",
+  title: "Air Fryer Digital 5L Inox",
+  description: "Fritadeira sem óleo 5 litros com painel touch",
+  category: "Casa",
+  platform: "MERCADO_LIVRE",
+  promoPrice: 289.9,
+  originalPrice: 499.9,
+  discountPercent: 42,
+  active: true,
+  flashDeal: true,
+  stockCount: 15,
+};
+
+function makeEnv(overrides = {}) {
   let lastMessages = null;
-  return {
-    env: {
-      __TEST_FIRESTORE_DATA: {
-        offers: [offer],
-        "offers/offer-notebook-1/price_history": [
-          { id: "h1", offerId: offer.id, offerActive: true, promoPrice: 5799, originalPrice: 6499, discountPercent: 11, recordedAt: "2026-11-20T00:00:00Z" },
-          { id: "h2", offerId: offer.id, offerActive: true, promoPrice: 5299, originalPrice: 6499, discountPercent: 18, recordedAt: "2026-12-01T00:00:00Z" },
-        ],
-        mk_global_memory: [
-          { id: "mem1", active: true, topicKey: "notebook-gamer", displayLabel: "Notebooks gamer", category: "Tecnologia", winningOfferTitle: "Notebook Gamer", avgPrice: 5400, avgDiscount: 16, usageCount: 7 },
-        ],
-      },
-      AI: {
-        run: async (model, input) => {
-          lastMessages = input.messages;
-          assert.equal(model, "@cf/ibm-granite/granite-4.0-h-micro");
-          return { response: "Encontrei o notebook no catálogo e consultei o histórico." };
-        },
+  let lastModel = null;
+  const baseEnv = {
+    FIREBASE_PROJECT_ID: "appatualizacao-7216a",
+    __TEST_FIRESTORE_DATA: {
+      offers: [notebookOffer, airFryerOffer],
+      categories: [
+        { id: "cat-1", name: "Tecnologia", active: true },
+        { id: "cat-2", name: "Casa", active: true },
+      ],
+      "offers/offer-notebook-1/price_history": [
+        { id: "h1", offerId: notebookOffer.id, offerActive: true, promoPrice: 5799, originalPrice: 6499, discountPercent: 11, recordedAt: "2026-11-20T00:00:00Z" },
+        { id: "h2", offerId: notebookOffer.id, offerActive: true, promoPrice: 5299, originalPrice: 6499, discountPercent: 18, recordedAt: "2026-12-01T00:00:00Z" },
+      ],
+      mk_global_memory: [
+        { id: "mem1", active: true, topicKey: "notebook-gamer", displayLabel: "Notebooks gamer", category: "Tecnologia", winningOfferTitle: "Notebook Gamer", avgPrice: 5400, avgDiscount: 16, usageCount: 7 },
+      ],
+    },
+    AI: {
+      run: async (model, input) => {
+        lastModel = model;
+        lastMessages = input.messages;
+        return { response: "Encontrei o notebook no catálogo e consultei o histórico." };
       },
     },
+    ...overrides,
+  };
+  return {
+    env: baseEnv,
     getMessages: () => lastMessages,
+    getModel: () => lastModel,
   };
 }
 
-function request(payload) {
-  return new Request("https://worker.example/ai/mk-chat", {
+function chatRequest(payload, headers = {}) {
+  return new Request("https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer test" },
-    body: JSON.stringify(payload),
+    headers: {
+      "Content-Type": "application/json",
+      ...headers,
+    },
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
   });
 }
 
-const authOk = async () => ({ ok: true, user: { uid: "test-user", isAdmin: false } });
+test("GET /health reports healthy unauthenticated status without exposing secrets or private info", async () => {
+  const fixture = makeEnv({ ADMIN_EMAIL: "private-admin@example.com", FIREBASE_API_KEY: "secret-key" });
+  const res = await mkAiWorker.fetch(
+    new Request("https://frontmk-mk-ai.frontmk-rafael.workers.dev/health", { method: "GET" }),
+    fixture.env
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.service, "frontmk-mk-ai");
+  assert.equal(body.authRequired, false);
+  assert.equal(body.model, MK_WORKERS_AI_MODEL);
+  assert.equal(body.workersAiConfigured, true);
+  const serialized = JSON.stringify(body);
+  assert.doesNotMatch(serialized, /private-admin|secret-key|appatualizacao/i);
 
-test("rejects unauthenticated requests before model inference", async () => {
-  const env = makeEnv().env;
-  const response = await handleMkWorkersAiChatRequest(request({ query: "hello", prompt: "hello" }), env, async () => ({ ok: false, status: 401, error: "Unauthorized" }));
-  assert.equal(response.status, 401);
+  const methodNotAllowed = await mkAiWorker.fetch(
+    new Request("https://frontmk-mk-ai.frontmk-rafael.workers.dev/health", { method: "POST" }),
+    fixture.env
+  );
+  assert.equal(methodNotAllowed.status, 405);
 });
 
-test("retrieves catalog and price history and returns existing SSE contract", async () => {
+test("POST /ai/mk-chat works directly without Authorization header on mkAiWorker", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv();
+  const res = await mkAiWorker.fetch(
+    chatRequest({ query: "oi", prompt: "Mensagem atual do usuário: oi" }),
+    fixture.env
+  );
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") || "", /text\/event-stream/);
+  assert.equal(fixture.getModel(), "@cf/ibm-granite/granite-4.0-h-micro");
+  const body = await res.text();
+  assert.match(body, /data: \[DONE\]/);
+});
+
+test("retrieves catalog, price history, and mk_global_memory without auth and returns SSE contract", async () => {
+  resetRateLimiterForTests();
   const fixture = makeEnv();
   const response = await handleMkWorkersAiChatRequest(
-    request({ query: "Quero histórico do notebook gamer RTX 5060 Ti", prompt: "Mensagem atual do usuário: Quero histórico do notebook gamer RTX 5060 Ti" }),
-    fixture.env,
-    authOk
+    chatRequest({
+      query: "Quero histórico do notebook gamer RTX 5060 Ti",
+      prompt: "Mensagem atual do usuário: Quero histórico do notebook gamer RTX 5060 Ti",
+    }),
+    fixture.env
   );
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") || "", /text\/event-stream/);
+  assert.equal(response.headers.get("x-frontmk-model"), MK_WORKERS_AI_MODEL);
   const body = await response.text();
   assert.match(body, /"text":"Encontrei o notebook no catálogo/);
   assert.match(body, /"model":"@cf\/ibm-granite\/granite-4\.0-h-micro"/);
+  assert.match(body, /data: \[DONE\]/);
+
   const messages = fixture.getMessages();
   assert.ok(messages);
   const system = messages[0].content;
+  assert.match(system, /"catalog":"ok"/);
+  assert.match(system, /"priceHistory":"ok"/);
+  assert.match(system, /"sharedMemory":"ok"/);
   assert.match(system, /Notebook Gamer RTX 5060 Ti/);
   assert.match(system, /priceHistory/);
   assert.match(system, /Notebooks gamer/);
 });
 
-test("returns service unavailable when AI binding is missing", async () => {
-  const response = await handleMkWorkersAiChatRequest(
-    request({ query: "oi", prompt: "oi" }),
-    {},
-    authOk
+test("broad Portuguese shopping query matches air fryer and casual chat skips catalog lookup", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv();
+
+  const airFryerRes = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "Tem air fryer em promoção?", prompt: "Tem air fryer em promoção?" }),
+    fixture.env
   );
-  assert.equal(response.status, 503);
+  assert.equal(airFryerRes.status, 200);
+  assert.match(fixture.getMessages()[0].content, /Air Fryer Digital 5L Inox/);
+  assert.match(fixture.getMessages()[0].content, /"catalog":"ok"/);
+
+  const greetingRes = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "Olá, tudo bem?", prompt: "Olá, tudo bem?" }),
+    fixture.env
+  );
+  assert.equal(greetingRes.status, 200);
+  assert.match(fixture.getMessages()[0].content, /"catalog":"not_needed"/);
+  assert.match(fixture.getMessages()[0].content, /"priceHistory":"not_needed"/);
+});
+
+test("reports unavailable catalog, price history, and shared memory transparently instead of hiding MCP errors", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv({
+    __TEST_FIRESTORE_ERRORS: {
+      offers: "Firestore unavailable 503",
+      mk_global_memory: "Firestore permission/network error",
+    },
+  });
+
+  const response = await handleMkWorkersAiChatRequest(
+    chatRequest({
+      query: "Qual o histórico de preço do notebook gamer?",
+      prompt: "Qual o histórico de preço do notebook gamer?",
+    }),
+    fixture.env
+  );
+  assert.equal(response.status, 200);
+  const system = fixture.getMessages()[0].content;
+  assert.match(system, /"catalog":"unavailable"/);
+  assert.match(system, /"priceHistory":"unavailable"/);
+  assert.match(system, /"sharedMemory":"unavailable"/);
+});
+
+test("handles empty mk_global_memory cleanly without failing chat", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv({
+    __TEST_FIRESTORE_DATA: {
+      offers: [notebookOffer],
+      mk_global_memory: [],
+    },
+  });
+  const response = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "oi" }),
+    fixture.env
+  );
+  assert.equal(response.status, 200);
+  assert.match(fixture.getMessages()[0].content, /"sharedMemory":"empty"/);
+});
+
+test("enforces strict CORS without wildcard on chat route", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv({ ALLOWED_ORIGINS: "https://frontmk.example" });
+
+  // Native Android call (no Origin header): allowed, no wildcard CORS header
+  const nativeRes = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "oi" }),
+    fixture.env
+  );
+  assert.equal(nativeRes.status, 200);
+  assert.equal(nativeRes.headers.get("access-control-allow-origin"), null);
+
+  // Unknown web origin rejected on preflight
+  const blockedPreflight = await mkAiWorker.fetch(
+    new Request("https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    fixture.env
+  );
+  assert.equal(blockedPreflight.status, 403);
+
+  // Allowlisted web origin echoed on preflight
+  const allowedPreflight = await mkAiWorker.fetch(
+    new Request("https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat", {
+      method: "OPTIONS",
+      headers: { Origin: "https://frontmk.example" },
+    }),
+    fixture.env
+  );
+  assert.equal(allowedPreflight.status, 204);
+  assert.equal(allowedPreflight.headers.get("access-control-allow-origin"), "https://frontmk.example");
+});
+
+test("enforces per-IP rate limit with HTTP 429 and Retry-After without requiring login", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv({ MK_RATE_LIMIT_MAX: 2, MK_RATE_LIMIT_WINDOW_MS: 60_000 });
+  const ipHeaders = { "CF-Connecting-IP": "203.0.113.42" };
+  const r1 = await handleMkWorkersAiChatRequest(chatRequest({ query: "oi 1", prompt: "oi 1" }, ipHeaders), fixture.env);
+  const r2 = await handleMkWorkersAiChatRequest(chatRequest({ query: "oi 2", prompt: "oi 2" }, ipHeaders), fixture.env);
+  const r3 = await handleMkWorkersAiChatRequest(chatRequest({ query: "oi 3", prompt: "oi 3" }, ipHeaders), fixture.env);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  assert.equal(r3.status, 429);
+  assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+
+  // Different IP is still allowed independently
+  const otherIp = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi outro ip", prompt: "oi outro ip" }, { "CF-Connecting-IP": "203.0.113.99" }),
+    fixture.env
+  );
+  assert.equal(otherIp.status, 200);
+});
+
+test("handles Workers AI missing binding (503), empty output (502), timeout (504), quota (429), and invalid payloads", async () => {
+  resetRateLimiterForTests();
+
+  // Missing AI binding -> 503
+  const missingAi = await handleMkWorkersAiChatRequest(chatRequest({ query: "oi", prompt: "oi" }), {});
+  assert.equal(missingAi.status, 503);
+
+  // Empty AI output -> 502
+  const emptyAi = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "oi" }),
+    makeEnv({ AI: { run: async () => ({ response: "   " }) } }).env
+  );
+  assert.equal(emptyAi.status, 502);
+
+  // Inference timeout -> 504
+  const timedOutAi = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "oi" }),
+    makeEnv({
+      MK_AI_TIMEOUT_MS: 25,
+      AI: { run: () => new Promise((resolve) => setTimeout(() => resolve({ response: "late" }), 200)) },
+    }).env
+  );
+  assert.equal(timedOutAi.status, 504);
+
+  // Model quota/rate limit error -> 429
+  const quotaAi = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "oi" }),
+    makeEnv({
+      AI: { run: async () => { throw new Error("429 daily free neuron quota exceeded"); } },
+    }).env
+  );
+  assert.equal(quotaAi.status, 429);
+
+  // Invalid JSON -> 400
+  const invalidJson = await handleMkWorkersAiChatRequest(
+    chatRequest("{not-valid-json"),
+    makeEnv().env
+  );
+  assert.equal(invalidJson.status, 400);
+
+  // Oversized payload -> 413
+  const oversized = await handleMkWorkersAiChatRequest(
+    chatRequest({ query: "oi", prompt: "x".repeat(26 * 1024) }),
+    makeEnv().env
+  );
+  assert.equal(oversized.status, 413);
 });

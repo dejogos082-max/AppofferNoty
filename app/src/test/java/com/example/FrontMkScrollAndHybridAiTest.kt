@@ -124,49 +124,29 @@ class FrontMkScrollAndHybridAiTest {
     @Test
     fun hybridGeminiPlan_buildsExpectedChannelOrderPerTransportMode() {
         assertEquals(
-            listOf(
-                MkGeminiBackendChannel.FIREBASE_DEVELOPER_API,
-                MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
-            ),
-            MkGeminiCloudBridge.buildTransportExecutionPlan(
-                mode = MkGeminiTransportMode.AUTO,
-                hasGatewayUrl = true
-            )
-        )
-
-        assertEquals(
-            listOf(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API),
-            MkGeminiCloudBridge.buildTransportExecutionPlan(
-                mode = MkGeminiTransportMode.AUTO,
-                hasGatewayUrl = false
-            )
-        )
-
-        assertEquals(
-            listOf(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API),
-            MkGeminiCloudBridge.buildTransportExecutionPlan(
-                mode = MkGeminiTransportMode.FIREBASE_AI_LOGIC,
-                hasGatewayUrl = true
-            )
-        )
-
-        assertEquals(
             listOf(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY),
             MkGeminiCloudBridge.buildTransportExecutionPlan(
-                mode = MkGeminiTransportMode.FRONTMK_GATEWAY,
+                mode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
                 hasGatewayUrl = true
             )
+        )
+
+        assertTrue(
+            MkGeminiCloudBridge.buildTransportExecutionPlan(
+                mode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
+                hasGatewayUrl = false
+            ).isEmpty()
         )
     }
 
     @Test
     fun hybridGeminiSseParser_extractsTextDeltaAndModelSafely() {
         val parsed = MkGeminiCloudBridge.extractTextFromSsePayload(
-            """{"text":"Olá! Oferta confirmada.","model":"gemini-2.5-flash"}"""
+            """{"text":"Olá! Oferta confirmada.","model":"@cf/ibm-granite/granite-4.0-h-micro"}"""
         )
         assertNotNull(parsed)
         assertEquals("Olá! Oferta confirmada.", parsed?.textDelta)
-        assertEquals("gemini-2.5-flash", parsed?.modelName)
+        assertEquals("@cf/ibm-granite/granite-4.0-h-micro", parsed?.modelName)
 
         assertNull(MkGeminiCloudBridge.extractTextFromSsePayload("[DONE]"))
         assertNull(MkGeminiCloudBridge.extractTextFromSsePayload(""))

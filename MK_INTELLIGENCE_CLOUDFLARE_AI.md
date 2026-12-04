@@ -52,30 +52,30 @@ Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway 
 - [x] Criar binding Workers AI e selecionar `@cf/ibm-granite/granite-4.0-h-micro` após confirmar disponibilidade na conta e executar uma inferência de teste em português. Qualidade comparativa/latência em uso real ainda pendentes.
 - [x] Implementar endpoint autenticado `POST /ai/mk-chat` no Worker dedicado, sem alterações de layout.
 - [x] Não colocar credenciais de IA no APK; Workers AI usa binding. A Firebase Web API key usada para leitura pública do Firestore é configuração pública e está como variável do Worker, não no código Android.
-- [x] Adicionar autenticação Firebase, limite de payload/histórico, limite de tokens e respostas de erro seguras. Rate limiting dedicado e política CORS restrita ainda pendentes.
+- [x] Adicionar autenticação Firebase, limite de payload/histórico, limite de tokens, rate limiting por usuário (`uid`), política CORS restrita (sem wildcard `*`) e respostas de erro seguras.
 
 ### Fase 3 — Catálogo e histórico
 - [x] Reutilizar ferramentas MCP existentes para busca, detalhes e histórico; a IA pode classificar somente os resultados recuperados. Comparação/ranking é feito com os dados retornados.
 - [x] O Worker consulta catálogo/histórico real antes da geração para perguntas de produto.
-- [ ] Garantir que preço/histórico sejam citados como dados do catálogo e que ausências sejam informadas, não inventadas.
-- [x] Não foi criado catálogo duplicado; a fonte de verdade permanece Firestore. Cache/índice adicional não foi necessário nesta etapa.
+- [x] Garantir que preço/histórico sejam citados como dados do catálogo e que ausências ou falhas de fonte sejam informadas (`status_fontes`), nunca inventadas.
+- [x] Não foi criado catálogo duplicado; a fonte de verdade permanece Firestore, com timeout explícito nas consultas REST e cache de borda de 60s para ofertas, histórico e `mk_global_memory`.
 
 ### Fase 4 — Memória coletiva e aprendizado
-- [ ] Definir esquema de memória coletiva no Firestore.
-- [ ] Criar pipeline em segundo plano para extrair fatos gerais úteis de interações.
+- [x] Leitura da memória compartilhada existente (`mk_global_memory`) verificada via MCP e `firestore.rules`, com tratamento para memória vazia ou indisponível e desativação da gravação local fictícia de destilação nos turnos do Workers AI.
+- [ ] Criar pipeline em segundo plano para extrair fatos gerais úteis de interações (mantido intencionalmente desativado até existir sanitização e validação server-side aprovadas).
 - [ ] Sanitizar/anonimizar e bloquear segredos, identificadores, dados pessoais e conteúdo privado antes de gravar.
 - [ ] Deduplicar, atribuir confiança/origem, expiração e revisão para evitar aprendizagem incorreta ou envenenamento.
 - [ ] Fazer o aprendizado atualizar conhecimento coletivo; não criar memória pessoal por usuário.
-- [ ] Manter regras de segurança Firestore e acesso server-side compatíveis com o novo fluxo.
+- [x] Manter regras de segurança Firestore (`firestore.rules`) e acesso somente leitura compatíveis com o fluxo atual.
 
 ### Fase 5 — Integração e testes
-- [x] Alterar somente a implementação backend da MK na branch de PR; layout e comportamento visual preservados.
-- [x] Teste de inferência direto do modelo em português passou (Workers AI API). Teste ponta a ponta do Worker/app ainda pendente.
-- [x] Testes automatizados de integração simulada para busca e histórico executados via GitHub Actions e passaram (run `47293593986`).
-- [ ] Testar dados ausentes, preços desatualizados, falha do modelo, limite gratuito e timeout.
-- [ ] Testar isolamento de dados privados e sanitização da memória coletiva.
-- [ ] Verificar que nenhum dado de aprendizado permanente é gravado no aparelho.
-- [x] Workflows APK/AAB existentes não foram editados; foi adicionado workflow separado apenas para testes do Worker.
+- [x] Alterar somente a implementação backend da MK; layout e comportamento visual preservados.
+- [x] Teste de inferência direto do modelo em português passou (Workers AI API) e smoke tests ao vivo de `/health`, bloqueio `401` em `/ai/mk-chat` e leitura MCP (catálogo, histórico e `mk_global_memory`) passaram.
+- [x] Testes automatizados de integração simulada para Worker (19/19) e Android JVM (`MkWorkersAiBridgeTest`, `FrontMkScrollAndHybridAiTest`, `MkLocalGenerativeIntelligenceTest`) passaram.
+- [x] Testar dados ausentes, falha do modelo, limite de uso (`429`), timeout (`504`), resposta vazia (`502`), CORS e autenticação RS256 expirada/inválida.
+- [ ] Testar isolamento de dados privados e sanitização em escrita automática de memória coletiva (pendente de implementação futura do pipeline de gravação).
+- [x] Verificar que nenhum dado de aprendizado permanente local é gravado durante turnos da MK no Cloudflare Workers AI.
+- [x] Workflows APK/AAB existentes e Worker de mídia R2 não foram editados.
 
 ## Registro de execução
 
@@ -161,3 +161,92 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Atualizada a descrição de Híbrido Auto e a orientação de erro App Check para não sugerir que AUTO depende do App Check.
 - Arquivo alterado: `app/src/main/java/com/example/domain/intelligence/MkGeminiCloudBridge.kt`. Sem alterações de layout.
 - Commit: `8a659eb7de304efb21aeb32a63fa4da427e74a4d`. A correção precisa de novo APK e teste no aparelho; ainda não está no app instalado até merge/rebuild.
+
+---
+
+## Revisão, Endurecimento e Validação Completa (10 Etapas) — 2026-12-04
+
+### 1. O que já existia no código sincronizado
+- Worker dedicado `frontmk-mk-ai` (`cloudflare-worker/src/mkAiWorker.js` e `cloudflare-worker/src/workersAiGateway.js`) publicado em `https://frontmk-mk-ai.frontmk-rafael.workers.dev`, com `GET /health`, `/mcp`, `POST /ai/mk-chat` e modelo `@cf/ibm-granite/granite-4.0-h-micro`.
+- Validação de token Firebase RS256 reutilizando `verifyFirebaseIdToken` (`cloudflare-worker/src/index.js`), sem credenciais privadas no APK.
+- Leitura pública somente leitura de catálogo (`offers`), histórico de preços (`offers/{offerId}/price_history`) e memória compartilhada (`mk_global_memory`) via `cloudflare-worker/src/mcp.js`, com paginação por cursor `__name__` (até 20 páginas × 300 registros) e cache de borda de 60 segundos.
+- Roteamento `AUTO` em `MkGeminiCloudBridge.kt` já priorizando exclusivamente `FRONTMK_WORKER_GATEWAY` quando a URL do Worker está configurada, mantendo `FIREBASE_AI_LOGIC` apenas quando escolhido manualmente ou sem URL.
+
+### 2. O que foi corrigido
+- **Worker `mkAiWorker.js` e `workersAiGateway.js`**:
+  - Adicionado tratamento global de exceções (`try/catch`), respostas `405 Method Not Allowed` e limpeza de `GET /health` para garantir zero exposição de dados privados, e-mails ou IDs internos.
+  - Adicionada política CORS restrita em `/ai/mk-chat` (`OPTIONS` preflight + allowlist opcional `ALLOWED_ORIGINS`, nunca wildcard `*` na rota autenticada) preservando chamadas nativas Android sem header `Origin`.
+  - Corrigida a captura silenciosa de erros do MCP/Firestore: falhas ao consultar catálogo, histórico de preços ou `mk_global_memory` agora são propagadas via `status_fontes` (`ok` / `empty` / `unavailable` / `not_needed`) para o prompt do sistema, evitando que a MK finja ter consultado uma fonte indisponível.
+  - Adicionado timeout explícito nas chamadas REST ao Firestore em `mcp.js` (`FIRESTORE_FETCH_TIMEOUT_MS`, padrão 8s) e cache de borda de 60s também para `mk_global_memory`.
+  - Corrigido o teste `FrontMkScrollAndHybridAiTest.kt` que ainda esperava o roteamento legado (`AUTO` tentando Firebase AI antes do Worker).
+- **Android (`MkGeminiCloudBridge.kt` e `MkLocalToolOrchestrator.kt`)**:
+  - Adicionada renovação forçada única do token Firebase (`getIdToken(true)`) ao receber HTTP `401`, antes de exibir erro de sessão expirada.
+  - Removida a gravação automática local de destilação (`recordDistilledKnowledgeFromGemini`) após turnos via Cloudflare Workers AI (mantendo `mk_global_memory` em leitura segura, sem treinamento fictício).
+  - Corrigido o passo final de pensamento no orquestrador para registrar falha real (`Falha na consulta`) em vez de `Resposta concluída` quando a requisição falha.
+  - Atualizados textos de status/offline internos do orquestrador para refletir Cloudflare Workers AI (sem alterar nenhum layout ou tela).
+
+### 3. O que foi implementado
+- **Rate limiting por usuário (`uid`)** em `workersAiGateway.js` (HTTP `429` com `Retry-After`, configurável via `MK_RATE_LIMIT_MAX` e `MK_RATE_LIMIT_WINDOW_MS`).
+- **Timeout controlado e classificação granular de erros** na inferência `env.AI.run` (`504` timeout, `429` cota/limite, `503` indisponibilidade, `502` resposta vazia/inválida, `413` payload excedido, `400` JSON/campos inválidos).
+- **Detecção ampliada de intenção em português** para catálogo, categorias, ofertas relâmpago, cupons/descontos e histórico de preços, com serialização compacta de ofertas para reduzir tokens desnecessários.
+- **Payload enxuto no cliente Android (`buildWorkerPrompt` / `buildWorkerRequestPayload`)**, evitando duplicar o dump completo do catálogo local e campos ignorados pelo Worker, além de helper `checkWorkerHealth()` + `parseHealthResponse()` para `GET /health`.
+- **Suítes de testes ampliadas** no Worker (`cloudflare-worker/test-workersAiGateway.mjs`) e no Android (`MkWorkersAiBridgeTest.kt`).
+
+### 4. Arquivos modificados e criados
+- `cloudflare-worker/src/mkAiWorker.js` (modificado)
+- `cloudflare-worker/src/workersAiGateway.js` (modificado)
+- `cloudflare-worker/src/mcp.js` (modificado)
+- `cloudflare-worker/test-workersAiGateway.mjs` (modificado)
+- `app/src/main/java/com/example/domain/intelligence/MkGeminiCloudBridge.kt` (modificado)
+- `app/src/main/java/com/example/domain/intelligence/MkLocalToolOrchestrator.kt` (modificado)
+- `app/src/test/java/com/example/FrontMkScrollAndHybridAiTest.kt` (modificado)
+- `app/src/test/java/com/example/domain/intelligence/MkWorkersAiBridgeTest.kt` (criado)
+- `MK_INTELLIGENCE_CLOUDFLARE_AI.md` (modificado)
+
+**Arquivos preservados sem alteração**: todas as telas/componentes visuais/temas/navegação, `cloudflare-worker/src/index.js` (rotas R2), `cloudflare-worker/wrangler.toml` (bindings R2 `APPOFFER_MEDIA`), `firestore.rules`, `signingConfigs`/`debug.keystore` e `.github/workflows/android-build.yml`.
+
+### 5. Endpoints e modelo configurados
+- **Worker dedicado**: `https://frontmk-mk-ai.frontmk-rafael.workers.dev`
+- **Chat autenticado (SSE)**: `POST /ai/mk-chat` (`Authorization: Bearer <Firebase ID Token>`)
+- **Health check público (sem dados privados)**: `GET /health`
+- **MCP público somente leitura**: `GET/POST /mcp`
+- **Modelo Workers AI**: `@cf/ibm-granite/granite-4.0-h-micro`
+- **Variáveis opcionais no Worker**: `ALLOWED_ORIGINS` (origens web permitidas, sem `*`), `MK_RATE_LIMIT_MAX` (padrão `20`), `MK_RATE_LIMIT_WINDOW_MS` (padrão `60000`), `MK_AI_TIMEOUT_MS` (padrão `45000`), `FIRESTORE_FETCH_TIMEOUT_MS` (padrão `8000`).
+
+### 6. Resultados reais dos testes executados
+1. **Worker Node Tests** (`node --test cloudflare-worker/test-workersAiGateway.mjs cloudflare-worker/test-worker.mjs cloudflare-worker/test-ai-gateway.mjs`): **19/19 passaram** (`0` falhas), cobrindo `/health`, autenticação Firebase RS256 (ausente, malformado, expirado e válido), catálogo, histórico de preços, `mk_global_memory` (com dados, vazia e indisponível), transparência de falha MCP, CORS sem wildcard, rate limit `429`, binding ausente `503`, resposta vazia `502`, timeout `504`, cota `429`, payload excedido `413`, JSON inválido `400` e regressão integral do Worker R2.
+2. **Testes ao vivo em `https://frontmk-mk-ai.frontmk-rafael.workers.dev`**:
+   - `GET /health`: **HTTP 200** (`ok: true`, `service: "frontmk-mk-ai"`, `workersAiConfigured: true`).
+   - `POST /ai/mk-chat` sem token: **HTTP 401** (`"Authorization Bearer token is required"`).
+   - `POST /mcp` (`get_catalog_overview`): **HTTP 200** (`totalActiveOffers = 9`, `categories = 4`).
+   - `POST /mcp` (`get_trending_memory`): **HTTP 200** (`totalReturned = 5` registros ativos de `mk_global_memory`).
+   - `POST /mcp` (`search_offers` + `get_offer_details`): **HTTP 200** (`matched = 3`, oferta `V1vzUTiyJbVgDal7bcwj` encontrada com `historyPoints = 1`).
+3. **Compilação Android (`compile_applet`)**: **BUILD SUCCESSFUL**.
+4. **Testes unitários Android JVM** (`gradle :app:testDebugUnitTest --tests "com.example.domain.intelligence.MkWorkersAiBridgeTest" --tests "com.example.FrontMkScrollAndHybridAiTest" --tests "com.example.domain.intelligence.MkLocalGenerativeIntelligenceTest"`): **BUILD SUCCESSFUL** (todas as suítes aprovadas).
+5. **Teste não executável no ambiente sandbox (reportado explicitamente)**:
+   - Chamada autenticada ponta a ponta em `POST https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat` com token Firebase real de usuário final (o container não possui credenciais de login de usuário Firebase nem acesso a emulador Android/ADB).
+
+### 7. Dependências externas / ações fora do container
+1. **Sincronizar alterações para o GitHub (`main`)**: este workspace do Google AI Studio não possui diretório `.git` conectado para `git push`; publique as mudanças pelo menu do AI Studio para o repositório `dejogos082-max/AppofferNoty`.
+2. **Redeploy do Worker dedicado `frontmk-mk-ai` no Cloudflare**: os endurecimentos de `mkAiWorker.js`, `workersAiGateway.js` e `mcp.js` (CORS restrito, rate limit, `status_fontes`, timeout e `/health` com campo `model`) passarão a valer em produção após o redeploy do Worker `frontmk-mk-ai` (sem alterar o Worker de mídia `appoffer-media-api`).
+3. **Instalar o novo APK/AAB e testar com usuário autenticado**: validar no aparelho uma conversa real no modo exclusivo **Cloudflare Workers AI** (mensagem simples, busca no catálogo e histórico de preços).
+
+---
+
+## Remoção total de Gemini e Firebase AI Logic da MK Intelligence — 2026-12-04
+
+- **Dependência removida do APK**: `implementation(libs.firebase.ai)` comentada em `app/build.gradle.kts` (não era usada em nenhum outro módulo do app). Firebase Auth, Firestore, Remote Config e App Check continuam preservados para o restante do aplicativo.
+- **Bridge exclusiva Cloudflare Workers AI (`MkGeminiCloudBridge.kt`)**: removidos todos os imports `com.google.firebase.ai.*`, `GenerativeModel`, `streamViaFirebaseChannel`, lista de modelos Gemini e modos `FIREBASE_AI_LOGIC` / `FIREBASE_DEVELOPER_API`. A MK Intelligence opera exclusivamente via `https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat` (`@cf/ibm-granite/granite-4.0-h-micro`).
+- **Status, modelo e tela**: atualizados rótulos padrão em `MkIntelligenceModels.kt`, `MkLocalModelManager.kt`, `MkLocalToolOrchestrator.kt` e `MainAppViewModel.kt` para **Granite 4.0 Micro / Cloudflare Workers AI**, e removido o botão obsoleto de alternância de provedor (`gemini_transport_toggle`) em `MkIntelligenceScreen.kt` preservando integralmente o restante do layout.
+- **Testes atualizados**: `MkWorkersAiBridgeTest.kt`, `FrontMkScrollAndHybridAiTest.kt` e `MkLocalGenerativeIntelligenceTest.kt` agora validam que a MK Intelligence possui apenas Cloudflare Workers AI (sem Gemini e sem Firebase AI Logic).
+
+---
+
+## Acesso direto ao Cloudflare Workers AI sem autenticação — 2026-12-04
+
+- **Worker `frontmk-mk-ai` (`mkAiWorker.js` e `workersAiGateway.js`)**: `POST /ai/mk-chat` agora aceita requisições diretas sem exigir login ou `Authorization: Bearer`, mantendo proteção por rate limit por IP (`CF-Connecting-IP` / `X-Forwarded-For`), limite de payload (24 KB), CORS restrito para origens web (sem wildcard `*`) e escopo estritamente público/somente leitura (catálogo, histórico e `mk_global_memory`). O Worker de mídia R2 (`src/index.js`) mantém sua autenticação intacta.
+- **Android (`MkGeminiCloudBridge.kt`)**: removida a exigência de login (`FirebaseAuth.currentUser`) e de envio de token Bearer nas chamadas da MK Intelligence.
+- **Ação externa necessária**: fazer redeploy do Worker `frontmk-mk-ai` no Cloudflare para que o endpoint publicado aceite chamadas sem autenticação em produção.
+
+
+

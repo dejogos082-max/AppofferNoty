@@ -64,13 +64,10 @@ enum class MkConversationalIntentType {
  *   "olá" or asking general questions behaves like a genuine intelligent chat — never a search bar.
  * - Executes 7 real on-device tools against the app's repositories and [MkIntelligenceEngine]
  *   ONLY when the user's message actually involves products, prices, memory, or preferences.
- * - Hybrid Real Neural Architecture (zero simulated AI):
- *   1. Local-First: When a real `.litertlm` model is loaded in RAM, runs native LiteRT-LM
- *      (GPU OpenCL / CPU XNNPACK) at 0 cloud tokens, even in Airplane Mode.
- *   2. Cloud Teacher (`gemini-3.8-flash` via Firebase AI Logic + App Check): Responds immediately
- *      while `.litertlm` weights are downloading or when online without local weights, and distills
- *      learned takeaways back into local Room semantic memory + JSONL so the local model learns
- *      and avoids spending cloud tokens on future turns.
+ * - Cloud AI Architecture (zero simulated AI):
+ *   - Uses exclusively Cloudflare Workers AI (`frontmk-mk-ai` / `@cf/ibm-granite/granite-4.0-h-micro`),
+ *     without requiring user authentication, backed by real public MCP catalog,
+ *     price history, and read-only shared cloud memory (`mk_global_memory`).
  */
 @Singleton
 class MkLocalToolOrchestrator @Inject constructor(
@@ -110,7 +107,7 @@ class MkLocalToolOrchestrator @Inject constructor(
         previousIntent: MkParsedIntent?,
         globalMemories: List<MkGlobalMemoryItem>,
         personalMemories: List<MkPersonalMemoryItem>,
-        geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
+        geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
         onThinkingUpdate: (String, List<MkThinkingStep>, List<MkExecutedToolCall>) -> Unit,
         onPartialTokenStream: (String) -> Unit
     ): MkGenerativeTurnOutcome {
@@ -599,10 +596,11 @@ class MkLocalToolOrchestrator @Inject constructor(
         var firstTokenLatencyMs = 0L
         val responseBuilder = StringBuilder()
         var usedBackendLabel = ""
+        var cloudTurnFailed = false
 
-        // ROUTE 1 (HYBRID GEMINI: FIREBASE AI LOGIC + VERTEX AI + FRONTMK GATEWAY):
+        // ROUTE 1 (CLOUDFLARE WORKERS AI PRIMARY IN AUTO, FIREBASE AI ONLY WHEN EXPLICITLY SELECTED):
         if (!isOfflineNow) {
-            onThinkingUpdate("Conversando com Gemini (${geminiTransportMode.shortLabel})…", steps.toList(), executedTools.toList())
+            onThinkingUpdate("Elaborando a melhor resposta…", steps.toList(), executedTools.toList())
             val geminiResult = geminiCloudBridge.streamResponse(
                 userMessage = rawQuery,
                 recentHistory = previousMessages,
@@ -622,14 +620,8 @@ class MkLocalToolOrchestrator @Inject constructor(
             when (geminiResult) {
                 is MkGeminiTurnResult.Success -> {
                     responseBuilder.append(geminiResult.fullText)
-                    val distillCategory = batch?.parsedIntent?.detectedCategory
-                        ?: parsedIntent.detectedCategory
-                        ?: if (isShoppingIntent) "Ofertas" else "Conhecimento Geral"
-                    mkMemoryRepository.recordDistilledKnowledgeFromGemini(
-                        userPrompt = rawQuery,
-                        geminiResponse = geminiResult.fullText,
-                        category = distillCategory
-                    )
+                    // Shared cloud memory (`mk_global_memory`) is read-only during Workers AI chat turns;
+                    // do not perform automatic local distillation/training writes on Workers AI responses.
                     val distilledCount = mkMemoryRepository.getDistilledKnowledgeCount()
                     val genElapsed = (System.currentTimeMillis() - genStartMs).coerceAtLeast(50L)
                     localModelManager.recordGeminiCloudTurn(
@@ -642,14 +634,16 @@ class MkLocalToolOrchestrator @Inject constructor(
                     usedBackendLabel = "${geminiResult.activeModelDisplayLabel} • ${geminiResult.activeChannel.displaySuffix}"
                 }
                 is MkGeminiTurnResult.Failure -> {
+                    cloudTurnFailed = true
                     responseBuilder.append(geminiResult.userFacingMessage)
-                    usedBackendLabel = "${geminiTransportMode.shortLabel} (Atenção)"
+                    usedBackendLabel = "${geminiTransportMode.shortLabel} (Erro)"
                 }
             }
         }
 
         // ROUTE 2 (OFFLINE NOTICE): Honest message when device has no internet connection
         if (responseBuilder.isBlank()) {
+            cloudTurnFailed = true
             val honestOfflineNotice = buildHonestOfflineNotice(
                 rawQuery = rawQuery,
                 convIntent = convIntent,
@@ -667,11 +661,19 @@ class MkLocalToolOrchestrator @Inject constructor(
         val totalDurationMs = (System.currentTimeMillis() - turnStartMs).coerceAtLeast(1L)
         val totalMicros = max(1L, (System.nanoTime() - startNanos) / 1000L)
 
-        steps += MkThinkingStep(
-            id = "step_generation_done",
-            title = "Resposta concluída ($usedBackendLabel)",
-            detail = "Respondido via $usedBackendLabel (${updatedModelStatus.lastTokensPerSecond} tok/s)."
-        )
+        steps += if (cloudTurnFailed) {
+            MkThinkingStep(
+                id = "step_generation_failed",
+                title = "Não foi possível concluir a consulta",
+                detail = "Verifique sua conexão com a internet e tente novamente."
+            )
+        } else {
+            MkThinkingStep(
+                id = "step_generation_done",
+                title = "Resposta pronta",
+                detail = "Análise concluída e resposta organizada com sucesso."
+            )
+        }
 
         val followUps = buildContextualFollowUps(
             convIntent = convIntent,
@@ -706,15 +708,15 @@ class MkLocalToolOrchestrator @Inject constructor(
     ): String = buildString {
         if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING && isPureGreeting(MkIntelligenceIntentParser.normalizeText(rawQuery))) {
             appendLine("Olá! Que bom ver você por aqui.")
-            appendLine("• Conexão necessária: a MK Intelligence usa o Gemini via Firebase AI Logic, que precisa de internet ativa para responder.")
+            appendLine("• Conexão necessária: a MK Intelligence precisa de internet ativa para responder.")
             append("Assim que o aparelho voltar a ficar online, mande sua mensagem que eu respondo na hora!")
         } else if (recommendations.isNotEmpty()) {
             val top = recommendations.first().offer
             appendLine("Você está sem internet agora, mas encontrei **${recommendations.size} oferta(s)** salvas no cache do catálogo, com destaque para **${top.title}** por **${Formatters.formatBrl(top.promoPrice)}**.")
-            append("Conecte-se à internet para ativar a análise completa da MK Intelligence com Gemini.")
+            append("Conecte-se à internet para ativar a análise completa da MK Intelligence.")
         } else {
             appendLine("Você está sem conexão com a internet no momento.")
-            appendLine("• A MK Intelligence funciona conectada ao **Firebase AI Logic (Gemini)** para trazer respostas atualizadas, busca na web e análise completa do catálogo.")
+            appendLine("• A MK Intelligence precisa de internet ativa para consultar o catálogo, o histórico de preços e a memória compartilhada.")
             append("Reconecte o Wi-Fi ou dados móveis e tente novamente.")
         }
     }
@@ -1274,7 +1276,7 @@ class MkLocalToolOrchestrator @Inject constructor(
 
     private fun describeMemoryType(type: String): String = when (type) {
         "TAUGHT_FACT" -> "conhecimento ensinado pelo usuário"
-        "DISTILLED_GEMINI" -> "conhecimento aprendido com o Gemini"
+        "DISTILLED_GEMINI" -> "conhecimento compartilhado anterior"
         "PREFERENCE" -> "preferência individual"
         "CATEGORY_AFFINITY" -> "afinidade de categoria observada"
         else -> "experiência de busca verificada"

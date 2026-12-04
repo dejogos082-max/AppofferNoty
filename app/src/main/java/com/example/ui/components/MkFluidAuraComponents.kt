@@ -17,9 +17,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -37,14 +34,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription as semanticsContentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.LumeMotionTokens
@@ -54,13 +54,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Shared chromatic palette matching the signature 5-second redirect countdown aura.
+ * Shared chromatic palette matching the signature High-Definition MK Intelligence Aura.
  */
 object MkAuraPalette {
     val Sapphire: Color = Color(0xFF2563EB)
     val Cyan: Color = Color(0xFF06B6D4)
     val Violet: Color = Color(0xFF7C3AED)
     val Emerald: Color = Color(0xFF10B981)
+    val CrystalWhite: Color = Color(0xFFE0F7FF)
 }
 
 @Immutable
@@ -71,8 +72,14 @@ data class MkAuraLobePoint(
     val alpha: Float
 )
 
+@Immutable
+data class MkAuraWavePoint(
+    val x: Float,
+    val y: Float
+)
+
 /**
- * Pure orbital math for the 5 chromatic lobes used in the fluid GPU-blurred aura.
+ * Pure orbital math for the 5 chromatic lobes used in ambient card backdrops and tests.
  * Deterministic under [reducedMotion] so unit tests and accessibility settings behave predictably.
  */
 fun computeMkAuraLobePoints(
@@ -125,12 +132,87 @@ fun computeMkAuraLobePoints(
 }
 
 /**
- * Reusable 5-lobe GPU-blurred fluid Aura Orb matching the 5-second store redirect countdown aura:
- * - Layer 1: 5 counter-orbiting radial chromatic lobes (Sapphire, Cyan, Violet, Theme Accent, Emerald)
- *   with real GPU `Modifier.blur(..., BlurredEdgeTreatment.Unbounded)` on Android 12+.
- * - Layer 2: Frosted inner glass sphere, rotating liquid specular sheen, expanding pulse wave,
- *   and rotating chromatic sweep gradient ring.
- * - Layer 3: Gently breathing sparkle emblem centered inside the glass core.
+ * Pure polar harmonic wave generator producing razor-sharp closed organic fluid contours
+ * for the High-Definition MK Intelligence Aura (zero blur muddiness, zero rigid circle).
+ */
+fun computeMkAuraWavePoints(
+    centerX: Float,
+    centerY: Float,
+    baseRadius: Float,
+    primaryPhaseRad: Float,
+    secondaryPhaseRad: Float,
+    primaryHarmonic: Int = 3,
+    secondaryHarmonic: Int = 5,
+    primaryAmplitude: Float = 0.14f,
+    secondaryAmplitude: Float = 0.065f,
+    sampleCount: Int = 36,
+    reducedMotion: Boolean = false
+): List<MkAuraWavePoint> {
+    val count = sampleCount.coerceAtLeast(12)
+    val p1 = if (reducedMotion) 0.45f else primaryPhaseRad
+    val p2 = if (reducedMotion) 1.65f else secondaryPhaseRad
+    val safeRadius = baseRadius.coerceAtLeast(1f)
+    val twoPi = (2.0 * PI).toFloat()
+
+    return List(count) { idx ->
+        val theta = (idx.toFloat() / count.toFloat()) * twoPi
+        val waveMod = 1f +
+            primaryAmplitude * sin(primaryHarmonic * theta + p1) +
+            secondaryAmplitude * cos(secondaryHarmonic * theta - p2)
+        val r = safeRadius * waveMod
+        MkAuraWavePoint(
+            x = centerX + cos(theta) * r,
+            y = centerY + sin(theta) * r
+        )
+    }
+}
+
+private fun buildSmoothClosedWavePath(points: List<MkAuraWavePoint>): Path {
+    val path = Path()
+    if (points.size < 3) return path
+    val n = points.size
+    val firstMidX = (points[n - 1].x + points[0].x) * 0.5f
+    val firstMidY = (points[n - 1].y + points[0].y) * 0.5f
+    path.moveTo(firstMidX, firstMidY)
+    for (i in 0 until n) {
+        val current = points[i]
+        val next = points[(i + 1) % n]
+        val midX = (current.x + next.x) * 0.5f
+        val midY = (current.y + next.y) * 0.5f
+        path.quadraticTo(current.x, current.y, midX, midY)
+    }
+    path.close()
+    return path
+}
+
+private fun DrawScope.drawCrystallineWaveLayer(
+    points: List<MkAuraWavePoint>,
+    fillBrush: Brush,
+    rimBrush: Brush,
+    rimStrokeWidthPx: Float,
+    sheenBrush: Brush? = null
+) {
+    val wavePath = buildSmoothClosedWavePath(points)
+    drawPath(path = wavePath, brush = fillBrush)
+    if (sheenBrush != null) {
+        drawPath(path = wavePath, brush = sheenBrush)
+    }
+    drawPath(
+        path = wavePath,
+        brush = rimBrush,
+        style = Stroke(
+            width = rimStrokeWidthPx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+    )
+}
+
+/**
+ * High-Definition "Aura do MK Inteligente":
+ * Crisp crystalline fluid light waves rendered via smooth polar-harmonic Bezier ribbons
+ * with luminous translucent fills and razor-sharp specular highlight edges — zero blur muddiness,
+ * zero stars, and zero rigid circular border.
  */
 @Composable
 fun MkFluidAuraOrb(
@@ -144,75 +226,61 @@ fun MkFluidAuraOrb(
     val reducedMotion = rememberReducedMotionEnabled()
     val animate = active && !reducedMotion
 
-    val orbitAngleState: State<Float>
-    val counterOrbitState: State<Float>
+    val primaryPhaseState: State<Float>
+    val secondaryPhaseState: State<Float>
     val breatheScaleState: State<Float>
-    val sweepRotationState: State<Float>
-    val pulseWaveState: State<Float>
+    val shimmerPhaseState: State<Float>
 
     if (animate) {
-        val transition = rememberInfiniteTransition(label = "mk_fluid_aura_orb")
-        orbitAngleState = transition.animateFloat(
+        val transition = rememberInfiniteTransition(label = "mk_hd_crystalline_aura")
+        primaryPhaseState = transition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5_200, easing = LinearEasing),
+                animation = tween(durationMillis = if (showPulseWaves) 3_800 else 5_400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "mk_orb_orbit"
+            label = "mk_aura_wave_primary"
         )
-        counterOrbitState = transition.animateFloat(
+        secondaryPhaseState = transition.animateFloat(
             initialValue = (2.0 * PI).toFloat(),
             targetValue = 0f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 7_400, easing = LinearEasing),
+                animation = tween(durationMillis = if (showPulseWaves) 5_200 else 7_200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "mk_orb_counter_orbit"
+            label = "mk_aura_wave_secondary"
         )
         breatheScaleState = transition.animateFloat(
-            initialValue = 0.90f,
-            targetValue = 1.12f,
+            initialValue = 0.94f,
+            targetValue = 1.06f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2_400, easing = EaseInOutSine),
+                animation = tween(durationMillis = 2_300, easing = EaseInOutSine),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "mk_orb_breathe"
+            label = "mk_aura_breathe"
         )
-        sweepRotationState = transition.animateFloat(
+        shimmerPhaseState = transition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2_600, easing = LinearEasing),
+                animation = tween(durationMillis = 3_200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "mk_orb_sweep"
-        )
-        pulseWaveState = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_900, easing = EaseInOutSine),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "mk_orb_pulse_wave"
+            label = "mk_aura_shimmer"
         )
     } else {
-        orbitAngleState = remember { mutableFloatStateOf(0.55f) }
-        counterOrbitState = remember { mutableFloatStateOf(2.25f) }
+        primaryPhaseState = remember { mutableFloatStateOf(0.45f) }
+        secondaryPhaseState = remember { mutableFloatStateOf(1.65f) }
         breatheScaleState = remember { mutableFloatStateOf(1.0f) }
-        sweepRotationState = remember { mutableFloatStateOf(24f) }
-        pulseWaveState = remember { mutableFloatStateOf(0f) }
+        shimmerPhaseState = remember { mutableFloatStateOf(0.95f) }
     }
 
-    val coreSurfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
-    val trackRingColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-    val iconTint = if (active) MkAuraPalette.Sapphire else accentColor.copy(alpha = 0.85f)
-    val intensity = if (active) 1.0f else 0.58f
+    val intensity = if (active) 1.0f else 0.72f
+    val dynamicAmpScale = if (showPulseWaves && active) 1.12f else 0.88f
 
-    val blurRadius = (size * 0.22f).coerceIn(4.dp, 20.dp)
-    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    val accessibilityModifier = if (!contentDescription.isNullOrBlank()) {
+        Modifier.semantics { semanticsContentDescription = contentDescription }
     } else {
         Modifier
     }
@@ -220,149 +288,157 @@ fun MkFluidAuraOrb(
     Box(
         modifier = modifier
             .size(size)
+            .then(accessibilityModifier)
             .testTag("mk_fluid_aura_orb"),
         contentAlignment = Alignment.Center
     ) {
-        // Layer 1: Fluid multi-lobe aura with real GPU Blur (reads state only in draw phase)
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(blurModifier)
-        ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val minDim = minOf(w, h).coerceAtLeast(1f)
             val breathe = breatheScaleState.value
-            val baseRadius = this.size.minDimension * 0.31f * breathe
-            val points = computeMkAuraLobePoints(
-                orbitAngleRad = orbitAngleState.value,
-                counterOrbitRad = counterOrbitState.value,
-                width = this.size.width,
-                height = this.size.height,
-                orbitRadiusFraction = 0.17f,
-                reducedMotion = !animate
-            )
-            val lobeColors = listOf(
-                MkAuraPalette.Sapphire,
-                MkAuraPalette.Cyan,
-                MkAuraPalette.Violet,
-                accentColor,
-                MkAuraPalette.Emerald
-            )
+            val p1 = primaryPhaseState.value
+            val p2 = secondaryPhaseState.value
+            val shimmer = shimmerPhaseState.value
 
-            points.forEachIndexed { idx, pt ->
-                val center = Offset(pt.x, pt.y)
-                val radius = baseRadius * pt.radiusScale
-                val color = lobeColors[idx]
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            color.copy(alpha = (pt.alpha * intensity).coerceIn(0f, 1f)),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
-        }
-
-        // Layer 2: Frosted glass sphere + rotating liquid sheen + expanding pulse wave + sweep ring
-        Canvas(modifier = Modifier.size(size * 0.72f)) {
-            val orbitAngle = orbitAngleState.value
-            val strokePx = (this.size.minDimension * 0.085f).coerceIn(1.8.dp.toPx(), 4.dp.toPx())
-            val inset = strokePx / 2f
-            val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
-
-            // Expanding translucent pulse wave when active
-            if (showPulseWaves && animate) {
-                val wave = pulseWaveState.value
-                if (wave in 0.02f..0.98f) {
-                    val maxExpand = this.size.minDimension * 0.34f
-                    val waveRadius = (this.size.minDimension * 0.46f) + wave * maxExpand
-                    drawCircle(
-                        color = MkAuraPalette.Cyan.copy(alpha = (1f - wave) * 0.34f),
-                        radius = waveRadius,
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-                }
-            }
-
-            // Frosted inner glass core
-            val coreRadius = (this.size.minDimension / 2f) - strokePx
-            drawCircle(
-                color = coreSurfaceColor,
-                radius = coreRadius.coerceAtLeast(1f)
-            )
-
-            // Specular liquid sheen rotating inside the core
-            val shimmerCenter = Offset(
-                x = this.size.width * (0.5f + 0.18f * cos(orbitAngle)),
-                y = this.size.height * (0.5f + 0.18f * sin(orbitAngle))
-            )
+            // Crisp delicate ambient sheen (tight falloff, zero muddy fog)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        MkAuraPalette.Cyan.copy(alpha = 0.32f * intensity),
-                        MkAuraPalette.Violet.copy(alpha = 0.18f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.22f * intensity),
+                        MkAuraPalette.Sapphire.copy(alpha = 0.10f * intensity),
                         Color.Transparent
                     ),
-                    center = shimmerCenter,
-                    radius = this.size.minDimension * 0.48f
+                    center = Offset(cx, cy),
+                    radius = minDim * 0.50f * breathe
                 ),
-                radius = coreRadius.coerceAtLeast(1f)
+                radius = minDim * 0.50f * breathe,
+                center = Offset(cx, cy)
             )
 
-            // Subtle ring track
-            drawArc(
-                color = trackRingColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
+            val outerStrokePx = (minDim * 0.032f).coerceIn(1.1.dp.toPx(), 2.2.dp.toPx())
+            val innerStrokePx = (minDim * 0.026f).coerceIn(0.95.dp.toPx(), 1.8.dp.toPx())
 
-            // Rotating chromatic sweep ring
-            rotate(degrees = sweepRotationState.value) {
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            MkAuraPalette.Cyan,
-                            MkAuraPalette.Sapphire,
-                            MkAuraPalette.Violet,
-                            MkAuraPalette.Emerald,
-                            accentColor,
-                            MkAuraPalette.Cyan
-                        )
+            // Layer 1: Outer Sapphire-Violet fluid wave ribbon
+            val wave1 = computeMkAuraWavePoints(
+                centerX = cx,
+                centerY = cy,
+                baseRadius = minDim * 0.37f * breathe,
+                primaryPhaseRad = p1,
+                secondaryPhaseRad = p2,
+                primaryHarmonic = 3,
+                secondaryHarmonic = 5,
+                primaryAmplitude = 0.135f * dynamicAmpScale,
+                secondaryAmplitude = 0.055f * dynamicAmpScale,
+                sampleCount = 40,
+                reducedMotion = !animate
+            )
+            drawCrystallineWaveLayer(
+                points = wave1,
+                fillBrush = Brush.linearGradient(
+                    colors = listOf(
+                        MkAuraPalette.Sapphire.copy(alpha = 0.30f * intensity),
+                        MkAuraPalette.Violet.copy(alpha = 0.26f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.20f * intensity)
                     ),
-                    startAngle = 0f,
-                    sweepAngle = if (active) 315f else 360f,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                )
-            }
-        }
+                    start = Offset(cx + cos(p1) * minDim * 0.42f, cy + sin(p1) * minDim * 0.42f),
+                    end = Offset(cx - cos(p1) * minDim * 0.42f, cy - sin(p1) * minDim * 0.42f)
+                ),
+                rimBrush = Brush.sweepGradient(
+                    colors = listOf(
+                        MkAuraPalette.Cyan.copy(alpha = 0.92f * intensity),
+                        MkAuraPalette.Sapphire.copy(alpha = 0.72f * intensity),
+                        MkAuraPalette.Violet.copy(alpha = 0.88f * intensity),
+                        MkAuraPalette.CrystalWhite.copy(alpha = 0.95f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.92f * intensity)
+                    ),
+                    center = Offset(cx, cy)
+                ),
+                rimStrokeWidthPx = outerStrokePx
+            )
 
-        // Layer 3: Sparkle emblem breathing subtly with the aura
-        Icon(
-            imageVector = Icons.Filled.AutoAwesome,
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier
-                .size((size * 0.36f).coerceAtLeast(11.dp))
-                .graphicsLayer {
-                    val s = if (animate) {
-                        0.92f + (breatheScaleState.value - 0.90f) * 0.55f
-                    } else {
-                        1f
-                    }
-                    scaleX = s
-                    scaleY = s
-                }
-        )
+            // Layer 2: Counter-rotating Cyan-Emerald crystalline wave ribbon
+            val wave2 = computeMkAuraWavePoints(
+                centerX = cx,
+                centerY = cy,
+                baseRadius = minDim * 0.32f * (2.0f - breathe),
+                primaryPhaseRad = p2 + 1.15f,
+                secondaryPhaseRad = p1 + 0.75f,
+                primaryHarmonic = 4,
+                secondaryHarmonic = 3,
+                primaryAmplitude = 0.125f * dynamicAmpScale,
+                secondaryAmplitude = 0.06f * dynamicAmpScale,
+                sampleCount = 40,
+                reducedMotion = !animate
+            )
+            drawCrystallineWaveLayer(
+                points = wave2,
+                fillBrush = Brush.linearGradient(
+                    colors = listOf(
+                        MkAuraPalette.Cyan.copy(alpha = 0.36f * intensity),
+                        MkAuraPalette.Emerald.copy(alpha = 0.24f * intensity),
+                        accentColor.copy(alpha = 0.30f * intensity)
+                    ),
+                    start = Offset(cx + cos(p2) * minDim * 0.36f, cy - sin(p2) * minDim * 0.36f),
+                    end = Offset(cx - cos(p2) * minDim * 0.36f, cy + sin(p2) * minDim * 0.36f)
+                ),
+                rimBrush = Brush.linearGradient(
+                    colors = listOf(
+                        MkAuraPalette.CrystalWhite.copy(alpha = 0.92f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.85f * intensity),
+                        MkAuraPalette.Emerald.copy(alpha = 0.75f * intensity),
+                        MkAuraPalette.Sapphire.copy(alpha = 0.80f * intensity)
+                    ),
+                    start = Offset(cx + cos(shimmer) * minDim * 0.35f, cy + sin(shimmer) * minDim * 0.35f),
+                    end = Offset(cx - cos(shimmer) * minDim * 0.35f, cy - sin(shimmer) * minDim * 0.35f)
+                ),
+                rimStrokeWidthPx = innerStrokePx
+            )
+
+            // Layer 3: Inner prismatic crystal core wave with crisp specular crest
+            val wave3 = computeMkAuraWavePoints(
+                centerX = cx + cos(shimmer) * minDim * 0.03f,
+                centerY = cy + sin(shimmer) * minDim * 0.03f,
+                baseRadius = minDim * 0.22f * breathe,
+                primaryPhaseRad = p1 * 1.35f + 2.1f,
+                secondaryPhaseRad = p2 + 2.4f,
+                primaryHarmonic = 3,
+                secondaryHarmonic = 4,
+                primaryAmplitude = 0.15f * dynamicAmpScale,
+                secondaryAmplitude = 0.06f * dynamicAmpScale,
+                sampleCount = 32,
+                reducedMotion = !animate
+            )
+            val specularOrigin = Offset(
+                x = cx + cos(shimmer) * minDim * 0.11f,
+                y = cy + sin(shimmer) * minDim * 0.11f
+            )
+            drawCrystallineWaveLayer(
+                points = wave3,
+                fillBrush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.88f * intensity),
+                        MkAuraPalette.CrystalWhite.copy(alpha = 0.68f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.42f * intensity),
+                        MkAuraPalette.Violet.copy(alpha = 0.22f * intensity)
+                    ),
+                    center = specularOrigin,
+                    radius = minDim * 0.26f
+                ),
+                rimBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.96f * intensity),
+                        MkAuraPalette.Cyan.copy(alpha = 0.78f * intensity),
+                        MkAuraPalette.Violet.copy(alpha = 0.65f * intensity)
+                    ),
+                    start = Offset(cx - minDim * 0.22f, cy - minDim * 0.22f),
+                    end = Offset(cx + minDim * 0.22f, cy + minDim * 0.22f)
+                ),
+                rimStrokeWidthPx = (innerStrokePx * 0.85f).coerceAtLeast(0.85.dp.toPx())
+            )
+        }
     }
 }
 

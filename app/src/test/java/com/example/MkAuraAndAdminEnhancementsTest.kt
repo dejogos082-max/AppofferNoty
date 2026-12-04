@@ -7,15 +7,23 @@ import com.example.data.model.ValidCategoryIconKeys
 import com.example.ui.components.CategoryIconGroup
 import com.example.ui.components.CategoryIconOptions
 import com.example.ui.components.computeMkAuraLobePoints
+import com.example.ui.components.computeMkAuraWavePoints
 import com.example.ui.components.filterCategoryIconOptions
+import com.example.domain.intelligence.MkLocalToolType
 import com.example.ui.screens.AdminCampaignTemplates
+import com.example.ui.screens.MkAuraDockStage
 import com.example.ui.screens.estimateCampaignReach
 import com.example.ui.screens.filterAdminCampaigns
+import com.example.ui.screens.formatMkBubbleStatusLabel
 import com.example.ui.screens.formatMkMessageClockTime
+import com.example.ui.screens.formatMkToolChipTitle
+import com.example.ui.screens.resolveMkAuraDockStage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
 
 class MkAuraAndAdminEnhancementsTest {
 
@@ -55,6 +63,72 @@ class MkAuraAndAdminEnhancementsTest {
             reducedMotion = true
         )
         assertEquals(reducedA, reducedB)
+    }
+
+    @Test
+    fun `high definition crystalline wave aura generates organic non-circular contours and respects reduced motion`() {
+        val waveA = computeMkAuraWavePoints(
+            centerX = 100f,
+            centerY = 100f,
+            baseRadius = 40f,
+            primaryPhaseRad = 0f,
+            secondaryPhaseRad = 0.8f,
+            sampleCount = 36,
+            reducedMotion = false
+        )
+        val waveB = computeMkAuraWavePoints(
+            centerX = 100f,
+            centerY = 100f,
+            baseRadius = 40f,
+            primaryPhaseRad = 1.4f,
+            secondaryPhaseRad = 2.1f,
+            sampleCount = 36,
+            reducedMotion = false
+        )
+
+        assertEquals(36, waveA.size)
+        val radii = waveA.map { hypot((it.x - 100f).toDouble(), (it.y - 100f).toDouble()) }
+        val spread = (radii.maxOrNull() ?: 0.0) - (radii.minOrNull() ?: 0.0)
+        assertTrue("Expected organic wave modulation rather than a rigid circle", spread > 6.0)
+        assertNotEquals(waveA[0].x, waveB[0].x, 0.05f)
+
+        val reducedA = computeMkAuraWavePoints(
+            centerX = 100f,
+            centerY = 100f,
+            baseRadius = 40f,
+            primaryPhaseRad = 0.2f,
+            secondaryPhaseRad = 1.1f,
+            reducedMotion = true
+        )
+        val reducedB = computeMkAuraWavePoints(
+            centerX = 100f,
+            centerY = 100f,
+            baseRadius = 40f,
+            primaryPhaseRad = 2.9f,
+            secondaryPhaseRad = 3.7f,
+            reducedMotion = true
+        )
+        assertEquals(reducedA, reducedB)
+    }
+
+    @Test
+    fun `aura dock stage choreographs hero to header to thinking to active message and back to header`() {
+        assertEquals(
+            MkAuraDockStage.HERO,
+            resolveMkAuraDockStage(isHeroMode = true, isAnalyzing = false, hasActiveStreamingText = false)
+        )
+        assertEquals(
+            MkAuraDockStage.HEADER,
+            resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = false, hasActiveStreamingText = false)
+        )
+        assertEquals(
+            MkAuraDockStage.THINKING,
+            resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = true, hasActiveStreamingText = false)
+        )
+        assertEquals(
+            MkAuraDockStage.ACTIVE_MESSAGE,
+            resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = true, hasActiveStreamingText = true)
+        )
     }
 
     @Test
@@ -129,5 +203,41 @@ class MkAuraAndAdminEnhancementsTest {
         assertEquals("", formatMkMessageClockTime(-50L))
         val formatted = formatMkMessageClockTime(1_733_280_000_000L)
         assertTrue(formatted.matches(Regex("\\d{2}:\\d{2}")))
+    }
+
+    @Test
+    fun `bubble status label displays only message time without technical model or provider details`() {
+        val workersLabel = formatMkBubbleStatusLabel(
+            modelBackendUsed = "Granite 4.0 Micro (Cloudflare Workers AI)",
+            tokensPerSecond = 0.0,
+            formattedTime = "07:16"
+        )
+        assertEquals("07:16", workersLabel)
+        assertFalse(workersLabel.contains("Workers", ignoreCase = true))
+        assertFalse(workersLabel.contains("Granite", ignoreCase = true))
+
+        val tokPerSecLabel = formatMkBubbleStatusLabel(
+            modelBackendUsed = "Granite 4.0 Micro (Cloudflare Workers AI)",
+            tokensPerSecond = 28.4,
+            formattedTime = "07:16"
+        )
+        assertEquals("07:16", tokPerSecLabel)
+        assertFalse(tokPerSecLabel.contains("tok/s", ignoreCase = true))
+
+        val blankTime = formatMkBubbleStatusLabel(
+            modelBackendUsed = "Granite 4.0 Micro",
+            tokensPerSecond = 15.0,
+            formattedTime = ""
+        )
+        assertEquals("", blankTime)
+    }
+
+    @Test
+    fun `tool chip titles are concise and non-blank for every tool`() {
+        MkLocalToolType.entries.forEach { tool ->
+            val label = formatMkToolChipTitle(tool)
+            assertTrue("Expected non-blank label for $tool", label.isNotBlank())
+            assertFalse("Expected human-readable label without underscores for $tool", label.contains("_"))
+        }
     }
 }

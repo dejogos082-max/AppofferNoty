@@ -63,6 +63,7 @@ import com.example.domain.intelligence.MkKnowledgePackStatus
 import com.example.domain.intelligence.MkKnowledgePackTier
 import com.example.domain.intelligence.MkLocalModelRuntimeStatus
 import com.example.domain.intelligence.MkPersonalMemoryItem
+import com.example.ui.components.MkFluidAuraOrb
 import com.example.ui.components.resolveAuthContrastForeground
 import com.example.util.Formatters
 import kotlin.math.roundToInt
@@ -119,20 +120,13 @@ fun MkMemoryViewerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(primaryBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = primaryFg,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    MkFluidAuraOrb(
+                        size = 38.dp,
+                        active = true,
+                        accentColor = primaryBg,
+                        showPulseWaves = false,
+                        contentDescription = "Memória da MK Intelligence"
+                    )
                     Column {
                         Text(
                             text = "Memória da MK Intelligence",
@@ -140,7 +134,7 @@ fun MkMemoryViewerSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${localModelStatus.activeGeminiModelLabel} • $totalMemoryCount registros",
+                            text = "$totalMemoryCount registros salvos",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -216,7 +210,7 @@ fun MkMemoryViewerSheet(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "A MK Intelligence aprende continuamente com as buscas e descobertas para recomendar com ainda mais precisão usando Firebase AI Logic.",
+                                        text = "A MK Intelligence aprende continuamente com as buscas e descobertas para recomendar com ainda mais precisão.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -470,7 +464,7 @@ fun MkMemoryViewerSheet(
                                     }
 
                                     Text(
-                                        text = "Acelera o entendimento de sinônimos, marcas e categorias para alimentar o Gemini via Firebase AI Logic.",
+                                        text = "Acelera o entendimento de sinônimos, marcas e categorias para deixar a MK Intelligence ainda mais precisa.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

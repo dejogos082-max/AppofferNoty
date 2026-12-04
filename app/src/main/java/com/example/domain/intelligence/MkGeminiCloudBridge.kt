@@ -1,69 +1,52 @@
 package com.example.domain.intelligence
 
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
-import java.util.concurrent.ConcurrentHashMap
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
 import kotlin.math.max
 
 /**
- * Selectable connection strategy for Gemini inside MK Intelligence.
- *
- * GitHub sync checkpoint (2026-12-04):
- * AUTO routes to the FrontMK Cloudflare Workers AI endpoint when configured.
- * Firebase AI Logic is only used when explicitly selected or when no Worker URL exists.
+ * Transport mode for MK Intelligence.
+ * Uses exclusively Cloudflare Workers AI (`frontmk-mk-ai`) without requiring user login.
  */
 enum class MkGeminiTransportMode(
     val shortLabel: String,
     val description: String
 ) {
-    AUTO(
-        shortLabel = "Híbrido Auto",
-        description = "Usa Cloudflare Workers AI. Firebase AI Logic só quando selecionado manualmente."
-    ),
-    FIREBASE_AI_LOGIC(
-        shortLabel = "Firebase AI",
-        description = "Usa diretamente Firebase AI Logic (Google AI) sem chave no app."
-    ),
-    FRONTMK_GATEWAY(
-        shortLabel = "Gateway FrontMK",
-        description = "Usa streaming SSE via servidor FrontMK autenticado com sua conta (sem depender de App Check)."
+    CLOUDFLARE_WORKERS_AI(
+        shortLabel = "Workers AI",
+        description = "Usa exclusivamente Cloudflare Workers AI sem necessidade de login."
     );
 
-    fun nextMode(): MkGeminiTransportMode {
-        val list = entries
-        return list[(ordinal + 1) % list.size]
-    }
+    fun nextMode(): MkGeminiTransportMode = CLOUDFLARE_WORKERS_AI
 }
 
 enum class MkGeminiBackendChannel(val displaySuffix: String) {
-    FIREBASE_DEVELOPER_API("Firebase AI"),
     FRONTMK_WORKER_GATEWAY("Cloudflare Workers AI")
 }
 
@@ -73,7 +56,7 @@ sealed interface MkGeminiTurnResult {
         val approxTokens: Int,
         val firstTokenLatencyMs: Long,
         val activeModelDisplayLabel: String,
-        val activeChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
+        val activeChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
     ) : MkGeminiTurnResult
 
     data class Failure(
@@ -82,68 +65,84 @@ sealed interface MkGeminiTurnResult {
     ) : MkGeminiTurnResult
 }
 
-data class GeminiModelCandidate(
-    val modelName: String,
-    val displayLabel: String
-)
-
-private data class FirebaseModelKey(
-    val channel: MkGeminiBackendChannel,
-    val candidate: GeminiModelCandidate
+data class MkWorkerHealthStatus(
+    val ok: Boolean,
+    val service: String,
+    val model: String,
+    val workersAiConfigured: Boolean,
+    val httpCode: Int,
+    val errorMessage: String? = null
 )
 
 /**
- * Resilient Hybrid Gemini Cloud Bridge for MK Intelligence.
+ * Cloudflare Workers AI Cloud Bridge for MK Intelligence.
  *
- * Security guarantee: zero API keys exist in the APK.
+ * Security guarantee: zero private API keys or Worker secrets exist in the APK.
  *
- * Execution tiers:
- * 1. Firebase AI Logic — Developer API backend (`GenerativeBackend.googleAI()`)
- * 2. Firebase AI Logic — Vertex AI backend (`GenerativeBackend.vertexAI()`)
- * 3. FrontMK Secure Worker SSE Gateway (`POST <workerBaseUrl>/ai/chat`, authenticated via
- *    Firebase Auth ID token, where the upstream key lives strictly in server-side Worker Secrets).
+ * Exclusive backend:
+ * - Dedicated FrontMK Cloudflare Workers AI endpoint (`POST <workerBaseUrl>/ai/mk-chat`),
+ *   public read-only access without requiring login, running `@cf/ibm-granite/granite-4.0-h-micro`
+ *   with server-side read-only MCP catalog, price history, and `mk_global_memory` retrieval.
  */
 @Singleton
 class MkGeminiCloudBridge @Inject constructor(
-    private val okHttpClient: OkHttpClient,
-    private val firebaseAuth: FirebaseAuth
+    private val okHttpClient: OkHttpClient
 ) {
-    private val modelCache = ConcurrentHashMap<FirebaseModelKey, GenerativeModel>()
-
     @Volatile
-    private var resolvedWorkingCandidate: GeminiModelCandidate? = null
+    private var lastActiveModelLabel: String = WORKERS_AI_MODEL_LABEL
 
-    @Volatile
-    private var lastActiveChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
+    fun currentActiveModelLabel(): String = lastActiveModelLabel
 
-    fun currentActiveModelLabel(): String =
-        resolvedWorkingCandidate?.displayLabel ?: PRIMARY_MODEL_LABEL
+    fun currentActiveChannel(): MkGeminiBackendChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
 
-    fun currentActiveChannel(): MkGeminiBackendChannel = lastActiveChannel
+    /**
+     * Checks `GET /health` on the dedicated MK Intelligence Cloudflare Worker.
+     */
+    suspend fun checkWorkerHealth(
+        workerBaseUrl: String = MK_AI_WORKER_BASE_URL
+    ): MkWorkerHealthStatus = withContext(Dispatchers.IO) {
+        val baseUrl = workerBaseUrl.trim().trimEnd('/')
+        if (baseUrl.isBlank()) {
+            return@withContext MkWorkerHealthStatus(
+                ok = false,
+                service = "frontmk-mk-ai",
+                model = "",
+                workersAiConfigured = false,
+                httpCode = 0,
+                errorMessage = "URL do Worker não configurada."
+            )
+        }
 
-    private fun getOrCreateFirebaseModel(
-        channel: MkGeminiBackendChannel,
-        candidate: GeminiModelCandidate
-    ): GenerativeModel {
-        val key = FirebaseModelKey(channel, candidate)
-        return modelCache.getOrPut(key) {
-            Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-                modelName = candidate.modelName,
-                generationConfig = generationConfig {
-                    temperature = 0.72f
-                    topP = 0.92f
-                    topK = 40
-                },
-                systemInstruction = content {
-                    text(BUILD_SYSTEM_INSTRUCTION)
+        val request = Request.Builder()
+            .url("$baseUrl/health")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        try {
+            withTimeout(HEALTH_TIMEOUT_MS) {
+                okHttpClient.newCall(request).execute().use { response ->
+                    val bodyText = response.body?.string().orEmpty()
+                    parseHealthResponse(response.code, bodyText)
                 }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            MkWorkerHealthStatus(
+                ok = false,
+                service = "frontmk-mk-ai",
+                model = "",
+                workersAiConfigured = false,
+                httpCode = 0,
+                errorMessage = mapNetworkFailureMessage(e)
             )
         }
     }
 
     /**
-     * Streams a real multi-turn conversational response from Gemini across the selected
-     * [transportMode] fallback chain, with 60-second timeout and cooperative cancellation.
+     * Sends a multi-turn conversational request exclusively to Cloudflare Workers AI
+     * without requiring user login, with 60-second timeout and cooperative cancellation.
      */
     suspend fun streamResponse(
         userMessage: String,
@@ -152,245 +151,80 @@ class MkGeminiCloudBridge @Inject constructor(
         offerCatalogContext: String?,
         isShoppingIntent: Boolean,
         liveContextSummary: String = "",
-        transportMode: MkGeminiTransportMode = MkGeminiTransportMode.AUTO,
+        transportMode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
+        workerBaseUrlOverride: String? = null,
         onPartialText: (String) -> Unit
     ): MkGeminiTurnResult {
         val trimmedHistory = recentHistory
             .filter { it.id != "mk_welcome" && it.text.isNotBlank() && !it.isStreaming }
             .takeLast(8)
 
-        val enrichedPrompt = buildEnrichedPrompt(
+        val gatewayBaseUrl = workerBaseUrlOverride ?: MK_AI_WORKER_BASE_URL
+        val executionPlan = buildTransportExecutionPlan(
+            mode = transportMode,
+            hasGatewayUrl = gatewayBaseUrl.isNotBlank()
+        )
+        if (executionPlan.isEmpty()) {
+            return MkGeminiTurnResult.Failure(
+                userFacingMessage = "O endereço do Cloudflare Workers AI não está configurado.",
+                technicalCause = "Missing Worker base URL for Cloudflare Workers AI"
+            )
+        }
+
+        val workerPrompt = buildWorkerPrompt(
             userMessage = userMessage,
             memoryContext = memoryContext,
-            offerCatalogContext = offerCatalogContext,
-            isShoppingIntent = isShoppingIntent,
             liveContextSummary = liveContextSummary
         )
 
-        val gatewayBaseUrl = MK_AI_WORKER_BASE_URL
-        val executionPlan = buildTransportExecutionPlan(
-            mode = transportMode,
-            hasGatewayUrl = !gatewayBaseUrl.isNullOrBlank()
-        )
-
-        var lastFailure: MkGeminiTurnResult.Failure? = null
-
-        for (channel in executionPlan) {
-            val attemptResult = when (channel) {
-                MkGeminiBackendChannel.FIREBASE_DEVELOPER_API -> streamViaFirebaseChannel(
-                    channel = channel,
-                    enrichedPrompt = enrichedPrompt,
-                    trimmedHistory = trimmedHistory,
-                    onPartialText = onPartialText
-                )
-
-                MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY -> streamViaFrontMkGateway(
-                    workerBaseUrl = gatewayBaseUrl,
-                    userQuery = userMessage,
-                    enrichedPrompt = enrichedPrompt,
-                    trimmedHistory = trimmedHistory,
-                    onPartialText = onPartialText
-                )
-            }
-
-            when (attemptResult) {
-                is MkGeminiTurnResult.Success -> {
-                    lastActiveChannel = attemptResult.activeChannel
-                    return attemptResult
-                }
-
-                is MkGeminiTurnResult.Failure -> {
-                    lastFailure = attemptResult
-                    Log.w(
-                        TAG,
-                        "Gemini channel ${channel.name} failed (${attemptResult.technicalCause}); advancing fallback plan if available."
-                    )
-                }
-            }
-        }
-
-        return lastFailure ?: MkGeminiTurnResult.Failure(
-            userFacingMessage = "Não consegui conectar ao Gemini por nenhum canal disponível agora. Verifique sua conexão e tente novamente.",
-            technicalCause = "No Gemini transport channel succeeded for mode=${transportMode.name}"
-        )
-    }
-
-    private suspend fun streamViaFirebaseChannel(
-        channel: MkGeminiBackendChannel,
-        enrichedPrompt: String,
-        trimmedHistory: List<MkChatMessage>,
-        onPartialText: (String) -> Unit
-    ): MkGeminiTurnResult {
-        val historyContents = buildList<Content> {
-            trimmedHistory.forEach { msg ->
-                val role = if (msg.isUser) "user" else "model"
-                add(
-                    content(role) {
-                        text(MkRichResponseFormatter.toCleanPlainText(msg.text).take(600))
-                    }
-                )
-            }
-        }
-
-        val candidatesToTry = buildOrderedCandidateList(resolvedWorkingCandidate)
-        var last404Error: Exception? = null
-
-        for (candidate in candidatesToTry) {
-            val startMs = System.currentTimeMillis()
-            var firstTokenLatencyMs = 0L
-            val accumulated = StringBuilder()
-
-            try {
-                val model = getOrCreateFirebaseModel(channel, candidate)
-                val chat = model.startChat(history = historyContents)
-
-                withTimeout(TIMEOUT_MS) {
-                    chat.sendMessageStream(enrichedPrompt).collect { chunk ->
-                        val chunkText = chunk.text.orEmpty()
-                        if (chunkText.isNotEmpty()) {
-                            if (firstTokenLatencyMs == 0L) {
-                                firstTokenLatencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                            }
-                            accumulated.append(chunkText)
-                            onPartialText(
-                                MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString())
-                            )
-                        }
-                    }
-                }
-
-                val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString()).trim()
-                if (finalClean.isNotBlank()) {
-                    resolvedWorkingCandidate = candidate
-                    val approxTokens = max(1, finalClean.split(Regex("\\s+")).size)
-                    return MkGeminiTurnResult.Success(
-                        fullText = finalClean,
-                        approxTokens = approxTokens,
-                        firstTokenLatencyMs = firstTokenLatencyMs.coerceAtLeast(1L),
-                        activeModelDisplayLabel = candidate.displayLabel,
-                        activeChannel = channel
-                    )
-                }
-
-                return MkGeminiTurnResult.Failure(
-                    userFacingMessage = "O Gemini retornou uma resposta vazia. Tente reformular sua pergunta.",
-                    technicalCause = "Empty response text from ${candidate.modelName} (${channel.name})"
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Gemini streaming timed out after ${TIMEOUT_MS}ms on ${candidate.modelName}", e)
-                return MkGeminiTurnResult.Failure(
-                    userFacingMessage = "A resposta do Gemini demorou mais de 60 segundos. Verifique sua conexão e tente novamente.",
-                    technicalCause = "TimeoutCancellationException (${candidate.modelName})"
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (accumulated.isEmpty() && isModelNotFound404(e)) {
-                    Log.w(TAG, "HTTP 404 for ${candidate.modelName} on ${channel.name}; trying next model.", e)
-                    if (resolvedWorkingCandidate == candidate) {
-                        resolvedWorkingCandidate = null
-                    }
-                    last404Error = e
-                    continue
-                }
-
-                Log.e(TAG, "Firebase AI Logic (${channel.name}) failed on ${candidate.modelName}", e)
-                val userMsg = if (isAppCheckTokenError(e)) {
-                    buildString {
-                        appendLine("O Firebase App Check recusou o token de segurança deste aparelho.")
-                        appendLine("• Híbrido Auto usa Cloudflare Workers AI e não deve depender do Firebase App Check.")
-                        append("• Firebase AI Logic é uma opção separada; selecione-a manualmente apenas se quiser validar o App Check deste aparelho.")
-                    }
-                } else {
-                    "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(120) ?: "erro de conexão"})."
-                }
-                return MkGeminiTurnResult.Failure(
-                    userFacingMessage = userMsg,
-                    technicalCause = "${e.javaClass.simpleName} (${channel.name}/${candidate.modelName}): ${e.localizedMessage.orEmpty()}"
-                )
-            }
-        }
-
-        return MkGeminiTurnResult.Failure(
-            userFacingMessage = "Nenhum modelo Gemini respondeu no endpoint ${channel.displaySuffix} (HTTP 404).",
-            technicalCause = "All Gemini fallback models returned 404 on ${channel.name}: ${last404Error?.localizedMessage.orEmpty()}"
+        return streamViaFrontMkGateway(
+            workerBaseUrl = gatewayBaseUrl,
+            userQuery = userMessage,
+            workerPrompt = workerPrompt,
+            trimmedHistory = trimmedHistory,
+            onPartialText = onPartialText
         )
     }
 
     private suspend fun streamViaFrontMkGateway(
         workerBaseUrl: String?,
         userQuery: String,
-        enrichedPrompt: String,
+        workerPrompt: String,
         trimmedHistory: List<MkChatMessage>,
         onPartialText: (String) -> Unit
     ): MkGeminiTurnResult = withContext(Dispatchers.IO) {
-        val baseUrl = workerBaseUrl?.trimEnd('/')
+        val baseUrl = workerBaseUrl?.trim()?.trimEnd('/')
         if (baseUrl.isNullOrBlank()) {
             return@withContext MkGeminiTurnResult.Failure(
-                userFacingMessage = "O endpoint Cloudflare Workers AI ainda não tem URL configurada.",
+                userFacingMessage = "O endereço do Cloudflare Workers AI não está configurado.",
                 technicalCause = "Missing Worker base URL for Cloudflare Workers AI"
             )
         }
 
-        val currentUser = firebaseAuth.currentUser
-        if (currentUser == null) {
-            return@withContext MkGeminiTurnResult.Failure(
-                userFacingMessage = "Entre na sua conta pelo Perfil para usar o Gateway FrontMK (protegido por autenticação).",
-                technicalCause = "Unauthenticated user cannot call FrontMK AI Gateway"
-            )
-        }
-
-        val idToken = runCatching { currentUser.getIdToken(false).await()?.token }.getOrNull()
-        if (idToken.isNullOrBlank()) {
-            return@withContext MkGeminiTurnResult.Failure(
-                userFacingMessage = "Não foi possível renovar sua sessão de autenticação para o Gateway FrontMK.",
-                technicalCause = "Firebase ID token unavailable for FrontMK AI Gateway"
-            )
-        }
+        val payloadJson = buildWorkerRequestPayload(
+            userQuery = userQuery,
+            workerPrompt = workerPrompt,
+            trimmedHistory = trimmedHistory
+        )
 
         val startMs = System.currentTimeMillis()
         var firstTokenLatencyMs = 0L
         val accumulated = StringBuilder()
-        var activeModelName = "cloudflare-workers-ai"
+        var activeModelName = WORKERS_AI_MODEL_ID
 
         try {
-            val payload = JSONObject().apply {
-                put("model", activeModelName)
-                put("systemInstruction", BUILD_SYSTEM_INSTRUCTION)
-                put("prompt", enrichedPrompt)
-                put("query", userQuery.trim().take(1200))
-                val histArr = JSONArray()
-                trimmedHistory.forEach { msg ->
-                    histArr.put(
-                        JSONObject().apply {
-                            put("role", if (msg.isUser) "user" else "model")
-                            put("text", MkRichResponseFormatter.toCleanPlainText(msg.text).take(600))
-                        }
-                    )
-                }
-                put("history", histArr)
-            }
-
             val request = Request.Builder()
                 .url("$baseUrl/ai/mk-chat")
-                .header("Authorization", "Bearer $idToken")
                 .header("Accept", "text/event-stream")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            withTimeout(TIMEOUT_MS) {
+            return@withContext withTimeout(TIMEOUT_MS) {
                 okHttpClient.newCall(request).execute().use { response ->
+                    val statusCode = response.code
                     if (!response.isSuccessful) {
-                        val errBody = response.body?.string().orEmpty().take(200)
-                        val friendly = when (response.code) {
-                            401, 403 -> "Sua sessão expirou no Gateway FrontMK. Faça login novamente no Perfil."
-                            503 -> "O Worker de IA está ativo, mas o binding Workers AI ainda não está configurado."
-                            else -> "Cloudflare Workers AI retornou erro HTTP ${response.code}."
-                        }
-                        return@withTimeout MkGeminiTurnResult.Failure(
-                            userFacingMessage = friendly,
-                            technicalCause = "FrontMK Gateway HTTP ${response.code}: $errBody"
-                        )
+                        val errBody = response.body?.string().orEmpty().take(500)
+                        return@withTimeout mapWorkerHttpError(statusCode, errBody)
                     }
 
                     val headerModel = response.header("X-FrontMK-Model")?.trim()
@@ -401,7 +235,7 @@ class MkGeminiCloudBridge @Inject constructor(
                     val bodyStream = response.body?.byteStream()
                         ?: return@withTimeout MkGeminiTurnResult.Failure(
                             userFacingMessage = "Cloudflare Workers AI não enviou dados de resposta.",
-                            technicalCause = "Empty response stream from FrontMK Gateway"
+                            technicalCause = "Empty response stream from FrontMK Workers AI"
                         )
 
                     BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8)).use { reader ->
@@ -432,65 +266,41 @@ class MkGeminiCloudBridge @Inject constructor(
                     val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString()).trim()
                     if (finalClean.isBlank()) {
                         return@withTimeout MkGeminiTurnResult.Failure(
-                            userFacingMessage = "Cloudflare Workers AI retornou uma resposta vazia.",
-                            technicalCause = "Empty SSE output from FrontMK Gateway"
+                            userFacingMessage = "Cloudflare Workers AI retornou uma resposta vazia. Tente reformular sua pergunta.",
+                            technicalCause = "Empty SSE output from FrontMK Workers AI"
                         )
                     }
 
-                    val matchedCandidate = FALLBACK_CANDIDATES.firstOrNull { it.modelName == activeModelName }
-                        ?: GeminiModelCandidate(activeModelName, activeModelName)
-                    resolvedWorkingCandidate = matchedCandidate
+                    val displayLabel = if (activeModelName == WORKERS_AI_MODEL_ID) {
+                        WORKERS_AI_MODEL_LABEL
+                    } else {
+                        activeModelName
+                    }
+                    lastActiveModelLabel = displayLabel
                     val approxTokens = max(1, finalClean.split(Regex("\\s+")).size)
                     MkGeminiTurnResult.Success(
                         fullText = finalClean,
                         approxTokens = approxTokens,
                         firstTokenLatencyMs = firstTokenLatencyMs.coerceAtLeast(1L),
-                        activeModelDisplayLabel = matchedCandidate.displayLabel,
+                        activeModelDisplayLabel = displayLabel,
                         activeChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
                     )
                 }
             }
         } catch (e: TimeoutCancellationException) {
             MkGeminiTurnResult.Failure(
-                userFacingMessage = "Cloudflare Workers AI demorou mais de 60 segundos para responder.",
-                technicalCause = "TimeoutCancellationException (FrontMK Gateway)"
+                userFacingMessage = "A resposta da MK Intelligence (Cloudflare Workers AI) demorou mais de 60 segundos. Verifique sua conexão e tente novamente.",
+                technicalCause = "TimeoutCancellationException (FrontMK Workers AI)"
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Cloudflare Workers AI streaming failed", e)
+            Log.e(TAG, "Cloudflare Workers AI request failed", e)
             MkGeminiTurnResult.Failure(
-                userFacingMessage = "Falha ao conectar no Gateway FrontMK (${e.localizedMessage?.take(100) ?: "erro de rede"}).",
-                technicalCause = "${e.javaClass.simpleName} (FrontMK Gateway): ${e.localizedMessage.orEmpty()}"
+                userFacingMessage = "Falha ao conectar ao Cloudflare Workers AI: ${mapNetworkFailureMessage(e)}",
+                technicalCause = "${e.javaClass.simpleName} (FrontMK Workers AI): ${e.localizedMessage.orEmpty()}"
             )
         }
-    }
-
-    private fun buildEnrichedPrompt(
-        userMessage: String,
-        memoryContext: String,
-        offerCatalogContext: String?,
-        isShoppingIntent: Boolean,
-        liveContextSummary: String
-    ): String = buildString {
-        if (liveContextSummary.isNotBlank()) {
-            appendLine("[CONTEXTO AO VIVO: DATA/HORA, MAPA DO CATÁLOGO, PENSAMENTO E INTERNET]")
-            appendLine(liveContextSummary.trim())
-            appendLine()
-        }
-        // Persistent MK memory is cloud-only. Workers AI retrieves shared cloud context server-side.
-        if (isShoppingIntent && !offerCatalogContext.isNullOrBlank()) {
-            appendLine("[OFERTAS REAIS VERIFICADAS NO CATÁLOGO DO APP]")
-            appendLine(offerCatalogContext.trim())
-            appendLine("Regra crítica: cite APENAS produtos, preços e descontos presentes na lista acima. Nunca invente valores ou lojas.")
-            appendLine()
-        } else {
-            appendLine("[MODO CONVERSA LIVRE]")
-            appendLine("Responda de forma natural, inteligente, variada e espontânea ao pedido exato do usuário, usando data/hora, internet ou mapa do catálogo apenas quando fizer sentido para a pergunta.")
-            appendLine()
-        }
-        append("Mensagem atual do usuário: ")
-        append(userMessage.trim())
     }
 
     data class ParsedSseDelta(
@@ -499,52 +309,165 @@ class MkGeminiCloudBridge @Inject constructor(
     )
 
     companion object {
-        private const val TAG = "MkGeminiCloudBridge"
-        private const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
-        const val MODEL_NAME = "gemini-3.8-flash"
-        const val PRIMARY_MODEL_LABEL = "Gemini 3.8 Flash"
+        private const val TAG = "MkWorkersAiBridge"
+        const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
+        const val WORKERS_AI_MODEL_ID = "@cf/ibm-granite/granite-4.0-h-micro"
+        const val WORKERS_AI_MODEL_LABEL = "Granite 4.0 Micro"
         private const val TIMEOUT_MS = 60_000L
+        private const val HEALTH_TIMEOUT_MS = 10_000L
+        private const val MAX_WORKER_PROMPT_CHARS = 3500
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-        val FALLBACK_CANDIDATES: List<GeminiModelCandidate> = listOf(
-            GeminiModelCandidate("gemini-3.8-flash", "Gemini 3.8 Flash"),
-            GeminiModelCandidate("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-            GeminiModelCandidate("gemini-3-flash-preview", "Gemini 3 Flash"),
-            GeminiModelCandidate("gemini-2.5-flash", "Gemini 2.5 Flash"),
-            GeminiModelCandidate("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite")
-        )
-
-        fun buildOrderedCandidateList(cachedWorking: GeminiModelCandidate?): List<GeminiModelCandidate> {
-            if (cachedWorking == null) return FALLBACK_CANDIDATES
-            return listOf(cachedWorking) + FALLBACK_CANDIDATES.filter { it != cachedWorking }
-        }
 
         /**
          * Pure transport execution plan builder (unit-testable on JVM).
+         * Exclusively uses Cloudflare Workers AI — no fallback to any other AI provider.
          */
         fun buildTransportExecutionPlan(
-            mode: MkGeminiTransportMode,
+            mode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
             hasGatewayUrl: Boolean
         ): List<MkGeminiBackendChannel> = when (mode) {
-            MkGeminiTransportMode.AUTO -> if (hasGatewayUrl) {
-                // Do not silently fall back to Firebase AI Logic: App Check can reject
-                // the device token and mask the actual Cloudflare gateway failure.
+            MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI -> if (hasGatewayUrl) {
                 listOf(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
             } else {
-                listOf(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
+                emptyList()
             }
-
-            MkGeminiTransportMode.FIREBASE_AI_LOGIC -> listOf(
-                MkGeminiBackendChannel.FIREBASE_DEVELOPER_API
-            )
-
-            MkGeminiTransportMode.FRONTMK_GATEWAY -> listOf(
-                MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
-            )
         }
 
         /**
-         * Parses normalized SSE `data:` JSON frames returned by the FrontMK AI Gateway.
+         * Builds a compact prompt specifically for the Cloudflare Workers AI backend so we do not
+         * duplicate the full catalog dump (which the Worker retrieves live from Firestore via MCP).
+         */
+        fun buildWorkerPrompt(
+            userMessage: String,
+            memoryContext: String = "",
+            liveContextSummary: String = ""
+        ): String {
+            val compactLive = extractCompactWorkerContext(liveContextSummary)
+            return buildString {
+                if (compactLive.isNotBlank()) {
+                    appendLine("[CONTEXTO DO APARELHO]")
+                    appendLine(compactLive)
+                    appendLine()
+                }
+                if (memoryContext.isNotBlank()) {
+                    appendLine("[PREFERÊNCIAS / CONTEXTO DA SESSÃO]")
+                    appendLine(memoryContext.trim().take(700))
+                    appendLine()
+                }
+                append("Mensagem atual do usuário: ")
+                append(userMessage.trim().take(1200))
+            }.trim().take(MAX_WORKER_PROMPT_CHARS)
+        }
+
+        private fun extractCompactWorkerContext(liveContextSummary: String): String {
+            if (liveContextSummary.isBlank()) return ""
+            val keptLines = liveContextSummary
+                .lineSequence()
+                .map { it.trim() }
+                .filter { line ->
+                    line.startsWith("Agora:") ||
+                        line.startsWith("Conexão:") ||
+                        (line.startsWith("•") && line.contains("(") && line.contains(")") && !line.contains("R$"))
+                }
+                .take(6)
+                .toList()
+            return keptLines.joinToString("\n").take(900)
+        }
+
+        fun buildWorkerRequestPayload(
+            userQuery: String,
+            workerPrompt: String,
+            trimmedHistory: List<MkChatMessage>
+        ): String {
+            return buildJsonObject {
+                put("query", userQuery.trim().take(1200))
+                put("prompt", workerPrompt.trim().take(MAX_WORKER_PROMPT_CHARS))
+                put(
+                    "history",
+                    buildJsonArray {
+                        trimmedHistory.takeLast(8).forEach { msg ->
+                            val cleanText = MkRichResponseFormatter.toCleanPlainText(msg.text).trim().take(600)
+                            if (cleanText.isNotEmpty()) {
+                                addJsonObject {
+                                    put("role", if (msg.isUser) "user" else "model")
+                                    put("text", cleanText)
+                                }
+                            }
+                        }
+                    }
+                )
+            }.toString()
+        }
+
+        fun parseWorkerErrorMessage(rawBody: String): String? {
+            if (rawBody.isBlank()) return null
+            return runCatching {
+                val obj = Json.parseToJsonElement(rawBody).jsonObject
+                obj["error"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.take(180)
+            }.getOrNull()
+        }
+
+        fun mapWorkerHttpError(httpCode: Int, rawBody: String): MkGeminiTurnResult.Failure {
+            val serverError = parseWorkerErrorMessage(rawBody)
+            val friendly = when (httpCode) {
+                400 -> serverError ?: "A mensagem enviada não pôde ser processada pelo servidor. Tente reformular."
+                401, 403 -> "O Worker Cloudflare Workers AI ainda está exigindo autorização (HTTP $httpCode). Atualize o deploy do Worker frontmk-mk-ai."
+                413 -> "Sua mensagem ou histórico ficou grande demais para envio. Tente resumir a pergunta."
+                429 -> serverError ?: "Limite temporário de uso atingido na MK Intelligence. Aguarde alguns instantes e tente novamente."
+                502 -> serverError ?: "Cloudflare Workers AI não conseguiu gerar uma resposta válida neste momento. Tente novamente."
+                503 -> serverError ?: "O serviço de IA da MK Intelligence está temporariamente indisponível. Tente novamente em instantes."
+                504 -> serverError ?: "O serviço de IA demorou além do tempo limite para responder. Tente novamente."
+                else -> "Cloudflare Workers AI retornou erro HTTP $httpCode. Tente novamente em instantes."
+            }
+            return MkGeminiTurnResult.Failure(
+                userFacingMessage = friendly,
+                technicalCause = "FrontMK Workers AI HTTP $httpCode: ${serverError ?: rawBody.take(160)}"
+            )
+        }
+
+        fun parseHealthResponse(httpCode: Int, rawBody: String): MkWorkerHealthStatus {
+            if (httpCode !in 200..299) {
+                return MkWorkerHealthStatus(
+                    ok = false,
+                    service = "frontmk-mk-ai",
+                    model = "",
+                    workersAiConfigured = false,
+                    httpCode = httpCode,
+                    errorMessage = parseWorkerErrorMessage(rawBody) ?: "HTTP $httpCode"
+                )
+            }
+            return runCatching {
+                val obj = Json.parseToJsonElement(rawBody).jsonObject
+                MkWorkerHealthStatus(
+                    ok = obj["ok"]?.jsonPrimitive?.booleanOrNull == true,
+                    service = obj["service"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    model = obj["model"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    workersAiConfigured = obj["workersAiConfigured"]?.jsonPrimitive?.booleanOrNull == true,
+                    httpCode = httpCode
+                )
+            }.getOrElse {
+                MkWorkerHealthStatus(
+                    ok = false,
+                    service = "frontmk-mk-ai",
+                    model = "",
+                    workersAiConfigured = false,
+                    httpCode = httpCode,
+                    errorMessage = "Resposta /health inválida"
+                )
+            }
+        }
+
+        fun mapNetworkFailureMessage(error: Throwable): String = when (error) {
+            is UnknownHostException -> "sem conexão com a internet ou DNS indisponível."
+            is SocketTimeoutException -> "tempo limite de rede esgotado. Tente novamente."
+            is ConnectException -> "não foi possível alcançar o servidor agora."
+            is SSLException -> "falha na verificação segura (TLS/HTTPS) da conexão."
+            is IOException -> "instabilidade na conexão de rede."
+            else -> "erro temporário de comunicação. Tente novamente."
+        }
+
+        /**
+         * Parses normalized SSE `data:` JSON frames returned by the FrontMK Workers AI endpoint.
          */
         fun extractTextFromSsePayload(rawJson: String): ParsedSseDelta? {
             if (rawJson.isBlank() || rawJson == "[DONE]") return null
@@ -555,40 +478,5 @@ class MkGeminiCloudBridge @Inject constructor(
                 if (text.isEmpty() && model == null) null else ParsedSseDelta(text, model)
             }.getOrNull()
         }
-
-        fun isModelNotFound404(error: Throwable): Boolean {
-            return generateSequence(error) { it.cause }.any { cause ->
-                val msg = "${cause.javaClass.simpleName} ${cause.message.orEmpty()}".lowercase()
-                msg.contains("404") ||
-                    msg.contains("not_found") ||
-                    msg.contains("not found") ||
-                    msg.contains("is not supported for generatecontent") ||
-                    msg.contains("unknown model") ||
-                    msg.contains("model not found")
-            }
-        }
-
-        fun isAppCheckTokenError(error: Throwable): Boolean {
-            return generateSequence(error) { it.cause }.any { cause ->
-                val msg = "${cause.javaClass.simpleName} ${cause.message.orEmpty()}".lowercase()
-                msg.contains("app check") ||
-                    msg.contains("appcheck") ||
-                    msg.contains("token is invalid") ||
-                    msg.contains("attestation") ||
-                    (msg.contains("403") && msg.contains("token"))
-            }
-        }
-
-        private val BUILD_SYSTEM_INSTRUCTION = """
-            Você é a MK Intelligence, a inteligência artificial do aplicativo FrontMK Offers.
-            Sua personalidade: você é como um irmão mais novo curioso, inteligente, educado, espontâneo, amigável e direto nas explicações.
-            Regras obrigatórias:
-            1. Responda naturalmente a qualquer assunto — saudações como "olá", bate-papo casual, curiosidades, ciência, tecnologia, conselhos, estudos ou compras.
-            2. Quando o usuário NÃO pedir produto, oferta ou preço, converse livremente como um chat inteligente de verdade — nunca transforme um "olá" ou uma pergunta geral em busca de produtos.
-            3. Você escolhe automaticamente as categorias e fontes mais adequadas ao pedido do usuário. Quando houver ofertas verificadas no contexto, analise com sinceridade, destaque os pontos fortes e nunca invente preços, descontos ou estoque.
-            4. Organize respostas informativas de forma limpa e legível: resumo direto no início, tópicos curtos com "• Rótulo: detalhe" quando ajudar, e uma pergunta natural de continuidade no final quando fizer sentido (para um simples "olá", seja leve e natural sem excesso de tópicos).
-            5. Nunca use sequências de asteriscos decorativos (como **** ou ******), crases ou nomes internos de código/ferramentas no texto.
-            6. Nunca finja ter consciência humana ou emoções biológicas reais, e admita com transparência quando não souber algo.
-        """.trimIndent()
     }
 }
