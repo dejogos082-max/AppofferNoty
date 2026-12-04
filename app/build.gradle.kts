@@ -16,10 +16,17 @@ android {
     applicationId = "com.frontmk.appoffer"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
+    versionCode = 5
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Public client-side Ads SDK identifiers (non-secret; testMode is driven by BuildConfig.DEBUG)
+    buildConfigField("String", "FRONTMK_AD_PROJECT_ID", "\"cdea3df7-d716-46ba-a00c-e2c3aed5a0a2\"")
+    buildConfigField("String", "FRONTMK_AD_GAME_ID", "\"6238657\"")
+    buildConfigField("String", "FRONTMK_AD_BANNER_ID", "\"Banner_Android\"")
+    buildConfigField("String", "FRONTMK_AD_INTERSTITIAL_ID", "\"Interstitial_Android\"")
+    buildConfigField("String", "FRONTMK_AD_REWARDED_ID", "\"Rewarded_Android\"")
   }
 
   // Conditionally wire C++ NDK/CMake native build when NDK & CMake are installed in ANDROID_SDK_ROOT
@@ -53,7 +60,11 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      ndk {
+        debugSymbolLevel = "FULL"
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -94,6 +105,7 @@ android {
 // single committed app/google-services.json is present or selected.
 val verifySingleFirebaseConfig by tasks.registering {
   val configFile = layout.projectDirectory.file("google-services.json")
+  val rootDirFile = rootProject.projectDir
   inputs.file(configFile)
 
   doLast {
@@ -131,10 +143,12 @@ val verifySingleFirebaseConfig by tasks.registering {
       "Firebase API key is missing for com.frontmk.appoffer"
     }
 
-    val configs = rootProject.fileTree(rootProject.projectDir) {
-      include("**/google-services.json")
-      exclude("**/build/**", ".git/**", ".gradle/**")
-    }.files
+    val excludedDirs = setOf("build", ".git", ".gradle")
+    val configs = rootDirFile
+      .walkTopDown()
+      .onEnter { dir -> dir.name !in excludedDirs }
+      .filter { it.isFile && it.name == "google-services.json" }
+      .toList()
     require(configs.size == 1 && configs.single().canonicalFile == configFile.asFile.canonicalFile) {
       "Only app/google-services.json may exist as a Firebase config. Found: ${configs.joinToString()}"
     }
@@ -236,6 +250,7 @@ dependencies {
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.frontmk.ads.sdk)
   // implementation(libs.litertlm.android) // Removido: MK Intelligence usa apenas Firebase AI Logic (Gemini)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

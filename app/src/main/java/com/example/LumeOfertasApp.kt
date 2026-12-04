@@ -9,6 +9,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.core.model.AppCheckStatusInfo
+import com.example.data.ads.FrontMkAdNetworkManager
 import com.example.data.remote.LinkPhotoExtractor
 import com.example.data.repository.CloudflareR2MediaRepository
 import com.example.data.repository.OfferCutoutRepository
@@ -70,6 +71,7 @@ class LumeOfertasApp : Application(), Configuration.Provider, ImageLoaderFactory
         OfferCutoutRepository.attachGlobal(offerCutoutRepository)
         notificationHelper.ensureChannels()
         DealsSyncWorker.schedulePeriodic(WorkManager.getInstance(this))
+        FrontMkAdNetworkManager.initialize(this)
     }
 
     companion object {

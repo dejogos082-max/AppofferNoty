@@ -136,8 +136,11 @@ fun VitrineScreen(
     modifier: Modifier = Modifier,
     availableCategories: List<OfferCategory> = DefaultCategorySpecs,
     personalizedOffers: List<AffiliateOffer> = emptyList(),
+    interestOrderedOffers: List<AffiliateOffer> = emptyList(),
+    hasActiveInterestSignals: Boolean = false,
     selectedInterestCategories: Set<String> = emptySet(),
     onToggleInterestCategory: (String) -> Unit = {},
+    onClearInterestCategories: () -> Unit = {},
     productAlertsByOfferId: Map<String, ProductAlert> = emptyMap(),
     inspectedPriceHistory: List<PriceHistoryPoint> = emptyList(),
     inspectedPriceStats: PriceHistoryStats = PriceHistoryStats(),
@@ -181,8 +184,15 @@ fun VitrineScreen(
     }
     // Only materialize paged snapshot when liveOffers is empty (offline cold start) to avoid extra work per page append
     val fallbackPagedSnapshot = if (liveOffers.isEmpty()) pagedOffers.itemSnapshotList.items else emptyList()
-    val lookupPool = remember(fallbackPagedSnapshot, liveOffers, personalizedOffers, pinnedDeepLinkOffer) {
-        (fallbackPagedSnapshot + liveOffers + personalizedOffers + listOfNotNull(pinnedDeepLinkOffer))
+    val effectiveGridOffers = remember(interestOrderedOffers, filteredLiveOffers) {
+        if (interestOrderedOffers.isNotEmpty()) interestOrderedOffers else filteredLiveOffers
+    }
+    val orderedCategories = remember(availableCategories, selectedInterestCategories) {
+        if (selectedInterestCategories.isEmpty()) availableCategories
+        else availableCategories.sortedByDescending { selectedInterestCategories.contains(it.name) }
+    }
+    val lookupPool = remember(fallbackPagedSnapshot, liveOffers, personalizedOffers, interestOrderedOffers, pinnedDeepLinkOffer) {
+        (fallbackPagedSnapshot + liveOffers + personalizedOffers + interestOrderedOffers + listOfNotNull(pinnedDeepLinkOffer))
             .associateBy { it.id }
     }
 
@@ -547,11 +557,43 @@ fun VitrineScreen(
                                             style = MaterialTheme.typography.headlineMedium
                                         )
                                     }
-                                    Text(
-                                        text = if (selectedInterestCategories.isEmpty()) "Personalizado" else "${selectedInterestCategories.size} interesses",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    selectedInterestCategories.size == 1 -> "1 interesse"
+                                                    selectedInterestCategories.size > 1 -> "${selectedInterestCategories.size} interesses"
+                                                    hasActiveInterestSignals -> "Pelo seu perfil"
+                                                    else -> "Personalizado"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        if (selectedInterestCategories.isNotEmpty()) {
+                                            Surface(
+                                                onClick = onClearInterestCategories,
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                modifier = Modifier.testTag("clear_interest_categories_button")
+                                            ) {
+                                                Text(
+                                                    text = "Limpar",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 LazyRow(
@@ -559,7 +601,7 @@ fun VitrineScreen(
                                     modifier = Modifier.testTag("interest_category_chips")
                                 ) {
                                     items(
-                                        items = availableCategories,
+                                        items = orderedCategories,
                                         key = { it.name },
                                         contentType = { "compact_category_card" }
                                     ) { category ->
@@ -697,8 +739,12 @@ fun VitrineScreen(
                         }
                     }
 
-                    // Main Ofertas Grid Header
-                    val totalVisible = maxOf(pagedOffers.itemCount, filteredLiveOffers.size)
+                    // Main Ofertas Grid Header (ordered by user interests when live catalog is active)
+                    val totalVisible = if (effectiveGridOffers.isNotEmpty()) {
+                        effectiveGridOffers.size
+                    } else {
+                        pagedOffers.itemCount
+                    }
                     item(
                         key = "vitrine_feed_header",
                         span = { GridItemSpan(maxLineSpan) },
@@ -709,10 +755,43 @@ fun VitrineScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Ofertas",
-                                style = MaterialTheme.typography.headlineMedium
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Ofertas",
+                                    style = MaterialTheme.typography.headlineMedium
+                                )
+                                if (hasActiveInterestSignals && effectiveGridOffers.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                                        modifier = Modifier.testTag("vitrine_interest_order_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "Por interesse",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
                                 text = "$totalVisible itens",
                                 style = MaterialTheme.typography.labelMedium,
@@ -722,8 +801,8 @@ fun VitrineScreen(
                     }
 
                     val refreshState = pagedOffers.loadState.refresh
-                    val isInitialLoading = (refreshState is LoadState.Loading && pagedOffers.itemCount == 0) ||
-                        (offersState is UiState.Loading && pagedOffers.itemCount == 0 && filteredLiveOffers.isEmpty())
+                    val isInitialLoading = (refreshState is LoadState.Loading && pagedOffers.itemCount == 0 && effectiveGridOffers.isEmpty()) ||
+                        (offersState is UiState.Loading && pagedOffers.itemCount == 0 && effectiveGridOffers.isEmpty())
 
                     when {
                         isInitialLoading -> {
@@ -732,6 +811,26 @@ fun VitrineScreen(
                                 contentType = { "shimmer_widget_placeholder" }
                             ) {
                                 ShimmerOfferWidgetPlaceholder()
+                            }
+                        }
+
+                        effectiveGridOffers.isNotEmpty() -> {
+                            items(
+                                count = effectiveGridOffers.size,
+                                key = { effectiveGridOffers[it].id },
+                                contentType = { "ml_offer_widget_card" }
+                            ) { index ->
+                                val offer = effectiveGridOffers[index]
+                                MercadoLivreOfferWidgetCard(
+                                    offer = offer,
+                                    isFavorite = favoriteIds.contains(offer.id),
+                                    hasAlert = alertOfferIds.contains(offer.id),
+                                    isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                    onSelectDetail = {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                    },
+                                    onToggleFavorite = { onToggleFavorite(offer) }
+                                )
                             }
                         }
 
@@ -792,26 +891,6 @@ fun VitrineScreen(
                                     }
                                 }
                                 else -> Unit
-                            }
-                        }
-
-                        filteredLiveOffers.isNotEmpty() -> {
-                            items(
-                                count = filteredLiveOffers.size,
-                                key = { filteredLiveOffers[it].id },
-                                contentType = { "ml_offer_widget_card" }
-                            ) { index ->
-                                val offer = filteredLiveOffers[index]
-                                MercadoLivreOfferWidgetCard(
-                                    offer = offer,
-                                    isFavorite = favoriteIds.contains(offer.id),
-                                    hasAlert = alertOfferIds.contains(offer.id),
-                                    isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                    onSelectDetail = {
-                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                    },
-                                    onToggleFavorite = { onToggleFavorite(offer) }
-                                )
                             }
                         }
 

@@ -4,7 +4,6 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,8 +14,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,10 +47,12 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +63,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -82,7 +82,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -110,15 +113,17 @@ private class BackdropCoordsHolder {
 }
 
 /**
- * Full-bleed container that overlays a smart, auto-hiding rounded frosted-glass bottom navigation
- * capsule with a continuous spring-sliding active glass indicator pill and expressive icon transitions.
+ * Full-bleed container that overlays a scroll-coupled, elastic 3D frosted-glass bottom navigation
+ * capsule with continuous 1:1 finger tracking, velocity-aware spring settling, center-outward
+ * choreographed icon entrance, and continuous live blur during the full transition.
  *
  * Performance modes:
  * - **Modo Fluido GPU (`realtimeBlurEnabled = false`, default)**: Zero full-screen `GraphicsLayer.record`
- *   and zero off-screen `RenderEffect` blur passes — preserves the exact frosted-glass pill visual
+ *   and zero off-screen `RenderEffect` blur passes — preserves the frosted-glass pill visual
  *   at ~0.1ms GPU cost for locked 60–120 FPS scrolling and animations.
  * - **Blur Total em Tempo Real (`realtimeBlurEnabled = true`)**: Cached `RenderEffect` blur (API 31+)
- *   recorded only while the bar is visible, using draw-phase coordinates with zero recomposition leaks.
+ *   recorded smoothly throughout the entire visible/transition window (`barProgress > 0.01f`),
+ *   using draw-phase coordinates with zero recomposition leaks.
  */
 @Composable
 fun FloatingBlurScaffold(
@@ -131,38 +136,79 @@ fun FloatingBlurScaffold(
     content: @Composable () -> Unit
 ) {
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotionEnabled()
     val supportsRealtimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val useRealtimeBackdrop = realtimeBlurEnabled && supportsRealtimeBlur
     val backdropLayer = if (useRealtimeBackdrop) rememberGraphicsLayer() else null
     val coordsHolder = remember { BackdropCoordsHolder() }
 
-    var isBarVisible by remember { mutableStateOf(true) }
-    var accumulatedScrollY by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(selectedId) {
-        isBarVisible = true
-        accumulatedScrollY = 0f
-    }
+    // Continuous GPU visibility progress: 1f = fully visible, 0f = tucked cleanly off-screen.
+    // Never unmounts FloatingBlurBottomBar so RenderEffect & animators incur zero recreation cost.
+    val barProgress = remember { Animatable(1f) }
+    var upwardAccumulatedPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
 
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val effectiveBarVisible = isBarVisible && !isImeVisible
 
-    val hideThresholdPx = remember(density) { with(density) { 20.dp.toPx() } }
-    val showThresholdPx = remember(density) { with(density) { 12.dp.toPx() } }
-    val extraSlidePx = remember(density) { with(density) { 44.dp.roundToPx() } }
+    val dragTravelPx = remember(density) { with(density) { 104.dp.toPx() } }
+    val slideTravelPx = remember(density) { with(density) { 116.dp.toPx() } }
+    val upwardDeadZonePx = remember(density) { with(density) { 16.dp.toPx() } }
+    val snackbarLiftRangePx = remember(density) { with(density) { 80.dp.toPx() } }
 
-    val smartScrollConnection = remember(hideThresholdPx, showThresholdPx) {
+    fun animateBarTo(target: Float, initialVelocity: Float = 0f) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            if (reducedMotion) {
+                barProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 120)
+                )
+            } else {
+                val spec = if (target > 0.5f) {
+                    LumeMotionTokens.barRiseSpring<Float>()
+                } else {
+                    LumeMotionTokens.barTuckSpring<Float>()
+                }
+                barProgress.animateTo(
+                    targetValue = target,
+                    initialVelocity = initialVelocity,
+                    animationSpec = spec
+                )
+            }
+        }
+    }
+
+    // Reveal elastically on tab switch (when IME is closed)
+    LaunchedEffect(selectedId) {
+        upwardAccumulatedPx = 0f
+        if (!isImeVisible) {
+            animateBarTo(1f)
+        }
+    }
+
+    // Smoothly tuck away when the soft keyboard opens and rise back when dismissed
+    LaunchedEffect(isImeVisible) {
+        upwardAccumulatedPx = 0f
+        animateBarTo(if (isImeVisible) 0f else 1f)
+    }
+
+    val smartScrollConnection = remember(dragTravelPx, upwardDeadZonePx, isImeVisible, reducedMotion) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (available.y > 4f && abs(available.y) >= abs(available.x)) {
-                    if (!isBarVisible) {
-                        isBarVisible = true
+                if (isImeVisible) return Offset.Zero
+
+                // Reached top (available.y > 0) OR bottom (available.y < 0) overscroll boundary:
+                // smoothly reveal the floating bar with an elastic spring.
+                if (abs(available.y) > 4f && abs(available.y) >= abs(available.x)) {
+                    upwardAccumulatedPx = 0f
+                    if (barProgress.targetValue < 0.99f || barProgress.value < 0.95f) {
+                        animateBarTo(1f)
                     }
-                    accumulatedScrollY = 0f
                     return Offset.Zero
                 }
 
@@ -171,37 +217,59 @@ fun FloatingBlurScaffold(
                     return Offset.Zero
                 }
 
-                if ((accumulatedScrollY < 0f && dy > 0f) || (accumulatedScrollY > 0f && dy < 0f)) {
-                    accumulatedScrollY = 0f
-                }
-                accumulatedScrollY += dy
+                val update = FrontMkMotionMath.nextBottomBarProgress(
+                    currentProgress = barProgress.value,
+                    deltaY = dy,
+                    travelDistancePx = dragTravelPx,
+                    upwardAccumulatedPx = upwardAccumulatedPx,
+                    upwardDeadZonePx = upwardDeadZonePx
+                )
+                upwardAccumulatedPx = update.upwardAccumulatedPx
 
-                if (accumulatedScrollY <= -hideThresholdPx && isBarVisible) {
-                    isBarVisible = false
-                    accumulatedScrollY = 0f
-                } else if (accumulatedScrollY >= showThresholdPx && !isBarVisible) {
-                    isBarVisible = true
-                    accumulatedScrollY = 0f
+                if (abs(update.progress - barProgress.value) > 0.0005f) {
+                    settleJob?.cancel()
+                    scope.launch {
+                        barProgress.snapTo(update.progress)
+                    }
                 }
-
                 return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (isImeVisible) return Velocity.Zero
+                val current = barProgress.value
+                // If user flung strongly into top or bottom edge, keep/bring bar visible
+                val hitEdge = abs(available.y) > 120f
+                val target = if (hitEdge) {
+                    1f
+                } else {
+                    FrontMkMotionMath.resolveBottomBarSnapTarget(
+                        currentProgress = current,
+                        flingVelocityY = consumed.y
+                    )
+                }
+                val normalizedVelocity = (consumed.y / dragTravelPx).coerceIn(-4f, 4f)
+                if (abs(current - target) > 0.002f || barProgress.isRunning) {
+                    animateBarTo(target = target, initialVelocity = normalizedVelocity)
+                }
+                upwardAccumulatedPx = 0f
+                return Velocity.Zero
             }
         }
     }
 
-    val snackbarBottomPaddingState = animateDpAsState(
-        targetValue = if (effectiveBarVisible) 96.dp else 16.dp,
-        animationSpec = LumeMotionTokens.defaultSpatial(),
-        label = "floating_snackbar_bottom_padding"
-    )
+    val isBarInteractive by remember(isImeVisible) {
+        derivedStateOf { !isImeVisible && barProgress.value > 0.14f }
+    }
 
+    // Keep live backdrop blur recording smoothly through the entire exit animation (> 0.01f)
     val contentCaptureModifier = if (useRealtimeBackdrop && backdropLayer != null) {
         Modifier
             .onGloballyPositioned { coords ->
                 coordsHolder.rootOffset = coords.positionInRoot()
             }
             .drawWithContent {
-                if (effectiveBarVisible && size.width > 0f && size.height > 0f) {
+                if (barProgress.value > 0.01f && size.width > 0f && size.height > 0f) {
                     backdropLayer.record {
                         this@drawWithContent.drawContent()
                     }
@@ -225,43 +293,52 @@ fun FloatingBlurScaffold(
             content()
         }
 
-        // Snackbar smoothly tracks the floating capsule visibility via GPU translation
+        // Snackbar smoothly tracks the floating capsule 1:1 in real time via GPU translation
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                 .graphicsLayer {
-                    translationY = -(snackbarBottomPaddingState.value - 16.dp).toPx()
+                    val p = barProgress.value.coerceIn(0f, 1.06f)
+                    translationY = -(p * snackbarLiftRangePx)
                 }
                 .widthIn(max = 520.dp)
         ) {
             snackbarHost()
         }
 
-        // Smart floating frosted-glass capsule with synchronized vertical spring, scale & fade
-        AnimatedVisibility(
-            visible = effectiveBarVisible,
-            enter = slideInVertically(
-                animationSpec = LumeMotionTokens.navPillSpring(),
-                initialOffsetY = { fullHeight -> fullHeight + extraSlidePx }
-            ) + scaleIn(
-                initialScale = 0.92f,
-                animationSpec = LumeMotionTokens.navPillSpring()
-            ) + fadeIn(animationSpec = LumeMotionTokens.gentleEffects()),
-            exit = slideOutVertically(
-                animationSpec = LumeMotionTokens.defaultSpatial(),
-                targetOffsetY = { fullHeight -> fullHeight + extraSlidePx }
-            ) + scaleOut(
-                targetScale = 0.92f,
-                animationSpec = LumeMotionTokens.defaultSpatial()
-            ) + fadeOut(animationSpec = LumeMotionTokens.gentleEffects()),
-            modifier = Modifier.align(Alignment.BottomCenter)
+        // Scroll-coupled elastic 3D floating frosted-glass capsule (zero unmount/remount cost)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer {
+                    val p = barProgress.value
+                    val clampedP = p.coerceIn(0f, 1f)
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    translationY = (1f - p) * slideTravelPx
+                    if (reducedMotion) {
+                        scaleX = 1f
+                        scaleY = 1f
+                        rotationX = 0f
+                        alpha = clampedP
+                    } else {
+                        val scale = (0.90f + (0.10f * p)).coerceIn(0.88f, 1.035f)
+                        scaleX = scale
+                        scaleY = scale
+                        rotationX = (1f - clampedP) * 14f
+                        cameraDistance = 14f * density.density
+                        alpha = ((clampedP - 0.05f) / 0.95f).coerceIn(0f, 1f)
+                    }
+                }
         ) {
             FloatingBlurBottomBar(
                 items = items,
                 selectedId = selectedId,
                 onSelect = onSelect,
+                isInteractive = isBarInteractive,
+                barProgressProvider = { barProgress.value },
+                reducedMotion = reducedMotion,
                 useRealtimeBackdrop = useRealtimeBackdrop,
                 backdropLayer = backdropLayer,
                 coordsHolder = coordsHolder,
@@ -283,6 +360,9 @@ private fun FloatingBlurBottomBar(
     items: List<FloatingNavItem>,
     selectedId: String,
     onSelect: (String) -> Unit,
+    isInteractive: Boolean,
+    barProgressProvider: () -> Float,
+    reducedMotion: Boolean,
     useRealtimeBackdrop: Boolean,
     backdropLayer: GraphicsLayer?,
     coordsHolder: BackdropCoordsHolder,
@@ -370,7 +450,7 @@ private fun FloatingBlurBottomBar(
             .border(width = 1.dp, brush = borderBrush, shape = NavPillShape)
             .testTag("floating_blur_bottom_bar")
     ) {
-        // Optional Layer 1: Cached live GPU backdrop blur (only when user enables Blur Total in Settings)
+        // Optional Layer 1: Cached live GPU backdrop blur (preserved 100%)
         if (useRealtimeBackdrop && backdropLayer != null && cachedBlurRenderEffect != null) {
             Box(
                 modifier = Modifier
@@ -399,7 +479,7 @@ private fun FloatingBlurBottomBar(
             )
         }
 
-        // Layer 2: Continuous spring-sliding active indicator capsule (GPU translationX, zero relayout!)
+        // Layer 2: Continuous spring-sliding active indicator capsule (GPU-only, zero relayout)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -435,14 +515,17 @@ private fun FloatingBlurBottomBar(
             Box(
                 modifier = Modifier
                     .graphicsLayer {
+                        val barP = barProgressProvider().coerceIn(0f, 1.05f)
+                        val bloom = if (reducedMotion) 1f else (0.84f + 0.16f * barP).coerceIn(0.82f, 1.04f)
                         val stretchX = FrontMkMotionMath.navPillStretchFactor(
                             travelProgress = pillFlightProgress.value,
                             maxStretch = 0.14f
                         )
                         val squashY = 1f - ((stretchX - 1f) * 0.38f)
                         translationX = animatedIndicatorXState.value.toPx()
-                        scaleX = stretchX
-                        scaleY = squashY
+                        scaleX = stretchX * bloom
+                        scaleY = squashY * bloom
+                        alpha = barP.coerceIn(0f, 1f)
                     }
                     .width(slotWidth)
                     .height(50.dp)
@@ -460,11 +543,16 @@ private fun FloatingBlurBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(slotSpacing),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                items.forEach { item ->
+                items.forEachIndexed { idx, item ->
                     val selected = item.id == selectedId
                     FloatingNavDestinationButton(
                         item = item,
+                        itemIndex = idx,
+                        totalCount = count,
                         selected = selected,
+                        enabled = isInteractive,
+                        barProgressProvider = barProgressProvider,
+                        reducedMotion = reducedMotion,
                         onClick = {
                             if (!selected) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -482,7 +570,12 @@ private fun FloatingBlurBottomBar(
 @Composable
 private fun FloatingNavDestinationButton(
     item: FloatingNavItem,
+    itemIndex: Int,
+    totalCount: Int,
     selected: Boolean,
+    enabled: Boolean,
+    barProgressProvider: () -> Float,
+    reducedMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -525,8 +618,23 @@ private fun FloatingNavDestinationButton(
         modifier = modifier
             .height(50.dp)
             .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    val itemP = FrontMkMotionMath.staggeredNavItemProgress(
+                        barProgress = barProgressProvider(),
+                        itemIndex = itemIndex,
+                        totalCount = totalCount
+                    )
+                    translationY = (1f - itemP) * 10.dp.toPx()
+                    val s = 0.84f + (0.16f * itemP)
+                    scaleX = s
+                    scaleY = s
+                    alpha = itemP
+                }
+            }
             .clip(ActiveIndicatorShape)
             .clickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = primaryColor),
                 onClick = onClick

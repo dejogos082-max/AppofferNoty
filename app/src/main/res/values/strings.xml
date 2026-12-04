@@ -70,4 +70,8 @@
     <string name="notif_channel_orders_desc">Atualizações dos seus pedidos</string>
     <string name="notif_channel_campaigns_name">Promoções</string>
     <string name="notif_channel_campaigns_desc">Ofertas dos seus interesses</string>
+
+    <!-- Ads -->
+    <string name="ad_disclosure_badge">Publicidade</string>
+    <string name="ad_banner_content_description">Anúncio publicitário</string>
 </resources>

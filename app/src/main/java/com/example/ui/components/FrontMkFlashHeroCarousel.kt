@@ -122,6 +122,7 @@ data class FlashSlidePalette(
     val primaryAuraColor: Color,
     val secondaryAuraColor: Color,
     val sheenColor: Color,
+    val prismTintColor: Color = primaryAuraColor,
     val borderColor: Color,
     val titleColor: Color,
     val priceColor: Color,
@@ -195,6 +196,7 @@ object FrontMkFlashThemeHarmonics {
                     primaryAuraColor = primary.copy(alpha = 0.34f),
                     secondaryAuraColor = tertiary.copy(alpha = 0.24f),
                     sheenColor = Color.White.copy(alpha = 0.09f),
+                    prismTintColor = lerp(primary, secondary, 0.45f).copy(alpha = 0.26f),
                     borderColor = primary.copy(alpha = 0.46f),
                     titleColor = onSurface,
                     priceColor = onSurface,
@@ -228,6 +230,7 @@ object FrontMkFlashThemeHarmonics {
                     primaryAuraColor = Color.White.copy(alpha = 0.22f),
                     secondaryAuraColor = tertiaryContainer.copy(alpha = 0.28f),
                     sheenColor = Color.White.copy(alpha = 0.16f),
+                    prismTintColor = lerp(secondaryContainer, Color.White, 0.38f).copy(alpha = 0.28f),
                     borderColor = Color.White.copy(alpha = 0.28f),
                     titleColor = onPrimary,
                     priceColor = onPrimary,
@@ -260,6 +263,7 @@ object FrontMkFlashThemeHarmonics {
                 primaryAuraColor = primary.copy(alpha = if (isDarkTheme) 0.26f else 0.16f),
                 secondaryAuraColor = secondary.copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
                 sheenColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.28f),
+                prismTintColor = lerp(primary, tertiary, 0.5f).copy(alpha = if (isDarkTheme) 0.22f else 0.18f),
                 borderColor = primary.copy(alpha = if (isDarkTheme) 0.38f else 0.28f),
                 titleColor = onSurface,
                 priceColor = onSurface,
@@ -292,6 +296,7 @@ object FrontMkFlashThemeHarmonics {
                     primaryAuraColor = secondary.copy(alpha = 0.30f),
                     secondaryAuraColor = primary.copy(alpha = 0.26f),
                     sheenColor = Color.White.copy(alpha = 0.09f),
+                    prismTintColor = lerp(secondary, tertiary, 0.45f).copy(alpha = 0.26f),
                     borderColor = secondary.copy(alpha = 0.42f),
                     titleColor = onSurface,
                     priceColor = onSurface,
@@ -326,6 +331,7 @@ object FrontMkFlashThemeHarmonics {
                     primaryAuraColor = Color.White.copy(alpha = 0.24f),
                     secondaryAuraColor = primaryContainer.copy(alpha = 0.30f),
                     sheenColor = Color.White.copy(alpha = 0.18f),
+                    prismTintColor = lerp(tertiaryContainer, Color.White, 0.35f).copy(alpha = 0.30f),
                     borderColor = Color.White.copy(alpha = 0.34f),
                     titleColor = onPrimary,
                     priceColor = onPrimary,
@@ -358,6 +364,7 @@ object FrontMkFlashThemeHarmonics {
                 primaryAuraColor = tertiary.copy(alpha = if (isDarkTheme) 0.24f else 0.15f),
                 secondaryAuraColor = primary.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
                 sheenColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.26f),
+                prismTintColor = lerp(tertiary, secondary, 0.5f).copy(alpha = if (isDarkTheme) 0.24f else 0.20f),
                 borderColor = outlineVariant.copy(alpha = if (isDarkTheme) 0.72f else 0.90f),
                 titleColor = onSurface,
                 priceColor = onSurface,
@@ -467,25 +474,25 @@ fun FrontMkFlashHeroCarousel(
             }
         }
 
-        // Shared GPU draw-phase animations (aurora drift + diagonal sheen + pulse breath)
-        val ambientTransition = rememberInfiniteTransition(label = "flash_hero_ambient")
-        val sheenPhaseState = ambientTransition.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "flash_hero_sheen_phase"
-        )
-        val auraAngleState = ambientTransition.animateFloat(
+        // Shared GPU draw-phase animations: two asynchronous slow prismatic refraction cycles + badge breath
+        val ambientTransition = rememberInfiniteTransition(label = "flash_hero_prismatic_ambient")
+        val prismPrimaryPhaseState = ambientTransition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 7600, easing = LinearEasing),
+                animation = tween(durationMillis = 9800, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "flash_hero_aura_angle"
+            label = "flash_hero_prism_primary_phase"
+        )
+        val prismSecondaryPhaseState = ambientTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 13600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "flash_hero_prism_secondary_phase"
         )
         val pulseBreathState = ambientTransition.animateFloat(
             initialValue = 0f,
@@ -512,8 +519,8 @@ fun FrontMkFlashHeroCarousel(
                 page = page,
                 pagerState = pagerState,
                 reducedMotion = reducedMotion,
-                sheenPhaseProvider = { if (reducedMotion) -1f else sheenPhaseState.value },
-                auraAngleProvider = { if (reducedMotion) 0f else auraAngleState.value },
+                primaryPhaseProvider = { if (reducedMotion) 0f else prismPrimaryPhaseState.value },
+                secondaryPhaseProvider = { if (reducedMotion) 0f else prismSecondaryPhaseState.value },
                 pulseBreathProvider = { if (reducedMotion) 0.5f else pulseBreathState.value },
                 onOpenOffer = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -641,8 +648,8 @@ private fun FrontMkFlashHeroSlide(
     page: Int,
     pagerState: PagerState,
     reducedMotion: Boolean,
-    sheenPhaseProvider: () -> Float,
-    auraAngleProvider: () -> Float,
+    primaryPhaseProvider: () -> Float,
+    secondaryPhaseProvider: () -> Float,
     pulseBreathProvider: () -> Float,
     onOpenOffer: () -> Unit
 ) {
@@ -693,72 +700,14 @@ private fun FrontMkFlashHeroSlide(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val baseBrush = Brush.linearGradient(
-                        colors = listOf(palette.bgStart, palette.bgMid, palette.bgEnd),
-                        start = Offset.Zero,
-                        end = Offset(w, h)
-                    )
-                    val auraRadius1 = size.maxDimension * 0.62f
-                    val auraRadius2 = size.maxDimension * 0.54f
-                    val primaryAuraBrush = Brush.radialGradient(
-                        colors = listOf(palette.primaryAuraColor, Color.Transparent),
-                        center = Offset.Zero,
-                        radius = auraRadius1
-                    )
-                    val secondaryAuraBrush = Brush.radialGradient(
-                        colors = listOf(palette.secondaryAuraColor, Color.Transparent),
-                        center = Offset.Zero,
-                        radius = auraRadius2
-                    )
-                    val subtleTopRim = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = if (isDarkTheme) 0.11f else 0.20f), Color.Transparent),
-                        startY = 0f,
-                        endY = h * 0.34f
-                    )
-                    // Cached specular sheen band translated on GPU (zero per-frame Brush creation)
-                    val sheenBandWidth = w * 0.42f
-                    val cachedSheenBrush = Brush.linearGradient(
-                        colors = listOf(Color.Transparent, palette.sheenColor, Color.Transparent),
-                        start = Offset(0f, 0f),
-                        end = Offset(sheenBandWidth, h)
-                    )
-
-                    onDrawBehind {
-                        drawRect(brush = baseBrush)
-
-                        // Two smoothly orbiting theme-colored ambient aurora blobs (zero GC allocations)
-                        val angle = auraAngleProvider()
-                        val orb1X = w * 0.80f + cos(angle) * (w * 0.12f)
-                        val orb1Y = h * 0.22f + sin(angle) * (h * 0.16f)
-                        translate(left = orb1X, top = orb1Y) {
-                            drawCircle(brush = primaryAuraBrush, radius = auraRadius1, center = Offset.Zero)
-                        }
-
-                        val orb2X = w * 0.20f + sin(angle * 0.85f) * (w * 0.10f)
-                        val orb2Y = h * 0.86f + cos(angle * 0.85f) * (h * 0.14f)
-                        translate(left = orb2X, top = orb2Y) {
-                            drawCircle(brush = secondaryAuraBrush, radius = auraRadius2, center = Offset.Zero)
-                        }
-
-                        drawRect(brush = subtleTopRim)
-
-                        // Cached diagonal specular sheen sweep
-                        val phase = sheenPhaseProvider()
-                        if (phase > -0.5f && phase < 1.5f) {
-                            val sweepLeft = (w * phase) - (sheenBandWidth * 0.5f)
-                            translate(left = sweepLeft, top = 0f) {
-                                drawRect(
-                                    brush = cachedSheenBrush,
-                                    topLeft = Offset.Zero,
-                                    size = Size(sheenBandWidth, h)
-                                )
-                            }
-                        }
-                    }
-                }
+                .frontMkPrismaticGlassBackdrop(
+                    palette = palette,
+                    isDarkTheme = isDarkTheme,
+                    reducedMotion = reducedMotion,
+                    primaryPhaseProvider = primaryPhaseProvider,
+                    secondaryPhaseProvider = secondaryPhaseProvider,
+                    pageOffsetProvider = { pagerState.getOffsetDistanceInPages(page) }
+                )
                 .padding(16.dp)
         ) {
             Column(
@@ -911,7 +860,7 @@ private fun FrontMkFlashHeroSlide(
                             .graphicsLayer {
                                 val pageOffset = pagerState.getOffsetDistanceInPages(page).coerceIn(-1f, 1f)
                                 if (!reducedMotion) {
-                                    val floatY = sin(auraAngleProvider()) * 2.2.dp.toPx()
+                                    val floatY = sin(primaryPhaseProvider()) * 2.2.dp.toPx()
                                     translationX = pageOffset * 26.dp.toPx()
                                     translationY = floatY
                                     scaleX = 1f - (pageOffset.absoluteValue * 0.06f)
@@ -1261,6 +1210,27 @@ private fun FrontMkFlashEmptySlide(
     onExploreSearch: () -> Unit
 ) {
     val palette = rememberSlidePalette(style)
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val reducedMotion = rememberReducedMotionEnabled()
+    val emptyTransition = rememberInfiniteTransition(label = "flash_empty_prism")
+    val emptyPrimaryPhase = emptyTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 10400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "flash_empty_prism_primary"
+    )
+    val emptySecondaryPhase = emptyTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "flash_empty_prism_secondary"
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScaleState = animateFloatAsState(
@@ -1286,22 +1256,14 @@ private fun FrontMkFlashEmptySlide(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithCache {
-                    val bgBrush = Brush.linearGradient(
-                        colors = listOf(palette.bgStart, palette.bgMid, palette.bgEnd),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height)
-                    )
-                    val auraBrush = Brush.radialGradient(
-                        colors = listOf(palette.primaryAuraColor, Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.22f),
-                        radius = size.maxDimension * 0.65f
-                    )
-                    onDrawBehind {
-                        drawRect(brush = bgBrush)
-                        drawRect(brush = auraBrush)
-                    }
-                }
+                .frontMkPrismaticGlassBackdrop(
+                    palette = palette,
+                    isDarkTheme = isDarkTheme,
+                    reducedMotion = reducedMotion,
+                    primaryPhaseProvider = { if (reducedMotion) 0f else emptyPrimaryPhase.value },
+                    secondaryPhaseProvider = { if (reducedMotion) 0f else emptySecondaryPhase.value },
+                    pageOffsetProvider = { 0f }
+                )
                 .padding(18.dp)
         ) {
             Column(

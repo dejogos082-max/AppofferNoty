@@ -37,8 +37,14 @@ import kotlin.math.sin
 
 /**
  * Pure JVM-testable motion math helpers powering directional tab transitions,
- * floating nav pill squash-and-stretch physics, and reduced-motion accessibility.
+ * floating nav pill squash-and-stretch physics, scroll-coupled bottom bar kinematics,
+ * and reduced-motion accessibility.
  */
+data class FrontMkBottomBarDragUpdate(
+    val progress: Float,
+    val upwardAccumulatedPx: Float
+)
+
 object FrontMkMotionMath {
     fun tabSlideDirection(fromIndex: Int, toIndex: Int): Int = when {
         toIndex > fromIndex -> 1
@@ -57,6 +63,87 @@ object FrontMkMotionMath {
         val clamped = travelProgress.coerceIn(0f, 1f)
         val wave = sin(clamped * PI).toFloat().coerceAtLeast(0f)
         return 1f + (wave * maxStretch.coerceIn(0f, 0.30f))
+    }
+
+    /**
+     * Maps vertical scroll delta (Compose NestedScroll `consumed.y`: negative = scrolling down
+     * to hide, positive = scrolling up to reveal) into continuous bottom-bar progress in [0f, 1f],
+     * applying a gentle upward dead-zone when hidden so thumb micro-jitters never cause flicker.
+     */
+    fun nextBottomBarProgress(
+        currentProgress: Float,
+        deltaY: Float,
+        travelDistancePx: Float,
+        upwardAccumulatedPx: Float,
+        upwardDeadZonePx: Float
+    ): FrontMkBottomBarDragUpdate {
+        val safeTravel = travelDistancePx.coerceAtLeast(1f)
+        val safeCurrent = currentProgress.coerceIn(0f, 1f)
+        val safeDeadZone = upwardDeadZonePx.coerceAtLeast(0f)
+
+        if (deltaY < 0f) {
+            val next = (safeCurrent + (deltaY / safeTravel)).coerceIn(0f, 1f)
+            return FrontMkBottomBarDragUpdate(progress = next, upwardAccumulatedPx = 0f)
+        }
+
+        if (deltaY > 0f) {
+            // Once already rising past a tiny threshold, track 1:1 with the finger immediately
+            if (safeCurrent > 0.05f) {
+                val next = (safeCurrent + (deltaY / safeTravel)).coerceIn(0f, 1f)
+                return FrontMkBottomBarDragUpdate(progress = next, upwardAccumulatedPx = safeDeadZone)
+            }
+
+            val accumulated = upwardAccumulatedPx + deltaY
+            if (accumulated <= safeDeadZone) {
+                return FrontMkBottomBarDragUpdate(
+                    progress = safeCurrent,
+                    upwardAccumulatedPx = accumulated
+                )
+            }
+            val effectiveDelta = accumulated - safeDeadZone
+            val next = (safeCurrent + (effectiveDelta / safeTravel)).coerceIn(0f, 1f)
+            return FrontMkBottomBarDragUpdate(
+                progress = next,
+                upwardAccumulatedPx = safeDeadZone
+            )
+        }
+
+        return FrontMkBottomBarDragUpdate(
+            progress = safeCurrent,
+            upwardAccumulatedPx = upwardAccumulatedPx
+        )
+    }
+
+    /**
+     * Resolves the elastic spring target (`1f` visible vs `0f` tucked) when a scroll gesture ends,
+     * factoring in vertical fling velocity (`> 0` = upward reveal, `< 0` = downward tuck) and
+     * current visibility progress.
+     */
+    fun resolveBottomBarSnapTarget(
+        currentProgress: Float,
+        flingVelocityY: Float,
+        velocityThresholdPxPerSec: Float = 420f
+    ): Float {
+        if (flingVelocityY >= velocityThresholdPxPerSec) return 1f
+        if (flingVelocityY <= -velocityThresholdPxPerSec) return 0f
+        return if (currentProgress >= 0.42f) 1f else 0f
+    }
+
+    /**
+     * Computes a center-outward choreographed entrance progress in [0f, 1f] for each nav slot
+     * as the floating bar rises from 0f -> 1f.
+     */
+    fun staggeredNavItemProgress(
+        barProgress: Float,
+        itemIndex: Int,
+        totalCount: Int
+    ): Float {
+        val safeCount = totalCount.coerceAtLeast(1)
+        val center = (safeCount - 1) / 2f
+        val distFromCenter = kotlin.math.abs(itemIndex.coerceIn(0, safeCount - 1) - center)
+        val startThreshold = (0.12f + distFromCenter * 0.08f).coerceAtMost(0.45f)
+        val span = (1f - startThreshold).coerceAtLeast(0.25f)
+        return ((barProgress - startThreshold) / span).coerceIn(0f, 1f)
     }
 
     fun isReducedMotionScale(animatorDurationScale: Float): Boolean =
@@ -111,6 +198,16 @@ object LumeMotionTokens {
     fun <T> navPillSpring(): SpringSpec<T> = spring(
         dampingRatio = 0.72f,
         stiffness = 410f
+    )
+
+    fun <T> barRiseSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.68f,
+        stiffness = 380f
+    )
+
+    fun <T> barTuckSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.86f,
+        stiffness = 460f
     )
 
     fun <T> iconPopSpring(): SpringSpec<T> = spring(

@@ -289,10 +289,14 @@ typealias LiveMercadoLivreItem = com.example.core.model.LiveMercadoLivreItem
 typealias MercadoLivreCategory = com.example.core.model.MercadoLivreCategory
 
 val ValidCategoryIconKeys: Set<String> = setOf(
-    "DEVICES", "HEADPHONES", "HOME", "SPORTS_ESPORTS", "SMARTPHONE",
-    "CHECKROOM", "FITNESS", "SPA", "DIRECTIONS_CAR", "SHOPPING_BASKET",
-    "PETS", "MENU_BOOK", "BUILD", "FLIGHT", "TOYS",
-    "WORK", "LOCAL_OFFER", "LAPTOP"
+    "DEVICES", "SMARTPHONE", "LAPTOP", "HEADPHONES", "SPORTS_ESPORTS",
+    "TV", "WATCH", "CAMERA", "TABLET",
+    "HOME", "KITCHEN", "CHAIR", "LIGHTBULB", "YARD", "CLEANING",
+    "CHECKROOM", "SPA", "DIAMOND", "FACE", "MEDICAL", "SHOPPING_BAG",
+    "FITNESS", "BIKE", "CAMPING", "MUSIC", "TOYS", "MOVIE",
+    "DIRECTIONS_CAR", "SHOPPING_BASKET", "COFFEE", "PETS", "MENU_BOOK",
+    "BUILD", "FLIGHT", "WORK",
+    "LOCAL_OFFER", "GIFT", "BOLT", "STAR"
 )
 
 val DefaultCategorySpecs: List<OfferCategory> = listOf(

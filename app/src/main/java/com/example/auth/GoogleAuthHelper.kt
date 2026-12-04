@@ -350,7 +350,7 @@ internal object GoogleAuthCoordinator {
             if (isConfigurationOrReauthFailure) {
                 safeLog(if (isSilentAutoSignIn) 'D' else 'E', "falha no estágio [$stage] ($errorClass): $safeMsg")
                 return GoogleAuthResult.Error(
-                    userMessage = "O Google recusou a autenticação deste APK (possível incompatibilidade de SHA-1/SHA-256 ou cliente OAuth no Firebase Console). Detalhe: $safeMsg",
+                    userMessage = "O Google recusou a autenticação deste APK (verifique se o SHA-1 e SHA-256 estão nas Configurações do Projeto do Firebase — não apenas no App Check — e com google-services.json atualizado). Detalhe: $safeMsg",
                     stage = stage,
                     errorClass = errorClass
                 )
@@ -454,7 +454,7 @@ internal object GoogleAuthCoordinator {
     }
 
     internal fun mapPlayServicesApiException(statusCode: Int, safeMsg: String): String = when (statusCode) {
-        10 -> "Erro DEVELOPER_ERROR (código 10): o SHA-1/SHA-256 do APK ou o Web Client ID não corresponde ao cadastrado no Firebase/Google Cloud."
+        10 -> "Erro DEVELOPER_ERROR (código 10): o SHA-1/SHA-256 do APK ou o Web Client ID não está registrado nas Configurações do Projeto no Firebase/Google Cloud."
         7 -> "Erro de rede do Google Play Services (código 7). Verifique sua conexão com a internet."
         8 -> "Erro interno temporário do Google Play Services (código 8). Tente novamente em instantes."
         16 -> "Autenticação cancelada ou recusada pelo Google Play Services (código 16). Verifique o SHA-1 e a conta Google no aparelho."

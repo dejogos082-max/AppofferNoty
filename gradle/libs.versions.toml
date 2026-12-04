@@ -52,6 +52,7 @@ startupRuntime = "1.2.0"
 composeAdaptive = "1.0.0"
 mlkitSubjectSegmentation = "16.0.0-beta1"
 litertlm = "0.18.0"
+frontmkAdsSdk = "4.21.0"
 
 
 [libraries]
@@ -129,6 +130,7 @@ rive-android = { group = "app.rive", name = "rive-android", version.ref = "riveA
 androidx-startup-runtime = { group = "androidx.startup", name = "startup-runtime", version.ref = "startupRuntime" }
 mlkit-subject-segmentation = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
 litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
+frontmk-ads-sdk = { group = "com.unity3d.ads", name = "unity-ads", version.ref = "frontmkAdsSdk" }
 
 
 [plugins]

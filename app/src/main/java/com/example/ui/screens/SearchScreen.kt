@@ -7,74 +7,49 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -93,7 +68,6 @@ import com.example.core.model.RemoteFeatureFlags
 import com.example.core.model.SearchSuggestion
 import com.example.core.model.SearchSuggestionType
 import com.example.data.model.AffiliateOffer
-import com.example.data.model.AffiliatePlatform
 import com.example.data.model.DefaultCategorySpecs
 import com.example.data.model.LiveMercadoLivreItem
 import com.example.data.model.MercadoLivreCategory
@@ -102,15 +76,25 @@ import com.example.data.model.ProductAlert
 import com.example.data.model.UiState
 import com.example.ui.components.EditorialEmptyState
 import com.example.ui.components.EditorialOfferCard
+import com.example.ui.components.FrontMkActiveFilterKind
+import com.example.ui.components.FrontMkActiveFilterStrip
+import com.example.ui.components.FrontMkReactiveSearchBar
+import com.example.ui.components.FrontMkSearchDiscoveryPanel
+import com.example.ui.components.FrontMkSearchFilterSheet
+import com.example.ui.components.FrontMkSearchFilterSummary
+import com.example.ui.components.FrontMkSearchHeader
+import com.example.ui.components.FrontMkSearchQuickShortcutsRow
+import com.example.ui.components.FrontMkSearchSuggestionsCard
+import com.example.ui.components.FrontMkSlidingSourceSwitcher
 import com.example.ui.components.LiveMercadoLivreCard
+import com.example.ui.components.MercadoLivreOfferWidgetCard
 import com.example.ui.components.OfferDetailEmptyPlaceholder
 import com.example.ui.components.OfferDetailPane
-import com.example.ui.components.categoryIconFor
-import com.example.util.Formatters
+import com.example.ui.components.ShimmerOfferWidgetPlaceholder
 import com.example.viewmodel.OfferSortOption
 import com.example.viewmodel.SearchFilterState
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalMaterial3AdaptiveApi::class)
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun SearchScreen(
     filters: SearchFilterState,
@@ -155,7 +139,9 @@ fun SearchScreen(
         navigator.navigateBack()
     }
 
-    var selectedSourceTab by remember { mutableIntStateOf(0) } // 0 = Catálogo Paginado, 1 = Mercado Livre API
+    val reducedMotion = rememberReducedMotionEnabled()
+    var selectedSourceTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Catálogo, 1 = Busca ao Vivo
+    var isGridLayout by rememberSaveable { mutableStateOf(true) } // Default: 2-column grid with toggle to list
     var selectedMlCategoryId by remember { mutableStateOf<String?>(null) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
@@ -164,9 +150,25 @@ fun SearchScreen(
         (pagedSnapshot + filteredCatalogOffers).associateBy { it.id }
     }
     val selectedOfferId = navigator.currentDestination?.content
-    val selectedOffer = selectedOfferId?.let { lookupPool[it] } ?: pagedSnapshot.firstOrNull() ?: filteredCatalogOffers.firstOrNull()
+    val selectedOffer = selectedOfferId?.let { lookupPool[it] }
+        ?: pagedSnapshot.firstOrNull()
+        ?: filteredCatalogOffers.firstOrNull()
     val isDualPane = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Expanded &&
         navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Expanded
+
+    val activeFilterChips = remember(filters) {
+        FrontMkSearchFilterSummary.buildActiveChips(filters)
+    }
+    val catalogCount = maxOf(pagedCatalogOffers.itemCount, filteredCatalogOffers.size)
+    val liveFilteredItems = remember(mlLiveState, filters.minPrice, filters.maxPrice, filters.minDiscount) {
+        val raw = (mlLiveState as? UiState.Success)?.data.orEmpty()
+        raw.filter { item ->
+            item.price >= filters.minPrice &&
+                item.price <= filters.maxPrice &&
+                item.discountPercent >= filters.minDiscount
+        }
+    }
+    val displayedResultCount = if (selectedSourceTab == 0) catalogCount else liveFilteredItems.size
 
     LaunchedEffect(selectedOffer?.id, selectedOffer?.promoPrice, selectedOffer?.updatedAt) {
         onInspectOffer(selectedOffer)
@@ -183,466 +185,420 @@ fun SearchScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Buscar",
-                        style = MaterialTheme.typography.headlineLarge
+                    FrontMkSearchHeader(
+                        resultCount = displayedResultCount,
+                        isGridLayout = isGridLayout,
+                        showLayoutToggle = selectedSourceTab == 0,
+                        onToggleLayout = { isGridLayout = !isGridLayout }
                     )
 
-                    // Search input + filter button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = filters.query,
-                            onValueChange = { text ->
-                                onUpdateFilters { it.copy(query = text) }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("search_query_input"),
-                            placeholder = { Text("Buscar produto, loja ou cupom…") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (filters.query.isNotBlank()) {
-                                    IconButton(onClick = { onUpdateFilters { it.copy(query = "") } }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Limpar busca")
+                    FrontMkReactiveSearchBar(
+                        query = filters.query,
+                        activeFilterCount = activeFilterChips.size,
+                        onQueryChange = { text -> onUpdateFilters { it.copy(query = text) } },
+                        onSubmitSearch = {
+                            onRecordSearchQuery(filters.query)
+                            if (selectedSourceTab == 1 && remoteFlags.mlLiveSearchEnabled) {
+                                onSearchMercadoLivre(filters.query, selectedMlCategoryId)
+                            }
+                        },
+                        onOpenFilters = { showFilterSheet = true }
+                    )
+
+                    FrontMkSlidingSourceSwitcher(
+                        selectedTab = selectedSourceTab,
+                        catalogCount = catalogCount,
+                        liveSearchEnabled = remoteFlags.mlLiveSearchEnabled,
+                        liveSearchLabel = if (remoteFlags.mlLiveSearchEnabled) "Busca ao Vivo" else "Indisponível",
+                        onSelectCatalog = { selectedSourceTab = 0 },
+                        onSelectLive = {
+                            selectedSourceTab = 1
+                            onSearchMercadoLivre(filters.query, selectedMlCategoryId)
+                        }
+                    )
+
+                    // Animated live suggestions when typing
+                    FrontMkSearchSuggestionsCard(
+                        visible = filters.query.isNotBlank(),
+                        suggestions = searchSuggestions,
+                        onSelectSuggestion = { suggestion ->
+                            when (suggestion.type) {
+                                SearchSuggestionType.OFFER -> {
+                                    onRecordSearchQuery(suggestion.label)
+                                    val targetId = suggestion.offerId
+                                    if (!targetId.isNullOrBlank()) {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, targetId)
+                                    } else {
+                                        onUpdateFilters { it.copy(query = suggestion.label) }
                                     }
                                 }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                onRecordSearchQuery(filters.query)
-                                if (selectedSourceTab == 1 && remoteFlags.mlLiveSearchEnabled) {
-                                    onSearchMercadoLivre(filters.query, selectedMlCategoryId)
+                                SearchSuggestionType.CATEGORY -> {
+                                    onRecordSearchQuery(suggestion.label)
+                                    onUpdateFilters {
+                                        it.copy(
+                                            selectedCategory = suggestion.label,
+                                            query = ""
+                                        )
+                                    }
                                 }
-                            })
-                        )
-                        val filterBtnInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            onClick = { showFilterSheet = true },
-                            interactionSource = filterBtnInteraction,
-                            modifier = Modifier
-                                .size(54.dp)
-                                .frontMkElasticPress(interactionSource = filterBtnInteraction, pressedScale = 0.91f)
-                                .testTag("open_filters_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = "Abrir filtros avançados",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                SearchSuggestionType.HISTORY -> {
+                                    onUpdateFilters { it.copy(query = suggestion.label) }
+                                    onRecordSearchQuery(suggestion.label)
+                                    if (selectedSourceTab == 1 && remoteFlags.mlLiveSearchEnabled) {
+                                        onSearchMercadoLivre(suggestion.label, selectedMlCategoryId)
+                                    }
+                                }
                             }
                         }
-                    }
+                    )
 
-                    // Smart Search History (Room) when query is blank
-                    if (filters.query.isBlank() && searchHistory.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier.testTag("search_history_section"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Buscas recentes",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                TextButton(
-                                    onClick = onClearSearchHistory,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                ) {
-                                    Text("Limpar", style = MaterialTheme.typography.labelMedium)
+                    // Removable active filter pills strip
+                    FrontMkActiveFilterStrip(
+                        activeChips = activeFilterChips,
+                        onRemoveChip = { kind ->
+                            onUpdateFilters { current ->
+                                when (kind) {
+                                    FrontMkActiveFilterKind.CATEGORY -> current.copy(selectedCategory = null)
+                                    FrontMkActiveFilterKind.PLATFORM -> current.copy(selectedPlatform = null)
+                                    FrontMkActiveFilterKind.PRICE_RANGE -> current.copy(minPrice = 0f, maxPrice = 10000f)
+                                    FrontMkActiveFilterKind.MIN_DISCOUNT -> current.copy(minDiscount = 0)
+                                    FrontMkActiveFilterKind.FLASH_ONLY -> current.copy(flashOnly = false)
+                                    FrontMkActiveFilterKind.SORT -> current.copy(sortOption = OfferSortOption.HOTTEST)
                                 }
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(searchHistory, key = { it.normalizedQuery }) { entry ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = {
-                                            onUpdateFilters { it.copy(query = entry.displayQuery) }
-                                            onRecordSearchQuery(entry.displayQuery)
-                                            if (selectedSourceTab == 1 && remoteFlags.mlLiveSearchEnabled) {
-                                                onSearchMercadoLivre(entry.displayQuery, selectedMlCategoryId)
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.History,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = entry.displayQuery,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { onDeleteSearchHistory(entry.displayQuery) },
-                                                modifier = Modifier.size(20.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Remover busca recente",
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
+                        },
+                        onClearAll = onResetFilters
+                    )
+
+                    // Directional AnimatedContent between Catalog and Live API results
+                    AnimatedContent(
+                        targetState = selectedSourceTab,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(tween(120)).togetherWith(fadeOut(tween(80)))
+                            } else {
+                                val dir = if (targetState > initialState) 1 else -1
+                                (slideInHorizontally(animationSpec = LumeMotionTokens.tabSlideSpatial()) { dir * (it / 10) } +
+                                    fadeIn(LumeMotionTokens.gentleEffects()))
+                                    .togetherWith(
+                                        slideOutHorizontally(animationSpec = LumeMotionTokens.tabSlideSpatial()) { -dir * (it / 14) } +
+                                            fadeOut(tween(120))
                                     )
-                                }
                             }
-                        }
-                    }
+                        },
+                        label = "search_source_content"
+                    ) { sourceTab ->
+                        if (sourceTab == 0) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // Discovery quick shortcuts + recent history + featured categories (when query is blank)
+                                FrontMkSearchQuickShortcutsRow(
+                                    filters = filters,
+                                    onUpdateFilters = onUpdateFilters
+                                )
 
-                    // Real-time Smart Suggestions Card when typing
-                    if (filters.query.isNotBlank() && searchSuggestions.isNotEmpty()) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("search_suggestions_card"),
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                searchSuggestions.take(5).forEachIndexed { idx, suggestion ->
-                                    val icon = when (suggestion.type) {
-                                        SearchSuggestionType.HISTORY -> Icons.Filled.History
-                                        SearchSuggestionType.CATEGORY -> Icons.Filled.Category
-                                        SearchSuggestionType.OFFER -> Icons.Filled.LocalOffer
+                                FrontMkSearchDiscoveryPanel(
+                                    visible = filters.query.isBlank(),
+                                    searchHistory = searchHistory,
+                                    availableCategories = availableCategories,
+                                    selectedCategory = filters.selectedCategory,
+                                    onSelectHistoryQuery = { query ->
+                                        onUpdateFilters { it.copy(query = query) }
+                                        onRecordSearchQuery(query)
+                                    },
+                                    onDeleteHistoryQuery = onDeleteSearchHistory,
+                                    onClearHistory = onClearSearchHistory,
+                                    onSelectCategory = { cat ->
+                                        onUpdateFilters { it.copy(selectedCategory = cat) }
                                     }
-                                    Surface(
-                                        onClick = {
-                                            when (suggestion.type) {
-                                                SearchSuggestionType.OFFER -> {
-                                                    onRecordSearchQuery(suggestion.label)
-                                                    val targetId = suggestion.offerId
-                                                    if (!targetId.isNullOrBlank()) {
-                                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, targetId)
-                                                    } else {
-                                                        onUpdateFilters { it.copy(query = suggestion.label) }
+                                )
+
+                                // Smooth switch between 2-column Grid (default) and Editorial List (zero item scroll animation -> 120 FPS)
+                                AnimatedContent(
+                                    targetState = isGridLayout,
+                                    modifier = Modifier.weight(1f),
+                                    transitionSpec = {
+                                        if (reducedMotion) {
+                                            fadeIn(tween(110)).togetherWith(fadeOut(tween(80)))
+                                        } else {
+                                            (fadeIn(LumeMotionTokens.gentleEffects()) +
+                                                scaleIn(initialScale = 0.97f, animationSpec = LumeMotionTokens.expressiveSpatial()))
+                                                .togetherWith(
+                                                    fadeOut(tween(110)) +
+                                                        scaleOut(targetScale = 0.985f, animationSpec = LumeMotionTokens.fastSpatial())
+                                                )
+                                        }
+                                    },
+                                    label = "search_catalog_layout_mode"
+                                ) { gridMode ->
+                                    val isLoading = pagedCatalogOffers.loadState.refresh is LoadState.Loading &&
+                                        pagedCatalogOffers.itemCount == 0 && filteredCatalogOffers.isEmpty()
+
+                                    if (gridMode) {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(2),
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(top = 2.dp, bottom = 112.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            when {
+                                                isLoading -> {
+                                                    items(6, contentType = { "search_grid_shimmer" }) {
+                                                        ShimmerOfferWidgetPlaceholder()
                                                     }
                                                 }
-                                                SearchSuggestionType.CATEGORY -> {
-                                                    onRecordSearchQuery(suggestion.label)
-                                                    onUpdateFilters {
-                                                        it.copy(
-                                                            selectedCategory = suggestion.label,
-                                                            query = ""
+                                                pagedCatalogOffers.itemCount > 0 -> {
+                                                    items(
+                                                        count = pagedCatalogOffers.itemCount,
+                                                        key = pagedCatalogOffers.itemKey { it.id },
+                                                        contentType = { "search_grid_card" }
+                                                    ) { idx ->
+                                                        val offer = pagedCatalogOffers[idx] ?: return@items
+                                                        MercadoLivreOfferWidgetCard(
+                                                            offer = offer,
+                                                            isFavorite = favoriteIds.contains(offer.id),
+                                                            hasAlert = alertOfferIds.contains(offer.id),
+                                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                                            onSelectDetail = {
+                                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                                            },
+                                                            onToggleFavorite = { onToggleFavorite(offer) }
                                                         )
                                                     }
                                                 }
-                                                SearchSuggestionType.HISTORY -> {
-                                                    onUpdateFilters { it.copy(query = suggestion.label) }
-                                                    onRecordSearchQuery(suggestion.label)
+                                                filteredCatalogOffers.isNotEmpty() -> {
+                                                    items(
+                                                        count = filteredCatalogOffers.size,
+                                                        key = { filteredCatalogOffers[it].id },
+                                                        contentType = { "search_grid_card" }
+                                                    ) { idx ->
+                                                        val offer = filteredCatalogOffers[idx]
+                                                        MercadoLivreOfferWidgetCard(
+                                                            offer = offer,
+                                                            isFavorite = favoriteIds.contains(offer.id),
+                                                            hasAlert = alertOfferIds.contains(offer.id),
+                                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                                            onSelectDetail = {
+                                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                                            },
+                                                            onToggleFavorite = { onToggleFavorite(offer) }
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                        },
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = suggestion.label,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (suggestion.subtitle.isNotBlank()) {
-                                                    Text(
-                                                        text = suggestion.subtitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                else -> {
+                                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_grid_empty") {
+                                                        FrontMkEmptyStateEntrance {
+                                                            EditorialEmptyState(
+                                                                icon = Icons.Filled.Search,
+                                                                title = "Sem resultados",
+                                                                subtitle = "Ajuste os filtros ou teste a Busca ao Vivo.",
+                                                                actionLabel = "Limpar filtros",
+                                                                onAction = onResetFilters
+                                                            )
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                        }
-                                    }
-                                    if (idx < searchSuggestions.take(5).lastIndex) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Source switcher
-                    val catalogCount = maxOf(pagedCatalogOffers.itemCount, filteredCatalogOffers.size)
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = selectedSourceTab == 0,
-                            onClick = { selectedSourceTab = 0 },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            modifier = Modifier.testTag("source_tab_catalog")
-                        ) {
-                            Text("Catálogo ($catalogCount)")
-                        }
-                        SegmentedButton(
-                            selected = selectedSourceTab == 1,
-                            enabled = remoteFlags.mlLiveSearchEnabled,
-                            onClick = {
-                                selectedSourceTab = 1
-                                onSearchMercadoLivre(filters.query, selectedMlCategoryId)
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            modifier = Modifier.testTag("source_tab_ml_api")
-                        ) {
-                            Text(if (remoteFlags.mlLiveSearchEnabled) "Mercado Livre" else "ML Indisponível")
-                        }
-                    }
-
-                    if (selectedSourceTab == 0) {
-                        // Quick Category Strip
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                FilterChip(
-                                    selected = filters.selectedCategory == null,
-                                    onClick = { onUpdateFilters { it.copy(selectedCategory = null) } },
-                                    label = { Text("Todas") }
-                                )
-                            }
-                            items(availableCategories, key = { it.name }) { cat ->
-                                FilterChip(
-                                    selected = filters.selectedCategory.equals(cat.name, ignoreCase = true),
-                                    onClick = {
-                                        onUpdateFilters {
-                                            it.copy(
-                                                selectedCategory = if (it.selectedCategory.equals(cat.name, ignoreCase = true)) null else cat.name
-                                            )
-                                        }
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = categoryIconFor(cat.iconKey, cat.name),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text(cat.name) }
-                                )
-                            }
-                        }
-
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(bottom = 112.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            val isLoading = pagedCatalogOffers.loadState.refresh is LoadState.Loading &&
-                                pagedCatalogOffers.itemCount == 0 && filteredCatalogOffers.isEmpty()
-                            when {
-                                isLoading -> {
-                                    items(3, contentType = { "search_shimmer" }) {
-                                        ShimmerOfferPlaceholder()
-                                    }
-                                }
-                                pagedCatalogOffers.itemCount > 0 -> {
-                                    items(
-                                        count = pagedCatalogOffers.itemCount,
-                                        key = pagedCatalogOffers.itemKey { it.id },
-                                        contentType = { "search_offer_card" }
-                                    ) { idx ->
-                                        val offer = pagedCatalogOffers[idx] ?: return@items
-                                        EditorialOfferCard(
-                                            offer = offer,
-                                            isFavorite = favoriteIds.contains(offer.id),
-                                            isInCart = cartItemIds.contains(offer.id),
-                                            hasAlert = alertOfferIds.contains(offer.id),
-                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                            onSelectDetail = {
-                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                            },
-                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                            onAddToCart = { onAddToCart(offer) },
-                                            onRegisterOrder = { onRegisterOrder(offer) },
-                                            onToggleFavorite = { onToggleFavorite(offer) },
-                                            onToggleAlert = { onToggleAlert(offer) },
-                                            onShare = { onShareOffer(offer) }
-                                        )
-                                    }
-                                }
-                                filteredCatalogOffers.isNotEmpty() -> {
-                                    items(
-                                        count = filteredCatalogOffers.size,
-                                        key = { filteredCatalogOffers[it].id },
-                                        contentType = { "search_offer_card" }
-                                    ) { idx ->
-                                        val offer = filteredCatalogOffers[idx]
-                                        EditorialOfferCard(
-                                            offer = offer,
-                                            isFavorite = favoriteIds.contains(offer.id),
-                                            isInCart = cartItemIds.contains(offer.id),
-                                            hasAlert = alertOfferIds.contains(offer.id),
-                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
-                                            onSelectDetail = {
-                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
-                                            },
-                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
-                                            onAddToCart = { onAddToCart(offer) },
-                                            onRegisterOrder = { onRegisterOrder(offer) },
-                                            onToggleFavorite = { onToggleFavorite(offer) },
-                                            onToggleAlert = { onToggleAlert(offer) },
-                                            onShare = { onShareOffer(offer) }
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    item {
-                                        FrontMkEmptyStateEntrance {
-                                            EditorialEmptyState(
-                                                icon = Icons.Filled.Search,
-                                                title = "Sem resultados",
-                                                subtitle = "Ajuste os filtros ou busque no Mercado Livre.",
-                                                actionLabel = "Limpar filtros",
-                                                onAction = onResetFilters
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // Live Mercado Livre Public API Categories + Results
-                        if (mlCategories.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item {
-                                    FilterChip(
-                                        selected = selectedMlCategoryId == null,
-                                        onClick = {
-                                            selectedMlCategoryId = null
-                                            onSearchMercadoLivre(filters.query, null)
-                                        },
-                                        label = { Text("Destaques MLB") }
-                                    )
-                                }
-                                items(mlCategories, key = { it.id }) { cat ->
-                                    FilterChip(
-                                        selected = selectedMlCategoryId == cat.id,
-                                        onClick = {
-                                            selectedMlCategoryId = cat.id
-                                            onSearchMercadoLivre(filters.query, cat.id)
-                                        },
-                                        label = { Text(cat.name) }
-                                    )
-                                }
-                            }
-                        }
-
-                        val mlSearchInteraction = remember { MutableInteractionSource() }
-                        Button(
-                            onClick = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) },
-                            interactionSource = mlSearchInteraction,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .frontMkElasticPress(interactionSource = mlSearchInteraction, pressedScale = 0.97f)
-                                .testTag("search_ml_live_button"),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("Buscar no Mercado Livre")
-                        }
-
-                        when (mlLiveState) {
-                            is UiState.Loading -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    LumeLottieLoadingIndicator(
-                                        size = 64.dp,
-                                        label = "Buscando no Mercado Livre…"
-                                    )
-                                }
-                            }
-                            is UiState.Error -> {
-                                FrontMkEmptyStateEntrance {
-                                    EditorialEmptyState(
-                                        icon = Icons.Filled.Search,
-                                        title = "Resposta do Mercado Livre",
-                                        subtitle = mlLiveState.message,
-                                        actionLabel = "Tentar novamente",
-                                        onAction = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) }
-                                    )
-                                }
-                            }
-                            is UiState.Success -> {
-                                val liveItems = remember(mlLiveState.data, filters.minPrice, filters.maxPrice, filters.minDiscount) {
-                                    mlLiveState.data.filter { item ->
-                                        item.price >= filters.minPrice &&
-                                            item.price <= filters.maxPrice &&
-                                            item.discountPercent >= filters.minDiscount
-                                    }
-                                }
-                                LazyColumn(
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(bottom = 112.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    if (liveItems.isEmpty()) {
-                                        item(key = "ml_empty", contentType = "empty_state") {
-                                            FrontMkEmptyStateEntrance {
-                                                EditorialEmptyState(
-                                                    icon = Icons.Filled.Search,
-                                                    title = "Nenhum anúncio encontrado",
-                                                    subtitle = "Digite um produto e toque em Buscar."
-                                                )
                                             }
                                         }
                                     } else {
-                                        itemsIndexed(
-                                            items = liveItems,
-                                            key = { _, item -> item.id },
-                                            contentType = { _, _ -> "live_ml_card" }
-                                        ) { _, item ->
-                                            val safeKey = remember(item.id) {
-                                                item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(top = 2.dp, bottom = 112.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            when {
+                                                isLoading -> {
+                                                    items(3, contentType = { "search_list_shimmer" }) {
+                                                        ShimmerOfferPlaceholder()
+                                                    }
+                                                }
+                                                pagedCatalogOffers.itemCount > 0 -> {
+                                                    items(
+                                                        count = pagedCatalogOffers.itemCount,
+                                                        key = pagedCatalogOffers.itemKey { it.id },
+                                                        contentType = { "search_offer_card" }
+                                                    ) { idx ->
+                                                        val offer = pagedCatalogOffers[idx] ?: return@items
+                                                        EditorialOfferCard(
+                                                            offer = offer,
+                                                            isFavorite = favoriteIds.contains(offer.id),
+                                                            isInCart = cartItemIds.contains(offer.id),
+                                                            hasAlert = alertOfferIds.contains(offer.id),
+                                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                                            onSelectDetail = {
+                                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                                            },
+                                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
+                                                            onAddToCart = { onAddToCart(offer) },
+                                                            onRegisterOrder = { onRegisterOrder(offer) },
+                                                            onToggleFavorite = { onToggleFavorite(offer) },
+                                                            onToggleAlert = { onToggleAlert(offer) },
+                                                            onShare = { onShareOffer(offer) }
+                                                        )
+                                                    }
+                                                }
+                                                filteredCatalogOffers.isNotEmpty() -> {
+                                                    items(
+                                                        count = filteredCatalogOffers.size,
+                                                        key = { filteredCatalogOffers[it].id },
+                                                        contentType = { "search_offer_card" }
+                                                    ) { idx ->
+                                                        val offer = filteredCatalogOffers[idx]
+                                                        EditorialOfferCard(
+                                                            offer = offer,
+                                                            isFavorite = favoriteIds.contains(offer.id),
+                                                            isInCart = cartItemIds.contains(offer.id),
+                                                            hasAlert = alertOfferIds.contains(offer.id),
+                                                            isSelected = isDualPane && selectedOffer?.id == offer.id,
+                                                            onSelectDetail = {
+                                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, offer.id)
+                                                            },
+                                                            onOpenAffiliate = { onOpenAffiliateOffer(offer) },
+                                                            onAddToCart = { onAddToCart(offer) },
+                                                            onRegisterOrder = { onRegisterOrder(offer) },
+                                                            onToggleFavorite = { onToggleFavorite(offer) },
+                                                            onToggleAlert = { onToggleAlert(offer) },
+                                                            onShare = { onShareOffer(offer) }
+                                                        )
+                                                    }
+                                                }
+                                                else -> {
+                                                    item(key = "search_list_empty") {
+                                                        FrontMkEmptyStateEntrance {
+                                                            EditorialEmptyState(
+                                                                icon = Icons.Filled.Search,
+                                                                title = "Sem resultados",
+                                                                subtitle = "Ajuste os filtros ou teste a Busca ao Vivo.",
+                                                                actionLabel = "Limpar filtros",
+                                                                onAction = onResetFilters
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            LiveMercadoLivreCard(
-                                                item = item,
-                                                isFavorite = favoriteIds.contains(safeKey),
-                                                isInCart = cartItemIds.contains(safeKey),
-                                                hasAlert = alertOfferIds.contains(safeKey),
-                                                isAdminUnlocked = isAdminUnlocked,
-                                                onOpenLink = { onOpenMercadoLivreItem(item) },
-                                                onToggleFavorite = { onToggleFavoriteMlItem(item) },
-                                                onAddToCart = { onAddToCartMlItem(item) },
-                                                onToggleAlert = { onToggleAlertMlItem(item) },
-                                                onImportToCatalog = { onImportMercadoLivreItem(item) }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // Live external marketplace search tab
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (mlCategories.isNotEmpty()) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = selectedMlCategoryId == null,
+                                                onClick = {
+                                                    selectedMlCategoryId = null
+                                                    onSearchMercadoLivre(filters.query, null)
+                                                },
+                                                label = { Text("Destaques") }
                                             )
+                                        }
+                                        items(mlCategories, key = { it.id }) { cat ->
+                                            FilterChip(
+                                                selected = selectedMlCategoryId == cat.id,
+                                                onClick = {
+                                                    selectedMlCategoryId = cat.id
+                                                    onSearchMercadoLivre(filters.query, cat.id)
+                                                },
+                                                label = { Text(cat.name) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val liveSearchInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = {
+                                        onRecordSearchQuery(filters.query)
+                                        onSearchMercadoLivre(filters.query, selectedMlCategoryId)
+                                    },
+                                    interactionSource = liveSearchInteraction,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .frontMkElasticPress(interactionSource = liveSearchInteraction, pressedScale = 0.97f)
+                                        .testTag("search_ml_live_button"),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text("Atualizar busca ao vivo")
+                                }
+
+                                when (mlLiveState) {
+                                    is UiState.Loading -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            LumeLottieLoadingIndicator(
+                                                size = 64.dp,
+                                                label = "Consultando anúncios ao vivo…"
+                                            )
+                                        }
+                                    }
+                                    is UiState.Error -> {
+                                        FrontMkEmptyStateEntrance {
+                                            EditorialEmptyState(
+                                                icon = Icons.Filled.Search,
+                                                title = "Busca ao vivo indisponível",
+                                                subtitle = mlLiveState.message,
+                                                actionLabel = "Tentar novamente",
+                                                onAction = { onSearchMercadoLivre(filters.query, selectedMlCategoryId) }
+                                            )
+                                        }
+                                    }
+                                    is UiState.Success -> {
+                                        LazyColumn(
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(bottom = 112.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            if (liveFilteredItems.isEmpty()) {
+                                                item(key = "ml_empty", contentType = "empty_state") {
+                                                    FrontMkEmptyStateEntrance {
+                                                        EditorialEmptyState(
+                                                            icon = Icons.Filled.Search,
+                                                            title = "Nenhum anúncio encontrado",
+                                                            subtitle = "Digite um produto e toque em Atualizar busca ao vivo."
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                itemsIndexed(
+                                                    items = liveFilteredItems,
+                                                    key = { _, item -> item.id },
+                                                    contentType = { _, _ -> "live_ml_card" }
+                                                ) { _, item ->
+                                                    val safeKey = remember(item.id) {
+                                                        item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+                                                    }
+                                                    LiveMercadoLivreCard(
+                                                        item = item,
+                                                        isFavorite = favoriteIds.contains(safeKey),
+                                                        isInCart = cartItemIds.contains(safeKey),
+                                                        hasAlert = alertOfferIds.contains(safeKey),
+                                                        isAdminUnlocked = isAdminUnlocked,
+                                                        onOpenLink = { onOpenMercadoLivreItem(item) },
+                                                        onToggleFavorite = { onToggleFavoriteMlItem(item) },
+                                                        onAddToCart = { onAddToCartMlItem(item) },
+                                                        onToggleAlert = { onToggleAlertMlItem(item) },
+                                                        onImportToCatalog = { onImportMercadoLivreItem(item) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -654,7 +610,6 @@ fun SearchScreen(
         },
         detailPane = {
             AnimatedPane {
-                val reducedMotion = rememberReducedMotionEnabled()
                 AnimatedContent(
                     targetState = selectedOffer,
                     transitionSpec = {
@@ -703,116 +658,12 @@ fun SearchScreen(
     )
 
     if (showFilterSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showFilterSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Filtros", style = MaterialTheme.typography.headlineMedium)
-                    TextButton(
-                        onClick = onResetFilters,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Limpar")
-                    }
-                }
-
-                // Price range
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Preço: ${Formatters.formatBrl(filters.minPrice.toDouble())} – ${Formatters.formatBrl(filters.maxPrice.toDouble())}",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    RangeSlider(
-                        value = filters.minPrice..filters.maxPrice,
-                        onValueChange = { range ->
-                            onUpdateFilters { it.copy(minPrice = range.start, maxPrice = range.endInclusive) }
-                        },
-                        valueRange = 0f..10000f
-                    )
-                }
-
-                // Platform selector
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Plataforma", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AffiliatePlatform.entries.forEach { platform ->
-                            FilterChip(
-                                selected = filters.selectedPlatform == platform,
-                                onClick = {
-                                    onUpdateFilters {
-                                        it.copy(selectedPlatform = if (it.selectedPlatform == platform) null else platform)
-                                    }
-                                },
-                                label = { Text(platform.displayName) }
-                            )
-                        }
-                    }
-                }
-
-                // Minimum discount
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Desconto Mínimo", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0, 15, 30, 50).forEach { pct ->
-                            FilterChip(
-                                selected = filters.minDiscount == pct,
-                                onClick = { onUpdateFilters { it.copy(minDiscount = pct) } },
-                                label = { Text(if (pct == 0) "Qualquer" else "${pct}%+") }
-                            )
-                        }
-                    }
-                }
-
-                // Sort option
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Ordenação", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OfferSortOption.entries.forEach { opt ->
-                            FilterChip(
-                                selected = filters.sortOption == opt,
-                                onClick = { onUpdateFilters { it.copy(sortOption = opt) } },
-                                label = { Text(opt.label) }
-                            )
-                        }
-                    }
-                }
-
-                // Flash only switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Só relâmpago", style = MaterialTheme.typography.titleSmall)
-                    Switch(
-                        checked = filters.flashOnly,
-                        onCheckedChange = { checked -> onUpdateFilters { it.copy(flashOnly = checked) } }
-                    )
-                }
-
-                Button(
-                    onClick = { showFilterSheet = false },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text("Aplicar")
-                }
-
-                Spacer(Modifier.height(16.dp))
-            }
-        }
+        FrontMkSearchFilterSheet(
+            filters = filters,
+            activeFilterCount = activeFilterChips.size,
+            onUpdateFilters = onUpdateFilters,
+            onResetFilters = onResetFilters,
+            onDismiss = { showFilterSheet = false }
+        )
     }
 }

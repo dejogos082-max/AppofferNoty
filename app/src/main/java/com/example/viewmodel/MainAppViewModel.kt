@@ -572,8 +572,7 @@ class MainAppViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    // Personalized Feed: user interest categories (DataStore + Firestore) ranked via C++17 engine
-    // with subtle background market-drop tie-breaker
+    // Personalized Feed: user interest categories (DataStore + Firestore)
     val selectedInterestCategories: StateFlow<Set<String>> = combine(
         userProfile,
         themePreferencesRepository.preferencesFlow.map { it.guestInterestCategories }.distinctUntilChanged()
@@ -581,47 +580,6 @@ class MainAppViewModel @Inject constructor(
         val cloudSet = profile?.interestCategories?.filter { it.isNotBlank() }?.toSet().orEmpty()
         if (cloudSet.isNotEmpty()) cloudSet else guestSet
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
-
-    val personalizedOffers: StateFlow<List<AffiliateOffer>> = combine(
-        offersState,
-        selectedInterestCategories,
-        favorites,
-        marketIntelligenceRepository.marketIndicators
-    ) { state, interests, favs, indicators ->
-        val offers = (state as? UiState.Success)?.data.orEmpty()
-        if (offers.isEmpty()) return@combine emptyList()
-        val favCategories = favs.map { it.category }.filter { it.isNotBlank() }.toSet()
-        val boostByOfferId = offers.associate { offer ->
-            offer.id to mergePriceHistoryWithPrecedence.computeMarketDropAffinityBoost(offer.category, indicators)
-        }
-        val ranked = rankPersonalizedFeed.rank(
-            offers = offers.map {
-                RankPersonalizedFeedUseCase.OfferRankInput(
-                    id = it.id,
-                    category = it.category,
-                    discountPercent = it.discountPercent.toInt(),
-                    stockCount = it.stockCount.toInt(),
-                    clickCount = it.clickCount,
-                    isFlashDeal = it.flashDeal
-                )
-            },
-            interestCategories = interests,
-            favoriteCategories = favCategories,
-            scorer = { discount, stock, clicks, isFlash, affinity ->
-                MetricsNativeBridge.computePersonalizedScore(
-                    discountPercent = discount,
-                    stockCount = stock,
-                    clickCount = clicks,
-                    isFlashDeal = isFlash,
-                    categoryAffinity = affinity
-                )
-            }
-        ).sortedByDescending { item ->
-            item.score + ((boostByOfferId[item.offerId] ?: 0.0) * 18.0)
-        }
-        val byId = offers.associateBy { it.id }
-        ranked.mapNotNull { byId[it.offerId] }.take(8)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     // Keeps the inspected offer continuously synchronized with the latest catalog price/fields
     private val activeInspectedOffer: StateFlow<AffiliateOffer?> = combine(
@@ -742,6 +700,109 @@ class MainAppViewModel @Inject constructor(
     val alertOfferIds: StateFlow<Set<String>> = productAlerts
         .map { list -> list.map { it.offerId }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    private data class UserInterestSignals(
+        val interestCategories: Set<String> = emptySet(),
+        val favoriteCategories: Set<String> = emptySet(),
+        val cartCategories: Set<String> = emptySet(),
+        val alertCategories: Set<String> = emptySet(),
+        val recentSearchQueries: List<String> = emptyList(),
+        val preferredPlatforms: Set<String> = emptySet()
+    ) {
+        val hasSignals: Boolean
+            get() = interestCategories.isNotEmpty() ||
+                favoriteCategories.isNotEmpty() ||
+                cartCategories.isNotEmpty() ||
+                alertCategories.isNotEmpty() ||
+                recentSearchQueries.isNotEmpty()
+    }
+
+    private val userInterestSignals: StateFlow<UserInterestSignals> = combine(
+        selectedInterestCategories,
+        favorites,
+        cartItems,
+        productAlerts,
+        searchHistory
+    ) { interests, favs, cart, alerts, recent ->
+        val preferredPlatforms = buildSet {
+            favs.forEach { if (it.platform.isNotBlank()) add(it.platform) }
+            cart.forEach { if (it.platform.isNotBlank()) add(it.platform) }
+            alerts.forEach { if (it.platform.isNotBlank()) add(it.platform) }
+        }
+        UserInterestSignals(
+            interestCategories = interests,
+            favoriteCategories = favs.map { it.category }.filter { it.isNotBlank() }.toSet(),
+            cartCategories = cart.map { it.category }.filter { it.isNotBlank() }.toSet(),
+            alertCategories = alerts.map { it.category }.filter { it.isNotBlank() }.toSet(),
+            recentSearchQueries = recent.map { it.displayQuery }.filter { it.isNotBlank() }.take(8),
+            preferredPlatforms = preferredPlatforms
+        )
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserInterestSignals())
+
+    val hasActiveInterestSignals: StateFlow<Boolean> = userInterestSignals
+        .map { it.hasSignals }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    // Full Vitrine product list organized by multi-signal user interest + C++17 NDK scoring
+    val interestOrderedVitrineOffers: StateFlow<List<AffiliateOffer>> = combine(
+        offersState,
+        _selectedHomePlatform,
+        userInterestSignals,
+        marketIntelligenceRepository.marketIndicators
+    ) { state, selectedPlatform, signals, indicators ->
+        val rawOffers = (state as? UiState.Success)?.data.orEmpty()
+        val offers = if (selectedPlatform == null) {
+            rawOffers
+        } else {
+            rawOffers.filter { it.platform == selectedPlatform.name }
+        }
+        if (offers.isEmpty()) return@combine emptyList()
+
+        val boostByOfferId = offers.associate { offer ->
+            offer.id to mergePriceHistoryWithPrecedence.computeMarketDropAffinityBoost(offer.category, indicators)
+        }
+        val ranked = rankPersonalizedFeed.rank(
+            offers = offers.map {
+                RankPersonalizedFeedUseCase.OfferRankInput(
+                    id = it.id,
+                    category = it.category,
+                    discountPercent = it.discountPercent.toInt(),
+                    stockCount = it.stockCount.toInt(),
+                    clickCount = it.clickCount,
+                    isFlashDeal = it.flashDeal,
+                    title = it.title,
+                    description = it.description,
+                    platform = it.platform
+                )
+            },
+            interestCategories = signals.interestCategories,
+            favoriteCategories = signals.favoriteCategories,
+            cartCategories = signals.cartCategories,
+            alertCategories = signals.alertCategories,
+            recentSearchQueries = signals.recentSearchQueries,
+            preferredPlatforms = signals.preferredPlatforms,
+            marketBoostByOfferId = boostByOfferId,
+            diversifyByCategory = true,
+            scorer = { discount, stock, clicks, isFlash, affinity ->
+                MetricsNativeBridge.computePersonalizedScore(
+                    discountPercent = discount,
+                    stockCount = stock,
+                    clickCount = clicks,
+                    isFlashDeal = isFlash,
+                    categoryAffinity = affinity
+                )
+            }
+        )
+        val byId = offers.associateBy { it.id }
+        ranked.mapNotNull { byId[it.offerId] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // Curated "Para Você" top carousel synchronized with the same interest ranking & platform filter
+    val personalizedOffers: StateFlow<List<AffiliateOffer>> = interestOrderedVitrineOffers
+        .map { it.take(10) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val historyEntries: StateFlow<List<HistoryEntry>> = activeUid
         .flatMapLatest { uid ->
@@ -913,6 +974,17 @@ class MainAppViewModel @Inject constructor(
             val uid = auth.currentUser?.uid.orEmpty()
             if (uid.isNotBlank()) {
                 firestoreRepository.updateInterestCategories(uid, current.toList())
+            }
+        }
+    }
+
+    fun clearInterestCategories() {
+        if (selectedInterestCategories.value.isEmpty()) return
+        viewModelScope.launch {
+            themePreferencesRepository.setGuestInterestCategories(emptySet())
+            val uid = auth.currentUser?.uid.orEmpty()
+            if (uid.isNotBlank()) {
+                firestoreRepository.updateInterestCategories(uid, emptyList())
             }
         }
     }

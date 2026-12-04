@@ -51,13 +51,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,6 +85,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -93,7 +97,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.example.core.designsystem.FrostedGlassCard
+import androidx.compose.ui.unit.sp
 import com.example.core.designsystem.LumeMotionTokens
 import com.example.core.designsystem.frontMkElasticPress
 import com.example.core.designsystem.rememberReducedMotionEnabled
@@ -106,7 +110,15 @@ import com.example.domain.intelligence.MkReasoningDisplayMode
 import com.example.domain.intelligence.MkResponseVisualBlock
 import com.example.domain.intelligence.MkRichResponseFormatter
 import com.example.domain.intelligence.MkStyledTextSegment
+import com.example.ui.components.MkAuraCardBackdrop
+import com.example.ui.components.MkAuraPalette
+import com.example.ui.components.MkFluidAuraOrb
+import com.example.ui.components.mkAuraLuminanceBorder
 import com.example.ui.components.resolveAuthContrastForeground
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -215,28 +227,13 @@ fun MkIntelligenceScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (state.isAnalyzing || state.isStreamingResponse) {
-                            MkGeminiSpinningHalo(size = 42.dp)
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(AuraBlue, AuraViolet, AuraCyan)
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = "MK Intelligence",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
+                        MkFluidAuraOrb(
+                            size = 44.dp,
+                            active = state.isAnalyzing || state.isStreamingResponse,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            showPulseWaves = state.isAnalyzing || state.isStreamingResponse,
+                            contentDescription = "MK Intelligence"
+                        )
 
                         Column {
                             Text(
@@ -770,59 +767,120 @@ private fun MkChatBubbleItem(
         Modifier
     }
 
+    val clipboardManager = LocalClipboardManager.current
+    var copiedRecently by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(copiedRecently) {
+        if (copiedRecently) {
+            delay(2_000L)
+            copiedRecently = false
+        }
+    }
+    val formattedTime = remember(message.timestampMillis) {
+        formatMkMessageClockTime(message.timestampMillis)
+    }
+
     if (message.isUser) {
+        val userShape = RoundedCornerShape(
+            topStart = 20.dp,
+            topEnd = 20.dp,
+            bottomStart = 20.dp,
+            bottomEnd = 6.dp
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(bubbleEntranceModifier),
             horizontalArrangement = Arrangement.End
         ) {
-            Box(
+            Surface(
+                shape = userShape,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.34f),
+                            AuraCyan.copy(alpha = 0.18f)
+                        )
+                    )
+                ),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = 18.dp,
-                            bottomEnd = 4.dp
-                        )
-                    )
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(AuraBlue, AuraViolet)
-                        )
-                    )
+                    .testTag("mk_user_message_card_${message.id}")
             ) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    AuraBlue,
+                                    AuraViolet
+                                )
+                            )
+                        )
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                        color = Color.White
+                    )
+                    if (formattedTime.isNotBlank()) {
+                        Text(
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.align(Alignment.End)
+                        )
+                    }
+                }
             }
         }
     } else {
+        val assistantShape = RoundedCornerShape(
+            topStart = 8.dp,
+            topEnd = 22.dp,
+            bottomStart = 22.dp,
+            bottomEnd = 22.dp
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(bubbleEntranceModifier),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FrostedGlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(
-                    topStart = 4.dp,
-                    topEnd = 18.dp,
-                    bottomStart = 18.dp,
-                    bottomEnd = 18.dp
-                ),
-                accentColor = AuraBlue
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(assistantShape)
+                    .mkAuraLuminanceBorder(
+                        active = message.isStreaming,
+                        cornerRadius = 22.dp,
+                        accentColor = AuraBlue,
+                        activeStrokeWidth = 1.6.dp,
+                        calmStrokeWidth = 1.dp
+                    )
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
+                    .testTag("mk_assistant_message_card_${message.id}")
             ) {
+                if (message.isStreaming) {
+                    MkAuraCardBackdrop(
+                        active = true,
+                        accentColor = AuraBlue,
+                        intensity = 0.15f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Editorial header row with mini Aura orb + discreet status pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -830,36 +888,77 @@ private fun MkChatBubbleItem(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = AuraViolet,
-                                modifier = Modifier.size(15.dp)
+                            MkFluidAuraOrb(
+                                size = 24.dp,
+                                active = message.isStreaming,
+                                accentColor = AuraBlue,
+                                showPulseWaves = false,
+                                contentDescription = null
                             )
                             Text(
                                 text = "MK Intelligence",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = AuraBlue
-                            )
-                        }
-
-                        if (!message.modelBackendUsed.isNullOrBlank()) {
-                            Text(
-                                text = buildString {
-                                    append(message.modelBackendUsed)
-                                    if (message.tokensPerSecond > 0.0) {
-                                        append(" • ${String.format("%.0f", message.tokensPerSecond)} tok/s")
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (message.isStreaming) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MkAuraPalette.Sapphire.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.75.dp, MkAuraPalette.Cyan.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "Respondendo",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MkAuraPalette.Sapphire,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        val statusChipText = remember(
+                            message.modelBackendUsed,
+                            message.tokensPerSecond,
+                            formattedTime
+                        ) {
+                            buildString {
+                                if (message.tokensPerSecond > 0.0) {
+                                    append("${String.format("%.0f", message.tokensPerSecond)} tok/s")
+                                } else if (message.modelBackendUsed.isNotBlank()) {
+                                    append(message.modelBackendUsed.take(18))
+                                }
+                                if (formattedTime.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(formattedTime)
+                                }
+                            }
+                        }
+                        if (statusChipText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
+                            ) {
+                                Text(
+                                    text = statusChipText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
+
+                    HorizontalDivider(
+                        thickness = 0.7.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
 
                     val showToolChips = message.executedTools.isNotEmpty() &&
                         (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
@@ -881,15 +980,15 @@ private fun MkChatBubbleItem(
 
                     if (!message.contradictionResolvedNote.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(0.8.dp, AuraViolet.copy(alpha = 0.35f))
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(0.8.dp, AuraViolet.copy(alpha = 0.34f))
                         ) {
                             Text(
                                 text = "Memória atualizada: ${message.contradictionResolvedNote}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -901,73 +1000,138 @@ private fun MkChatBubbleItem(
                             .testTag("mk_response_structured_body")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!message.intentSummary.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                                modifier = Modifier.weight(1f, fill = false)
-                            ) {
-                                Text(
-                                    text = message.intentSummary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        } else {
-                            Spacer(Modifier.width(4.dp))
-                        }
-
-                        if (!message.isStreaming && message.id != "mk_welcome") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { onSubmitFeedback(message.id, true) },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("mk_feedback_up_${message.id}")
+                    // Editorial footer: discreet intent status + Copy + existing feedback actions
+                    val hasFooterActions = !message.isStreaming && message.text.isNotBlank()
+                    if (!message.intentSummary.isNullOrBlank() || hasFooterActions) {
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!message.intentSummary.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    modifier = Modifier.weight(1f, fill = false)
                                 ) {
-                                    Icon(
-                                        imageVector = if (message.userFeedbackRating == 1) {
-                                            Icons.Filled.ThumbUp
-                                        } else {
-                                            Icons.Filled.ThumbUpOffAlt
-                                        },
-                                        contentDescription = "Resposta útil",
-                                        tint = if (message.userFeedbackRating == 1) {
-                                            AuraBlue
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = message.intentSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
                                 }
+                            } else {
+                                Spacer(Modifier.width(4.dp))
+                            }
 
-                                IconButton(
-                                    onClick = { onSubmitFeedback(message.id, false) },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("mk_feedback_down_${message.id}")
+                            if (hasFooterActions) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ThumbDownOffAlt,
-                                        contentDescription = "Corrigir resposta",
-                                        tint = if (message.userFeedbackRating == -1) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                    val copyInteraction = remember(message.id) { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(message.text))
+                                            copiedRecently = true
                                         },
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                        interactionSource = copyInteraction,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (copiedRecently) {
+                                            MkAuraPalette.Emerald.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        border = BorderStroke(
+                                            width = 0.75.dp,
+                                            color = if (copiedRecently) {
+                                                MkAuraPalette.Emerald.copy(alpha = 0.45f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .frontMkElasticPress(interactionSource = copyInteraction, pressedScale = 0.92f)
+                                            .testTag("mk_copy_message_${message.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (copiedRecently) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                                contentDescription = if (copiedRecently) "Texto copiado" else "Copiar resposta",
+                                                tint = if (copiedRecently) {
+                                                    MkAuraPalette.Emerald
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (copiedRecently) "Copiado" else "Copiar",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (copiedRecently) {
+                                                    MkAuraPalette.Emerald
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (message.id != "mk_welcome") {
+                                        IconButton(
+                                            onClick = { onSubmitFeedback(message.id, true) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(36.dp)
+                                                .testTag("mk_feedback_up_${message.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (message.userFeedbackRating == 1) {
+                                                    Icons.Filled.ThumbUp
+                                                } else {
+                                                    Icons.Filled.ThumbUpOffAlt
+                                                },
+                                                contentDescription = "Resposta útil",
+                                                tint = if (message.userFeedbackRating == 1) {
+                                                    AuraBlue
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { onSubmitFeedback(message.id, false) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(36.dp)
+                                                .testTag("mk_feedback_down_${message.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ThumbDownOffAlt,
+                                                contentDescription = "Corrigir resposta",
+                                                tint = if (message.userFeedbackRating == -1) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1005,10 +1169,10 @@ private fun MkChatBubbleItem(
                             onClick = { onPromptChipClick(prompt) },
                             interactionSource = chipInteraction,
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                             border = BorderStroke(
                                 width = 0.9.dp,
-                                color = AuraBlue.copy(alpha = 0.32f)
+                                color = AuraBlue.copy(alpha = 0.30f)
                             ),
                             modifier = Modifier
                                 .frontMkElasticPress(interactionSource = chipInteraction, pressedScale = 0.94f)
@@ -1018,7 +1182,7 @@ private fun MkChatBubbleItem(
                                 text = prompt,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                             )
                         }
                     }
@@ -1026,6 +1190,13 @@ private fun MkChatBubbleItem(
             }
         }
     }
+}
+
+internal fun formatMkMessageClockTime(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("HH:mm", Locale.forLanguageTag("pt-BR")).format(Date(timestampMillis))
+    }.getOrDefault("")
 }
 
 @Composable
@@ -1041,7 +1212,7 @@ private fun MkStructuredResponseContent(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         blocks.forEach { block ->
             when (block) {
@@ -1053,34 +1224,39 @@ private fun MkStructuredResponseContent(
                                 boldColor = onSurface
                             )
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                         color = onSurface
                     )
                 }
 
                 is MkResponseVisualBlock.BulletItem -> {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
                         border = BorderStroke(
                             width = 0.7.dp,
-                            color = AuraBlue.copy(alpha = 0.22f)
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(AuraBlue)
+                                    .padding(top = 3.dp)
+                                    .width(3.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(MkAuraPalette.Sapphire, MkAuraPalette.Cyan)
+                                        )
+                                    )
                             )
 
                             Text(
@@ -1113,7 +1289,7 @@ private fun MkStructuredResponseContent(
                                         }
                                     }
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                 color = onSurface.copy(alpha = 0.92f),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1122,17 +1298,27 @@ private fun MkStructuredResponseContent(
                 }
 
                 is MkResponseVisualBlock.ClosingQuestion -> {
-                    Text(
-                        text = remember(block.segments) {
-                            buildStyledAnnotatedString(
-                                segments = block.segments,
-                                boldColor = AuraBlue
-                            )
-                        },
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = onSurface,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MkAuraPalette.Sapphire.copy(alpha = 0.08f),
+                        border = BorderStroke(0.75.dp, MkAuraPalette.Sapphire.copy(alpha = 0.22f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = remember(block.segments) {
+                                buildStyledAnnotatedString(
+                                    segments = block.segments,
+                                    boldColor = AuraBlue
+                                )
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 20.sp
+                            ),
+                            color = onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
                 }
             }
         }

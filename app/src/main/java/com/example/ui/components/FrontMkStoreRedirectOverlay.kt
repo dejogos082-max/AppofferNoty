@@ -127,10 +127,11 @@ data class FrontMkAdSlotContent(
 )
 
 /**
- * Pure helper for 5-second redirect countdown math (unit-testable on JVM).
+ * Pure helper for 10-second redirect countdown math (unit-testable on JVM).
  */
 object FrontMkRedirectTimerMath {
-    const val DEFAULT_DURATION_MS: Long = 5_000L
+    const val DEFAULT_DURATION_MS: Long = 10_000L
+    const val DEFAULT_DURATION_SECONDS: Int = (DEFAULT_DURATION_MS / 1_000L).toInt()
 
     fun remainingSeconds(elapsedMs: Long, totalDurationMs: Long = DEFAULT_DURATION_MS): Int {
         val remainingMs = (totalDurationMs - elapsedMs).coerceAtLeast(0L)
@@ -159,7 +160,9 @@ fun FrontMkStoreRedirectOverlay(
 ) {
     BackHandler(onBack = onCancel)
 
-    var secondsLeft by remember(request.targetUrl) { mutableIntStateOf(5) }
+    var secondsLeft by remember(request.targetUrl) {
+        mutableIntStateOf(FrontMkRedirectTimerMath.DEFAULT_DURATION_SECONDS)
+    }
     var hasDispatched by remember(request.targetUrl) { mutableStateOf(false) }
     val ringProgress = remember(request.targetUrl) { Animatable(1f) }
 
@@ -198,45 +201,6 @@ fun FrontMkStoreRedirectOverlay(
     }
 
     val storeAccent = request.platform?.let { platformAccentColor(it) } ?: MaterialTheme.colorScheme.primary
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = MaterialTheme.colorScheme.secondary
-
-    val sponsoredSlots = remember(spotlightOffers, request.productTitle, primaryColor, secondaryColor) {
-        val candidateOffer = spotlightOffers.firstOrNull {
-            it.active && it.title != request.productTitle && it.discountPercent >= 15L
-        }
-        listOf(
-            if (candidateOffer != null) {
-                FrontMkAdSlotContent(
-                    slotId = "frontmk_redirect_slot_1",
-                    badgeLabel = "Patrocinado • Destaque",
-                    headline = candidateOffer.title,
-                    supportingCopy = "Oferta verificada por ${Formatters.formatBrl(candidateOffer.promoPrice)} (-${candidateOffer.discountPercent}% OFF) em ${candidateOffer.platformEnum().displayName}.",
-                    accentColor = primaryColor,
-                    highlightTag = "Slot Nativo #1",
-                    imageUrl = candidateOffer.imageUrl,
-                    affiliateUrl = candidateOffer.affiliateUrl
-                )
-            } else {
-                FrontMkAdSlotContent(
-                    slotId = "frontmk_redirect_slot_1",
-                    badgeLabel = "Patrocinado • Parceiro",
-                    headline = "Espaço reservado para anúncio em destaque",
-                    supportingCopy = "Card nativo preparado para campanhas patrocinadas e ofertas parceiras FrontMK.",
-                    accentColor = primaryColor,
-                    highlightTag = "Slot Nativo #1"
-                )
-            },
-            FrontMkAdSlotContent(
-                slotId = "frontmk_redirect_slot_2",
-                badgeLabel = "Anúncio • FrontMK",
-                headline = "Alertas de queda de preço e cupons verificados",
-                supportingCopy = "Área modular preparada para banner patrocinado ou anúncio contextual durante o redirecionamento.",
-                accentColor = secondaryColor,
-                highlightTag = "Slot Nativo #2"
-            )
-        )
-    }
 
     Surface(
         modifier = modifier
@@ -452,24 +416,12 @@ fun FrontMkStoreRedirectOverlay(
                         }
                     }
 
-                    // 2 Modular Ad-Ready Sponsored Cards with subtle staggered entrance
-                    Column(
+                    // Discreet 320x50 Banner integrated seamlessly into the 5-second transition
+                    FrontMkAdBannerSlot(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("redirect_sponsored_slots_container"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        sponsoredSlots.forEachIndexed { idx, slot ->
-                            FrontMkSponsoredSlotCard(
-                                slot = slot,
-                                modifier = Modifier.graphicsLayer {
-                                    val stagger = (cardsReveal.value * 1.18f - idx * 0.14f).coerceIn(0f, 1f)
-                                    alpha = stagger
-                                    translationY = (1f - stagger) * (22 + idx * 8).dp.toPx()
-                                }
-                            )
-                        }
-                    }
+                            .testTag("redirect_sponsored_slots_container")
+                    )
 
                     Spacer(Modifier.height(4.dp))
                 }

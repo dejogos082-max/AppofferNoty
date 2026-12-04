@@ -870,6 +870,8 @@ private fun VitrineTabHost(
     val activeCampaigns by mainViewModel.activeCampaigns.collectAsStateWithLifecycle()
     val availableCategories by mainViewModel.availableCategories.collectAsStateWithLifecycle()
     val personalizedOffers by mainViewModel.personalizedOffers.collectAsStateWithLifecycle()
+    val interestOrderedOffers by mainViewModel.interestOrderedVitrineOffers.collectAsStateWithLifecycle()
+    val hasActiveInterestSignals by mainViewModel.hasActiveInterestSignals.collectAsStateWithLifecycle()
     val selectedInterestCategories by mainViewModel.selectedInterestCategories.collectAsStateWithLifecycle()
     val productAlerts by mainViewModel.productAlerts.collectAsStateWithLifecycle()
     val inspectedPriceHistory by mainViewModel.inspectedPriceHistory.collectAsStateWithLifecycle()
@@ -938,8 +940,11 @@ private fun VitrineTabHost(
         onNavigateToSearch = onNavigateToSearch,
         availableCategories = availableCategories,
         personalizedOffers = personalizedOffers,
+        interestOrderedOffers = interestOrderedOffers,
+        hasActiveInterestSignals = hasActiveInterestSignals,
         selectedInterestCategories = selectedInterestCategories,
         onToggleInterestCategory = mainViewModel::toggleInterestCategory,
+        onClearInterestCategories = mainViewModel::clearInterestCategories,
         productAlertsByOfferId = productAlertsByOfferId,
         inspectedPriceHistory = inspectedPriceHistory,
         inspectedPriceStats = inspectedPriceStats,

@@ -13,10 +13,18 @@ import com.example.domain.intelligence.MkGeminiBackendChannel
 import com.example.domain.intelligence.MkGeminiCloudBridge
 import com.example.domain.intelligence.MkGeminiTransportMode
 import com.example.domain.usecases.MergePriceHistoryWithPrecedenceUseCase
+import com.example.data.model.AffiliatePlatform
+import com.example.domain.usecases.RankPersonalizedFeedUseCase
+import com.example.ui.components.FrontMkActiveFilterKind
+import com.example.ui.components.FrontMkAuthPasswordStrength
 import com.example.ui.components.FrontMkFlashThemeHarmonics
 import com.example.ui.components.FrontMkFlashVisualStyle
 import com.example.ui.components.FrontMkImageNegativeCache
+import com.example.ui.components.FrontMkPrismaticGlassMath
 import com.example.ui.components.FrontMkRedirectTimerMath
+import com.example.ui.components.FrontMkSearchFilterSummary
+import com.example.viewmodel.OfferSortOption
+import com.example.viewmodel.SearchFilterState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -166,21 +174,24 @@ class FrontMkScrollAndHybridAiTest {
     }
 
     @Test
-    fun redirectTimerMath_computesAccurateFiveSecondCountdownAndProgress() {
-        assertEquals(5, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 0L))
+    fun redirectTimerMath_computesAccurateTenSecondCountdownAndProgress() {
+        assertEquals(10, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 0L))
         assertEquals(1.0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 0L), 0.001f)
 
-        assertEquals(4, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 1_000L))
-        assertEquals(0.8f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 1_000L), 0.001f)
+        assertEquals(9, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 1_000L))
+        assertEquals(0.9f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 1_000L), 0.001f)
 
-        assertEquals(1, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 4_999L))
-        assertTrue(FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 4_999L) > 0f)
+        assertEquals(5, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 5_000L))
+        assertEquals(0.5f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 5_000L), 0.001f)
 
-        assertEquals(0, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 5_000L))
-        assertEquals(0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 5_000L), 0.001f)
+        assertEquals(1, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 9_999L))
+        assertTrue(FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 9_999L) > 0f)
 
-        assertEquals(0, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 6_500L))
-        assertEquals(0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 6_500L), 0.001f)
+        assertEquals(0, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 10_000L))
+        assertEquals(0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 10_000L), 0.001f)
+
+        assertEquals(0, FrontMkRedirectTimerMath.remainingSeconds(elapsedMs = 12_000L))
+        assertEquals(0f, FrontMkRedirectTimerMath.remainingFraction(elapsedMs = 12_000L), 0.001f)
     }
 
     @Test
@@ -373,5 +384,153 @@ class FrontMkScrollAndHybridAiTest {
                 abs(lightPalette.titleColor.luminance() - lightPalette.bgStart.luminance()) > 0.35f
             )
         }
+    }
+
+    @Test
+    fun bottomBarScrollMotion_tracksDragRespectsDeadZoneSnapsByVelocityAndCascadesCenterOut() {
+        // Scrolling down (negative deltaY) tracks 1:1 with travel distance
+        val tucked = FrontMkMotionMath.nextBottomBarProgress(
+            currentProgress = 1f,
+            deltaY = -50f,
+            travelDistancePx = 100f,
+            upwardAccumulatedPx = 0f,
+            upwardDeadZonePx = 20f
+        )
+        assertEquals(0.5f, tucked.progress, 0.001f)
+        assertEquals(0f, tucked.upwardAccumulatedPx, 0.001f)
+
+        // When hidden, small upward scroll inside dead-zone keeps bar tucked without flicker
+        val insideDeadZone = FrontMkMotionMath.nextBottomBarProgress(
+            currentProgress = 0f,
+            deltaY = 12f,
+            travelDistancePx = 100f,
+            upwardAccumulatedPx = 0f,
+            upwardDeadZonePx = 20f
+        )
+        assertEquals(0f, insideDeadZone.progress, 0.001f)
+        assertEquals(12f, insideDeadZone.upwardAccumulatedPx, 0.001f)
+
+        // Crossing dead-zone smoothly reveals excess delta
+        val pastDeadZone = FrontMkMotionMath.nextBottomBarProgress(
+            currentProgress = 0f,
+            deltaY = 28f,
+            travelDistancePx = 100f,
+            upwardAccumulatedPx = insideDeadZone.upwardAccumulatedPx,
+            upwardDeadZonePx = 20f
+        )
+        assertEquals(0.20f, pastDeadZone.progress, 0.001f)
+
+        // Velocity-aware elastic snap
+        assertEquals(1f, FrontMkMotionMath.resolveBottomBarSnapTarget(currentProgress = 0.2f, flingVelocityY = 700f), 0.001f)
+        assertEquals(0f, FrontMkMotionMath.resolveBottomBarSnapTarget(currentProgress = 0.8f, flingVelocityY = -700f), 0.001f)
+        assertEquals(1f, FrontMkMotionMath.resolveBottomBarSnapTarget(currentProgress = 0.55f, flingVelocityY = 0f), 0.001f)
+        assertEquals(0f, FrontMkMotionMath.resolveBottomBarSnapTarget(currentProgress = 0.25f, flingVelocityY = 0f), 0.001f)
+
+        // Center-outward stagger leads in the middle and completes cleanly at 1f
+        val centerMid = FrontMkMotionMath.staggeredNavItemProgress(barProgress = 0.5f, itemIndex = 2, totalCount = 5)
+        val edgeMid = FrontMkMotionMath.staggeredNavItemProgress(barProgress = 0.5f, itemIndex = 0, totalCount = 5)
+        assertTrue("Center nav slot should lead outer slots during rise", centerMid > edgeMid)
+        assertEquals(1f, FrontMkMotionMath.staggeredNavItemProgress(barProgress = 1f, itemIndex = 0, totalCount = 5), 0.001f)
+    }
+
+    @Test
+    fun searchFilterSummary_countsAndBuildsRemovableActiveChipsAccurately() {
+        val emptyFilters = SearchFilterState()
+        assertEquals(0, FrontMkSearchFilterSummary.countActiveFilters(emptyFilters))
+        assertTrue(FrontMkSearchFilterSummary.buildActiveChips(emptyFilters).isEmpty())
+
+        val richFilters = SearchFilterState(
+            query = "fone",
+            selectedCategory = "Áudio",
+            selectedPlatform = AffiliatePlatform.MERCADO_LIVRE,
+            minPrice = 100f,
+            maxPrice = 1500f,
+            minDiscount = 30,
+            flashOnly = true,
+            sortOption = OfferSortOption.LOWEST_PRICE
+        )
+        val chips = FrontMkSearchFilterSummary.buildActiveChips(richFilters)
+        assertEquals(6, chips.size)
+        assertEquals(
+            setOf(
+                FrontMkActiveFilterKind.CATEGORY,
+                FrontMkActiveFilterKind.PLATFORM,
+                FrontMkActiveFilterKind.PRICE_RANGE,
+                FrontMkActiveFilterKind.MIN_DISCOUNT,
+                FrontMkActiveFilterKind.FLASH_ONLY,
+                FrontMkActiveFilterKind.SORT
+            ),
+            chips.map { it.kind }.toSet()
+        )
+    }
+
+    @Test
+    fun prismaticGlassMath_computesParallaxDepthAndRespectsReducedMotion() {
+        val neutral = FrontMkPrismaticGlassMath.computeFrame(
+            primaryPhaseRad = 0.5f,
+            secondaryPhaseRad = 1.2f,
+            pageOffset = 0f,
+            reducedMotion = false
+        )
+        val swipedRight = FrontMkPrismaticGlassMath.computeFrame(
+            primaryPhaseRad = 0.5f,
+            secondaryPhaseRad = 1.2f,
+            pageOffset = 0.65f,
+            reducedMotion = false
+        )
+        assertTrue(
+            "Far caustic should parallax oppositely to mid facet on swipe",
+            swipedRight.farOrbOffsetXFraction < neutral.farOrbOffsetXFraction &&
+                swipedRight.primaryFacetShiftXFraction > neutral.primaryFacetShiftXFraction
+        )
+        assertTrue(
+            "Tilting the card should gently boost glass rim highlight",
+            swipedRight.rimHighlightAlpha > neutral.rimHighlightAlpha
+        )
+
+        val staticA = FrontMkPrismaticGlassMath.computeFrame(0.1f, 0.2f, 0.5f, reducedMotion = true)
+        val staticB = FrontMkPrismaticGlassMath.computeFrame(3.1f, 4.7f, -0.8f, reducedMotion = true)
+        assertEquals(staticA, staticB)
+        assertEquals(0.24f, FrontMkPrismaticGlassMath.sparkAlpha(2, 1.8f, reducedMotion = true), 0.001f)
+    }
+
+    @Test
+    fun interestRanking_combinesInterestsCartSearchAndInterleavesCategories() {
+        val useCase = RankPersonalizedFeedUseCase()
+        val offers = listOf(
+            RankPersonalizedFeedUseCase.OfferRankInput("t1", "Tecnologia", 25, 10, 40, false, title = "Notebook Gamer RTX"),
+            RankPersonalizedFeedUseCase.OfferRankInput("t2", "Tecnologia", 30, 8, 50, false, title = "Monitor 4K IPS"),
+            RankPersonalizedFeedUseCase.OfferRankInput("t3", "Tecnologia", 28, 9, 45, false, title = "Teclado Mecânico"),
+            RankPersonalizedFeedUseCase.OfferRankInput("a1", "Áudio", 22, 12, 30, false, title = "Fone Bluetooth ANC"),
+            RankPersonalizedFeedUseCase.OfferRankInput("c1", "Casa", 35, 6, 80, true, title = "Cafeteira Espresso"),
+            RankPersonalizedFeedUseCase.OfferRankInput("m1", "Moda", 45, 5, 90, true, title = "Tênis Corrida Pro")
+        )
+
+        val ranked = useCase.rank(
+            offers = offers,
+            interestCategories = setOf("Tecnologia", "Áudio"),
+            favoriteCategories = emptySet(),
+            cartCategories = setOf("Casa"),
+            recentSearchQueries = listOf("fone bluetooth"),
+            diversifyByCategory = true
+        )
+
+        // All matched items (Tecnologia, Áudio, Casa) must precede unmatched Moda even with Moda's higher discount
+        val modaIndex = ranked.indexOfFirst { it.offerId == "m1" }
+        assertEquals("Unmatched discovery offer should trail matched interest items", ranked.lastIndex, modaIndex)
+
+        // Diversity interleaving prevents 3 consecutive Tecnologia items before showing Áudio/Casa
+        val topThreeIds = ranked.take(3).map { it.offerId }
+        val techInTopThree = topThreeIds.count { it.startsWith("t") }
+        assertTrue("Expected at most 2 consecutive Tecnologia items in top 3, got $topThreeIds", techInTopThree <= 2)
+    }
+
+    @Test
+    fun authPasswordStrength_classifiesWeakMediumGoodAndStrongPasswords() {
+        assertEquals(0, FrontMkAuthPasswordStrength.evaluate("").level)
+        assertEquals(1, FrontMkAuthPasswordStrength.evaluate("12345").level)
+        assertEquals(2, FrontMkAuthPasswordStrength.evaluate("abcdef12").level)
+        assertEquals(3, FrontMkAuthPasswordStrength.evaluate("Abcdef12").level)
+        assertEquals(4, FrontMkAuthPasswordStrength.evaluate("FrontMk#2026!").level)
     }
 }
