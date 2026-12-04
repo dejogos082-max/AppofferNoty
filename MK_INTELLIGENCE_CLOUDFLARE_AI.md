@@ -274,3 +274,11 @@ O workflow dedicado validou o bundle Wrangler, mas falhou ao publicar o secret `
 - Confirmar conclusão do workflow Android após restauração do Firebase config.
 - Corrigir permissões do secret Cloudflare e executar novamente `Deploy FrontMK MK Intelligence Workers AI`.
 - Após deploy, confirmar `/health` e realizar uma chamada real autenticada/limitada ao chat.
+
+### Publicação direta e estado atual do Worker
+- A conta Cloudflare conectada permitiu publicar diretamente os três módulos atuais do GitHub (`mkAiWorker.js`, `workersAiGateway.js`, `mcp.js`) no Worker dedicado `frontmk-mk-ai`.
+- O upload criou deployment `4a21fe8a-6292-4625-b47e-408f92172da5` com 100% do tráfego e entrypoint `mkAiWorker.js`.
+- A configuração de bindings foi atualizada para incluir o binding `AI` e os parâmetros Firestore/rate limit.
+- **A chave Firebase do Worker ainda precisa ser configurada.** O Worker anterior tinha `FIREBASE_API_KEY` como binding `plain_text`, o que impediu a criação imediata do secret com o mesmo nome. O upload do novo código removeu esse binding antigo. O workflow dedicado agora cria `FIREBASE_API_KEY` como secret, mas está bloqueado pelo token Cloudflare inválido/sem permissão do GitHub Actions. Até esse secret ser configurado, consultas MCP ao Firestore não funcionam; chat generativo pode responder sem contexto de catálogo/memória.
+- Não expor a Firebase API key no APK, no chat ou em logs. Configurar somente como Worker secret via workflow depois de corrigir `CLOUDFLARE_API_TOKEN`.
+
