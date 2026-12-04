@@ -79,6 +79,18 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler deploy --config wrangler.mk-ai.ci.toml
 
+      - name: Smoke test live Workers AI chat
+        run: |
+          response="$(curl --fail --silent --show-error --max-time 60 \\
+            -H 'Content-Type: application/json' \\
+            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \\
+            https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat)"
+          printf '%s' "$response" | grep -q '"text"' || {
+            echo "::error::MK chat endpoint did not return an SSE text frame"
+            exit 1
+          }
+          echo "Live MK Workers AI chat inference passed."
+
       - name: Verify deployed MK Worker health
         run: |
           curl --fail --silent --show-error --max-time 25 https://frontmk-mk-ai.frontmk-rafael.workers.dev/health |
