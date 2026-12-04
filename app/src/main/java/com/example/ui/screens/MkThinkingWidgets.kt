@@ -123,84 +123,118 @@ fun MkGeminiSpinningHalo(
 }
 
 /**
- * Live Thinking card displayed while MK Intelligence is reasoning.
- * Features the signature 5-lobe GPU-blurred fluid Aura orb, ambient aura wash behind the frosted glass
- * container, rotating chromatic luminance border, and staggered animated live reasoning steps.
+ * Live Thinking panel displayed while MK Intelligence is reasoning.
+ * Intentionally renders ZERO Aura orbs inside itself so the Aura appears in only ONE place
+ * (beside the "MK Intelligence" title in the active message card while thinking).
  */
 @Composable
 fun MkGeminiThinkingLiveCard(
     currentLabel: String,
     liveSteps: List<MkThinkingStep>,
     modifier: Modifier = Modifier,
-    auraVisible: Boolean = true,
+    embedded: Boolean = false,
+    auraVisible: Boolean = false,
     onAuraBoundsChanged: ((Rect) -> Unit)? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
+    val reducedMotion = rememberReducedMotionEnabled()
     val chevronAngle by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = LumeMotionTokens.fastSpatial(),
         label = "live_thinking_chevron"
     )
+    val livePulseAlpha = if (!reducedMotion) {
+        val t = rememberInfiniteTransition(label = "mk_thinking_live_dot")
+        t.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820, easing = EaseInOutSine),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mk_thinking_live_dot_alpha"
+        ).value
+    } else {
+        0.85f
+    }
     val stepsScrollState = rememberScrollState()
     LaunchedEffect(liveSteps.size, expanded) {
         if (expanded && liveSteps.isNotEmpty()) {
             stepsScrollState.animateScrollTo(stepsScrollState.maxValue)
         }
     }
-    val shape = RoundedCornerShape(20.dp)
+    val cornerRadius = if (embedded) 14.dp else 20.dp
+    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
-            .mkAuraLuminanceBorder(
-                active = true,
-                cornerRadius = 20.dp,
-                accentColor = MaterialTheme.colorScheme.primary
+            .background(
+                if (embedded) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+                }
+            )
+            .then(
+                if (embedded) {
+                    Modifier
+                } else {
+                    Modifier.mkAuraLuminanceBorder(
+                        active = true,
+                        cornerRadius = cornerRadius,
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
             )
             .testTag("mk_live_thinking_card")
     ) {
-        // Multi-lobe GPU-blurred aura backdrop synchronized with the moving aura
-        MkAuraCardBackdrop(
-            active = true,
-            accentColor = MaterialTheme.colorScheme.primary,
-            intensity = 0.20f,
-            modifier = Modifier.matchParentSize()
-        )
+        if (!embedded) {
+            MkAuraCardBackdrop(
+                active = true,
+                accentColor = MaterialTheme.colorScheme.primary,
+                intensity = 0.16f,
+                modifier = Modifier.matchParentSize()
+            )
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = LumeMotionTokens.expressiveSpatial())
-                .padding(horizontal = 15.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { expanded = !expanded }
-                    .padding(vertical = 2.dp),
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                MkFluidAuraOrb(
-                    size = 40.dp,
-                    active = true,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    showPulseWaves = true,
+                // Minimal subtle status pulse dot (NOT an Aura)
+                Box(
                     modifier = Modifier
-                        .onGloballyPositioned { coords ->
-                            onAuraBoundsChanged?.invoke(coords.boundsInRoot())
-                        }
-                        .alpha(if (auraVisible) 1f else 0f)
-                )
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(MkAuraPalette.ThinkingCrimson.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MkAuraPalette.ThinkingCrimson.copy(alpha = livePulseAlpha))
+                    )
+                }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -217,10 +251,10 @@ fun MkGeminiThinkingLiveCard(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MkAuraPalette.Sapphire.copy(alpha = 0.12f),
-                            border = BorderStroke(0.75.dp, MkAuraPalette.Cyan.copy(alpha = 0.36f))
+                            border = BorderStroke(0.75.dp, MkAuraPalette.Cyan.copy(alpha = 0.34f))
                         ) {
                             Text(
-                                text = if (liveSteps.isNotEmpty()) "${liveSteps.size} etapas" else "Ao vivo",
+                                text = if (liveSteps.isNotEmpty()) "${liveSteps.size} etapas" else "Em andamento",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MkAuraPalette.Sapphire,
                                 maxLines = 1,
@@ -241,9 +275,9 @@ fun MkGeminiThinkingLiveCard(
 
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                     border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -264,8 +298,8 @@ fun MkGeminiThinkingLiveCard(
                 exit = fadeOut(LumeMotionTokens.gentleEffects()) + shrinkVertically(LumeMotionTokens.fastSpatial())
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.66f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                     border = BorderStroke(
                         width = 0.75.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
@@ -275,7 +309,7 @@ fun MkGeminiThinkingLiveCard(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 224.dp)
+                            .heightIn(max = 240.dp)
                             .verticalScroll(stepsScrollState)
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -354,12 +388,20 @@ fun MkCollapsibleThinkingPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    MkFluidAuraOrb(
-                        size = 24.dp,
-                        active = expanded,
-                        showPulseWaves = false,
-                        contentDescription = null
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(MkAuraPalette.Sapphire.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Psychology,
+                            contentDescription = null,
+                            tint = MkAuraPalette.Sapphire,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "Raciocínio concluído",
@@ -646,37 +688,25 @@ private fun iconForQuickChip(chip: MkQuickFilterChip): ImageVector = when (chip.
 }
 
 /**
- * Discrete real-time typing / generation indicator powered by the compact 5-lobe fluid Aura orb
- * and subtle luminous aura border.
+ * Discrete real-time typing / generation indicator (renders no Aura to preserve single-Aura rule).
  */
 @Composable
 fun MkDiscreteTypingIndicator(
     currentLabel: String,
     backendLabel: String,
     modifier: Modifier = Modifier,
-    auraVisible: Boolean = true,
+    auraVisible: Boolean = false,
     onAuraBoundsChanged: ((Rect) -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    Box(
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .mkAuraLuminanceBorder(
-                active = true,
-                cornerRadius = 18.dp,
-                accentColor = MaterialTheme.colorScheme.primary,
-                activeStrokeWidth = 1.3.dp
-            )
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
-            .testTag("mk_discrete_typing_indicator")
+            .testTag("mk_discrete_typing_indicator"),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(0.8.dp, MkAuraPalette.Sapphire.copy(alpha = 0.24f))
     ) {
-        MkAuraCardBackdrop(
-            active = true,
-            accentColor = MaterialTheme.colorScheme.primary,
-            intensity = 0.16f,
-            modifier = Modifier.matchParentSize()
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -684,32 +714,20 @@ fun MkDiscreteTypingIndicator(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            MkFluidAuraOrb(
-                size = 32.dp,
-                active = true,
-                showPulseWaves = true,
+            Box(
                 modifier = Modifier
-                    .onGloballyPositioned { coords ->
-                        onAuraBoundsChanged?.invoke(coords.boundsInRoot())
-                    }
-                    .alpha(if (auraVisible) 1f else 0f)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(MkAuraPalette.ThinkingCrimson)
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = currentLabel.ifBlank { "Preparando a melhor resposta…" },
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "MK Intelligence",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MkAuraPalette.Sapphire,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = currentLabel.ifBlank { "Preparando a melhor resposta…" },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

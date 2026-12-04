@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutSine
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -12,11 +13,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -113,6 +116,7 @@ import com.example.core.designsystem.frontMkElasticPress
 import com.example.core.designsystem.rememberReducedMotionEnabled
 import com.example.data.model.AffiliateOffer
 import com.example.domain.intelligence.MkChatMessage
+import com.example.domain.intelligence.MkExecutedToolCall
 import com.example.domain.intelligence.MkGeminiTransportMode
 import com.example.domain.intelligence.MkIntelligenceUiState
 import com.example.domain.intelligence.MkKnowledgePackTier
@@ -120,6 +124,7 @@ import com.example.domain.intelligence.MkReasoningDisplayMode
 import com.example.domain.intelligence.MkResponseVisualBlock
 import com.example.domain.intelligence.MkRichResponseFormatter
 import com.example.domain.intelligence.MkStyledTextSegment
+import com.example.domain.intelligence.MkThinkingStep
 import com.example.ui.components.MkAuraCardBackdrop
 import com.example.ui.components.MkAuraPalette
 import com.example.ui.components.MkFluidAuraOrb
@@ -142,7 +147,6 @@ private val AuraCyan = Color(0xFF06B6D4)
 internal enum class MkAuraDockStage {
     HERO,
     HEADER,
-    THINKING,
     ACTIVE_MESSAGE
 }
 
@@ -152,8 +156,7 @@ internal fun resolveMkAuraDockStage(
     hasActiveStreamingText: Boolean
 ): MkAuraDockStage = when {
     isHeroMode -> MkAuraDockStage.HERO
-    hasActiveStreamingText -> MkAuraDockStage.ACTIVE_MESSAGE
-    isAnalyzing -> MkAuraDockStage.THINKING
+    isAnalyzing || hasActiveStreamingText -> MkAuraDockStage.ACTIVE_MESSAGE
     else -> MkAuraDockStage.HEADER
 }
 
@@ -191,20 +194,12 @@ fun MkIntelligenceScreen(
     val seenMessageIds = remember { HashSet<String>() }
 
     val hasUserMessages = remember(state.messages) { state.messages.any { it.isUser } }
-    val isHeroMode = !hasUserMessages && !state.isAnalyzing && !state.isStreamingResponse && !hasPromotedToHeader
+    val isThinkingNow = state.isAnalyzing || state.isStreamingResponse
+    val isHeroMode = !hasUserMessages && !isThinkingNow && !hasPromotedToHeader
 
-    val settledMessages = remember(state.messages, state.isAnalyzing) {
-        if (state.isAnalyzing) {
-            state.messages.filterNot { msg -> !msg.isUser && msg.isStreaming }
-        } else {
-            state.messages
-        }
-    }
-    val activeStreamingMessage = remember(state.messages, state.isAnalyzing) {
-        if (state.isAnalyzing) {
-            state.messages.lastOrNull { msg ->
-                !msg.isUser && msg.isStreaming && msg.text.isNotBlank()
-            }
+    val activeStreamingMessage = remember(state.messages, isThinkingNow) {
+        if (isThinkingNow) {
+            state.messages.lastOrNull { msg -> !msg.isUser && msg.isStreaming }
         } else {
             null
         }
@@ -222,101 +217,25 @@ fun MkIntelligenceScreen(
             )
     }
 
-    // Coordinate anchors for smooth Aura choreography (Hero -> Header -> Thinking -> Message -> Header)
-    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
-    var heroAuraRect by remember { mutableStateOf<Rect?>(null) }
-    var headerAuraRect by remember { mutableStateOf<Rect?>(null) }
-    var thinkingAuraRect by remember { mutableStateOf<Rect?>(null) }
-    var activeMessageAuraRect by remember { mutableStateOf<Rect?>(null) }
-
     val targetAuraStage = resolveMkAuraDockStage(
         isHeroMode = isHeroMode,
-        isAnalyzing = state.isAnalyzing,
+        isAnalyzing = isThinkingNow,
         hasActiveStreamingText = activeStreamingMessage != null
     )
 
-    var settledAuraStage by remember { mutableStateOf(targetAuraStage) }
-    var lastKnownAuraRect by remember { mutableStateOf<Rect?>(null) }
-    var flightStartRect by remember { mutableStateOf<Rect?>(null) }
-    var flightEndRect by remember { mutableStateOf<Rect?>(null) }
-    var isAuraInFlight by remember { mutableStateOf(false) }
-    val flightProgress = remember { Animatable(1f) }
-
-    val currentTargetRect: Rect? = when (targetAuraStage) {
-        MkAuraDockStage.HERO -> heroAuraRect
-        MkAuraDockStage.HEADER -> headerAuraRect
-        MkAuraDockStage.THINKING -> thinkingAuraRect
-        MkAuraDockStage.ACTIVE_MESSAGE -> activeMessageAuraRect
-    }
-
-    LaunchedEffect(targetAuraStage, currentTargetRect, reducedMotion) {
-        if (targetAuraStage == settledAuraStage) {
-            if (currentTargetRect != null) {
-                lastKnownAuraRect = currentTargetRect
-            }
-            return@LaunchedEffect
-        }
-
-        if (reducedMotion) {
-            settledAuraStage = targetAuraStage
-            isAuraInFlight = false
-            flightProgress.snapTo(1f)
-            if (currentTargetRect != null) {
-                lastKnownAuraRect = currentTargetRect
-            }
-            return@LaunchedEffect
-        }
-
-        val startRect = lastKnownAuraRect ?: when (settledAuraStage) {
-            MkAuraDockStage.HERO -> heroAuraRect
-            MkAuraDockStage.HEADER -> headerAuraRect
-            MkAuraDockStage.THINKING -> thinkingAuraRect
-            MkAuraDockStage.ACTIVE_MESSAGE -> activeMessageAuraRect
-        }
-        val endRect = currentTargetRect
-
-        if (startRect != null && endRect != null) {
-            flightStartRect = startRect
-            flightEndRect = endRect
-            isAuraInFlight = true
-            flightProgress.snapTo(0f)
-            flightProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.84f,
-                    stiffness = 240f
-                )
-            )
-            settledAuraStage = targetAuraStage
-            lastKnownAuraRect = endRect
-            isAuraInFlight = false
-        } else if (endRect != null) {
-            settledAuraStage = targetAuraStage
-            lastKnownAuraRect = endRect
-            isAuraInFlight = false
-        }
-    }
+    val auraFadeInMs = if (reducedMotion) 120 else 560
+    val auraFadeOutMs = if (reducedMotion) 120 else 480
 
     val headerBrandProgress by animateFloatAsState(
         targetValue = if (isHeroMode) 0f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 320f
+        animationSpec = tween(
+            durationMillis = if (reducedMotion) 120 else 460,
+            easing = FastOutSlowInEasing
         ),
         label = "mk_header_brand_rise"
     )
-    val headerAuraVisible = !isHeroMode &&
-        targetAuraStage == MkAuraDockStage.HEADER &&
-        !isAuraInFlight
-    val heroAuraVisible = isHeroMode &&
-        targetAuraStage == MkAuraDockStage.HERO &&
-        !isAuraInFlight
-    val thinkingAuraVisible = targetAuraStage == MkAuraDockStage.THINKING && !isAuraInFlight
-    val activeMessageAuraVisible = targetAuraStage == MkAuraDockStage.ACTIVE_MESSAGE && !isAuraInFlight
 
-    val totalTimelineItems = settledMessages.size +
-        (if (state.isAnalyzing) 1 else 0) +
-        (if (activeStreamingMessage != null) 1 else 0)
+    val totalTimelineItems = state.messages.size
 
     LaunchedEffect(
         isHeroMode,
@@ -364,14 +283,11 @@ fun MkIntelligenceScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { coords ->
-                rootOrigin = coords.positionInRoot()
-            }
             .testTag("mk_intelligence_screen")
     ) {
         // Animated fluid Blue / Violet / Cyan Aura Gradient background
         MkAuraGradientBackground(
-            isThinking = state.isAnalyzing || state.isStreamingResponse,
+            isThinking = isThinkingNow,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("mk_aura_gradient_bg")
@@ -382,7 +298,7 @@ fun MkIntelligenceScreen(
                 .fillMaxSize()
                 .imePadding()
         ) {
-            // 1. Minimalist Single-Row Aura Header (pre-measured even in Hero mode for seamless rise)
+            // 1. Minimalist Single-Row Header: Aura fades out smoothly while thinking and fades back in when idle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -393,27 +309,48 @@ fun MkIntelligenceScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    MkFluidAuraOrb(
-                        size = 40.dp,
-                        active = true,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        showPulseWaves = state.isAnalyzing || state.isStreamingResponse,
-                        contentDescription = if (headerAuraVisible) "MK Intelligence" else null,
-                        modifier = Modifier
-                            .onGloballyPositioned { coords ->
-                                headerAuraRect = coords.boundsInRoot()
-                            }
-                            .alpha(if (headerAuraVisible) 1f else 0f)
-                    )
+                    AnimatedVisibility(
+                        visible = targetAuraStage == MkAuraDockStage.HEADER,
+                        enter = fadeIn(tween(auraFadeInMs, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                initialScale = 0.68f,
+                                animationSpec = tween(auraFadeInMs, easing = FastOutSlowInEasing)
+                            ) +
+                            expandHorizontally(
+                                animationSpec = tween(auraFadeInMs, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.Start
+                            ),
+                        exit = fadeOut(tween(auraFadeOutMs, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                targetScale = 0.68f,
+                                animationSpec = tween(auraFadeOutMs, easing = FastOutSlowInEasing)
+                            ) +
+                            shrinkHorizontally(
+                                animationSpec = tween(auraFadeOutMs, easing = FastOutSlowInEasing),
+                                shrinkTowards = Alignment.Start
+                            ),
+                        modifier = Modifier.testTag("mk_header_aura_slot")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MkFluidAuraOrb(
+                                size = 40.dp,
+                                active = true,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                showPulseWaves = false,
+                                isThinkingPulse = false,
+                                contentDescription = "MK Intelligence"
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
+                    }
 
                     Column(
                         verticalArrangement = Arrangement.spacedBy(1.dp),
                         modifier = Modifier.graphicsLayer {
                             alpha = headerBrandProgress
-                            translationY = (1f - headerBrandProgress) * 18.dp.toPx()
+                            translationY = (1f - headerBrandProgress) * 16.dp.toPx()
                         }
                     ) {
                         Text(
@@ -482,8 +419,6 @@ fun MkIntelligenceScreen(
                         onClick = {
                             focusManager.clearFocus()
                             hasPromotedToHeader = false
-                            thinkingAuraRect = null
-                            activeMessageAuraRect = null
                             onResetConversation()
                         },
                         modifier = Modifier
@@ -507,8 +442,10 @@ fun MkIntelligenceScreen(
             ) {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isHeroMode,
-                    enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.95f, animationSpec = LumeMotionTokens.expressiveSpatial()),
-                    exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.94f, animationSpec = LumeMotionTokens.fastSpatial()),
+                    enter = fadeIn(tween(auraFadeInMs, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.88f, animationSpec = tween(auraFadeInMs, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(auraFadeOutMs, easing = FastOutSlowInEasing)) +
+                        scaleOut(targetScale = 0.88f, animationSpec = tween(auraFadeOutMs, easing = FastOutSlowInEasing)),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Column(
@@ -520,16 +457,12 @@ fun MkIntelligenceScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         MkFluidAuraOrb(
-                            size = 92.dp,
+                            size = 96.dp,
                             active = true,
                             accentColor = MaterialTheme.colorScheme.primary,
                             showPulseWaves = true,
-                            contentDescription = "Aura do MK Inteligente",
-                            modifier = Modifier
-                                .onGloballyPositioned { coords ->
-                                    heroAuraRect = coords.boundsInRoot()
-                                }
-                                .alpha(if (heroAuraVisible) 1f else 0f)
+                            isThinkingPulse = false,
+                            contentDescription = "Aura do MK Inteligente"
                         )
 
                         Spacer(Modifier.height(14.dp))
@@ -598,8 +531,8 @@ fun MkIntelligenceScreen(
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !isHeroMode,
-                    enter = fadeIn(tween(240)),
-                    exit = fadeOut(tween(180)),
+                    enter = fadeIn(tween(420, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(300, easing = FastOutSlowInEasing)),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     LazyColumn(
@@ -611,7 +544,7 @@ fun MkIntelligenceScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(
-                            items = settledMessages,
+                            items = state.messages,
                             key = { it.id },
                             contentType = { if (it.isUser) "mk_user_msg" else "mk_ai_msg" }
                         ) { msg ->
@@ -620,13 +553,17 @@ fun MkIntelligenceScreen(
                                 seenMessageIds.add(msg.id)
                                 isNew
                             }
+                            val isActiveThinkingTurn = !msg.isUser && msg.isStreaming && isThinkingNow
                             MkChatBubbleItem(
                                 message = msg,
                                 animateEntrance = shouldAnimateEntrance,
                                 reasoningDisplayMode = state.reasoningDisplayMode,
-                                suppressInlineThinking = false,
-                                auraVisible = true,
-                                onAuraBoundsChanged = null,
+                                isActiveThinkingTurn = isActiveThinkingTurn,
+                                liveThinkingLabel = if (isActiveThinkingTurn) state.currentThinkingLabel else "",
+                                liveThinkingSteps = if (isActiveThinkingTurn) state.activeThinkingSteps else emptyList(),
+                                liveExecutedTools = if (isActiveThinkingTurn) state.activeExecutedTools else emptyList(),
+                                auraFadeInMs = auraFadeInMs,
+                                auraFadeOutMs = auraFadeOutMs,
                                 favoriteIds = favoriteIds,
                                 cartItemIds = cartItemIds,
                                 alertOfferIds = alertOfferIds,
@@ -639,69 +576,6 @@ fun MkIntelligenceScreen(
                                 onToggleAlert = onToggleAlert,
                                 onSubmitFeedback = onSubmitMessageFeedback
                             )
-                        }
-
-                        if (state.isAnalyzing) {
-                            item(key = "mk_analyzing_indicator", contentType = "mk_analyzing") {
-                                if (state.reasoningDisplayMode == MkReasoningDisplayMode.DISCRETE_TYPING) {
-                                    MkDiscreteTypingIndicator(
-                                        currentLabel = state.currentThinkingLabel,
-                                        backendLabel = state.localModelStatus.activeBackend,
-                                        auraVisible = thinkingAuraVisible,
-                                        onAuraBoundsChanged = { rect ->
-                                            thinkingAuraRect = rect
-                                        }
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (state.activeExecutedTools.isNotEmpty() &&
-                                            (state.reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
-                                                state.reasoningDisplayMode == MkReasoningDisplayMode.TOOL_CHIPS_ONLY)
-                                        ) {
-                                            MkExecutedToolsChipsRow(tools = state.activeExecutedTools)
-                                        }
-                                        MkGeminiThinkingLiveCard(
-                                            currentLabel = state.currentThinkingLabel,
-                                            liveSteps = state.activeThinkingSteps,
-                                            auraVisible = thinkingAuraVisible,
-                                            onAuraBoundsChanged = { rect ->
-                                                thinkingAuraRect = rect
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (activeStreamingMessage != null) {
-                            item(key = activeStreamingMessage.id, contentType = "mk_ai_streaming_msg") {
-                                val shouldAnimateEntrance = remember(activeStreamingMessage.id) {
-                                    val isNew = !seenMessageIds.contains(activeStreamingMessage.id)
-                                    seenMessageIds.add(activeStreamingMessage.id)
-                                    isNew
-                                }
-                                MkChatBubbleItem(
-                                    message = activeStreamingMessage,
-                                    animateEntrance = shouldAnimateEntrance,
-                                    reasoningDisplayMode = state.reasoningDisplayMode,
-                                    suppressInlineThinking = true,
-                                    auraVisible = activeMessageAuraVisible,
-                                    onAuraBoundsChanged = { rect ->
-                                        activeMessageAuraRect = rect
-                                    },
-                                    favoriteIds = favoriteIds,
-                                    cartItemIds = cartItemIds,
-                                    alertOfferIds = alertOfferIds,
-                                    onPromptChipClick = { prompt ->
-                                        submitPromptFromUi(prompt)
-                                    },
-                                    onOpenRecommendation = onOpenRecommendation,
-                                    onToggleFavorite = onToggleFavorite,
-                                    onAddToCart = onAddToCart,
-                                    onToggleAlert = onToggleAlert,
-                                    onSubmitFeedback = onSubmitMessageFeedback
-                                )
-                            }
                         }
                     }
                 }
@@ -837,42 +711,6 @@ fun MkIntelligenceScreen(
                 }
             }
         }
-
-        // 4. Traveling High-Definition Aura Overlay gliding smoothly between Hero, Header, Thinking & Active Message
-        val startRect = flightStartRect
-        val endRect = flightEndRect
-        if (isAuraInFlight && startRect != null && endRect != null) {
-            val p = flightProgress.value.coerceIn(0f, 1f)
-            val startCenterX = startRect.center.x - rootOrigin.x
-            val startCenterY = startRect.center.y - rootOrigin.y
-            val endCenterX = endRect.center.x - rootOrigin.x
-            val endCenterY = endRect.center.y - rootOrigin.y
-
-            val arcSwingPx = with(density) { 16.dp.toPx() } * sin(p * PI.toFloat())
-            val currentCenterX = startCenterX + (endCenterX - startCenterX) * p + arcSwingPx
-            val currentCenterY = startCenterY + (endCenterY - startCenterY) * p
-
-            val startSizePx = startRect.width.coerceAtLeast(1f)
-            val endSizePx = endRect.width.coerceAtLeast(1f)
-            val currentSizePx = startSizePx + (endSizePx - startSizePx) * p
-            val currentSizeDp = with(density) { currentSizePx.toDp() }.coerceIn(22.dp, 96.dp)
-
-            MkFluidAuraOrb(
-                size = currentSizeDp,
-                active = true,
-                accentColor = MaterialTheme.colorScheme.primary,
-                showPulseWaves = true,
-                contentDescription = null,
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (currentCenterX - currentSizePx * 0.5f).roundToInt(),
-                            y = (currentCenterY - currentSizePx * 0.5f).roundToInt()
-                        )
-                    }
-                    .testTag("mk_traveling_aura_overlay")
-            )
-        }
     }
 }
 
@@ -1001,9 +839,12 @@ private fun MkChatBubbleItem(
     message: MkChatMessage,
     animateEntrance: Boolean,
     reasoningDisplayMode: MkReasoningDisplayMode,
-    suppressInlineThinking: Boolean,
-    auraVisible: Boolean = true,
-    onAuraBoundsChanged: ((Rect) -> Unit)? = null,
+    isActiveThinkingTurn: Boolean,
+    liveThinkingLabel: String,
+    liveThinkingSteps: List<MkThinkingStep>,
+    liveExecutedTools: List<MkExecutedToolCall>,
+    auraFadeInMs: Int,
+    auraFadeOutMs: Int,
     favoriteIds: Set<String>,
     cartItemIds: Set<String>,
     alertOfferIds: Set<String>,
@@ -1150,7 +991,7 @@ private fun MkChatBubbleItem(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Editorial header row: title on the left, non-wrapping status pill on the right
+                    // Editorial header row: Aura appears ONLY here while thinking (pulsing red <-> original) with fluid fade-in/fade-out
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1158,21 +999,42 @@ private fun MkChatBubbleItem(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            MkFluidAuraOrb(
-                                size = 24.dp,
-                                active = message.isStreaming,
-                                accentColor = AuraBlue,
-                                showPulseWaves = message.isStreaming,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .onGloballyPositioned { coords ->
-                                        onAuraBoundsChanged?.invoke(coords.boundsInRoot())
-                                    }
-                                    .alpha(if (auraVisible) 1f else 0f)
-                            )
+                            AnimatedVisibility(
+                                visible = isActiveThinkingTurn,
+                                enter = fadeIn(tween(auraFadeInMs, easing = FastOutSlowInEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.66f,
+                                        animationSpec = tween(auraFadeInMs, easing = FastOutSlowInEasing)
+                                    ) +
+                                    expandHorizontally(
+                                        animationSpec = tween(auraFadeInMs, easing = FastOutSlowInEasing),
+                                        expandFrom = Alignment.Start
+                                    ),
+                                exit = fadeOut(tween(auraFadeOutMs, easing = FastOutSlowInEasing)) +
+                                    scaleOut(
+                                        targetScale = 0.66f,
+                                        animationSpec = tween(auraFadeOutMs, easing = FastOutSlowInEasing)
+                                    ) +
+                                    shrinkHorizontally(
+                                        animationSpec = tween(auraFadeOutMs, easing = FastOutSlowInEasing),
+                                        shrinkTowards = Alignment.Start
+                                    ),
+                                modifier = Modifier.testTag("mk_active_message_aura_${message.id}")
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    MkFluidAuraOrb(
+                                        size = 28.dp,
+                                        active = true,
+                                        accentColor = AuraBlue,
+                                        showPulseWaves = true,
+                                        isThinkingPulse = true,
+                                        contentDescription = "MK Intelligence pensando"
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                            }
                             Text(
                                 text = "MK Intelligence",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -1183,17 +1045,19 @@ private fun MkChatBubbleItem(
                             )
                         }
 
-                        if (message.isStreaming) {
+                        if (isActiveThinkingTurn || message.isStreaming) {
+                            val isStillThinkingOnly = message.text.isBlank()
+                            val badgeAccent = if (isStillThinkingOnly) MkAuraPalette.ThinkingCrimson else MkAuraPalette.Sapphire
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = MkAuraPalette.Sapphire.copy(alpha = 0.14f),
-                                border = BorderStroke(0.75.dp, MkAuraPalette.Cyan.copy(alpha = 0.45f)),
+                                color = badgeAccent.copy(alpha = 0.13f),
+                                border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.40f)),
                                 modifier = Modifier.testTag("mk_streaming_badge_${message.id}")
                             ) {
                                 Text(
-                                    text = "Respondendo",
+                                    text = if (isStillThinkingOnly) "Pensando" else "Respondendo",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MkAuraPalette.Sapphire,
+                                    color = badgeAccent,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
@@ -1227,18 +1091,22 @@ private fun MkChatBubbleItem(
                         }
                     }
 
-                    val showToolChips = !suppressInlineThinking &&
+                    val showSettledToolChips = !isActiveThinkingTurn &&
                         message.executedTools.isNotEmpty() &&
                         (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
                             reasoningDisplayMode == MkReasoningDisplayMode.TOOL_CHIPS_ONLY)
 
-                    val showThinkingPanel = !suppressInlineThinking &&
+                    val showSettledThinkingPanel = !isActiveThinkingTurn &&
                         message.thinkingSteps.isNotEmpty() &&
                         (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
                             reasoningDisplayMode == MkReasoningDisplayMode.THINKING_PANEL_ONLY)
 
                     val hasContradictionNote = !message.contradictionResolvedNote.isNullOrBlank()
-                    val hasBodyContent = showToolChips || showThinkingPanel || hasContradictionNote || message.text.isNotBlank()
+                    val hasBodyContent = isActiveThinkingTurn ||
+                        showSettledToolChips ||
+                        showSettledThinkingPanel ||
+                        hasContradictionNote ||
+                        message.text.isNotBlank()
 
                     if (hasBodyContent) {
                         HorizontalDivider(
@@ -1247,11 +1115,39 @@ private fun MkChatBubbleItem(
                         )
                     }
 
-                    if (showToolChips) {
+                    // Live 5-stage Thinking section embedded inside the active message card (zero Aura inside!)
+                    AnimatedVisibility(
+                        visible = isActiveThinkingTurn,
+                        enter = fadeIn(tween(340, easing = FastOutSlowInEasing)) + expandVertically(LumeMotionTokens.expressiveSpatial()),
+                        exit = fadeOut(tween(260, easing = FastOutSlowInEasing)) + shrinkVertically(LumeMotionTokens.fastSpatial())
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (reasoningDisplayMode == MkReasoningDisplayMode.DISCRETE_TYPING) {
+                                MkDiscreteTypingIndicator(
+                                    currentLabel = liveThinkingLabel,
+                                    backendLabel = ""
+                                )
+                            } else {
+                                if (liveExecutedTools.isNotEmpty() &&
+                                    (reasoningDisplayMode == MkReasoningDisplayMode.ALL_INTEGRATED ||
+                                        reasoningDisplayMode == MkReasoningDisplayMode.TOOL_CHIPS_ONLY)
+                                ) {
+                                    MkExecutedToolsChipsRow(tools = liveExecutedTools)
+                                }
+                                MkGeminiThinkingLiveCard(
+                                    currentLabel = liveThinkingLabel,
+                                    liveSteps = liveThinkingSteps,
+                                    embedded = true
+                                )
+                            }
+                        }
+                    }
+
+                    if (showSettledToolChips) {
                         MkExecutedToolsChipsRow(tools = message.executedTools)
                     }
 
-                    if (showThinkingPanel) {
+                    if (showSettledThinkingPanel) {
                         MkCollapsibleThinkingPanel(
                             steps = message.thinkingSteps,
                             durationMillis = message.thinkingDurationMillis,

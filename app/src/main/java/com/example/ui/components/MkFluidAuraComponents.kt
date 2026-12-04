@@ -53,6 +53,8 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+import androidx.compose.ui.graphics.lerp as lerpColor
+
 /**
  * Shared chromatic palette matching the signature High-Definition MK Intelligence Aura.
  */
@@ -62,6 +64,39 @@ object MkAuraPalette {
     val Violet: Color = Color(0xFF7C3AED)
     val Emerald: Color = Color(0xFF10B981)
     val CrystalWhite: Color = Color(0xFFE0F7FF)
+
+    // Luminous crimson/ruby palette blended smoothly during Thinking pulse
+    val ThinkingRuby: Color = Color(0xFFDC2626)
+    val ThinkingCrimson: Color = Color(0xFFEF4444)
+    val ThinkingRose: Color = Color(0xFFF43F5E)
+    val ThinkingCoral: Color = Color(0xFFFB7185)
+    val ThinkingMistWhite: Color = Color(0xFFFFE4E6)
+}
+
+@Immutable
+data class MkAuraColorSet(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val quaternary: Color,
+    val highlight: Color
+)
+
+/**
+ * Pure helper interpolating the MK Intelligence Aura palette between its serene crystalline
+ * cyan/sapphire/violet state and luminous ruby/crimson red during active thinking.
+ *
+ * @param redPulseFraction Normalized [0f, 1f] cycle value (0 = original palette, 1 = full thinking red).
+ */
+fun resolveMkAuraColorSet(redPulseFraction: Float): MkAuraColorSet {
+    val t = redPulseFraction.coerceIn(0f, 1f)
+    return MkAuraColorSet(
+        primary = lerpColor(MkAuraPalette.Sapphire, MkAuraPalette.ThinkingRuby, t),
+        secondary = lerpColor(MkAuraPalette.Cyan, MkAuraPalette.ThinkingCrimson, t),
+        tertiary = lerpColor(MkAuraPalette.Violet, MkAuraPalette.ThinkingRose, t),
+        quaternary = lerpColor(MkAuraPalette.Emerald, MkAuraPalette.ThinkingCoral, t),
+        highlight = lerpColor(MkAuraPalette.CrystalWhite, MkAuraPalette.ThinkingMistWhite, t)
+    )
 }
 
 @Immutable
@@ -132,8 +167,8 @@ fun computeMkAuraLobePoints(
 }
 
 /**
- * Pure polar harmonic wave generator producing razor-sharp closed organic fluid contours
- * for the High-Definition MK Intelligence Aura (zero blur muddiness, zero rigid circle).
+ * Pure polar harmonic wave generator producing smooth, organic multi-petal aurora contours
+ * for the High-Definition MK Intelligence Aura (zero stars, zero rigid circle).
  */
 fun computeMkAuraWavePoints(
     centerX: Float,
@@ -143,9 +178,9 @@ fun computeMkAuraWavePoints(
     secondaryPhaseRad: Float,
     primaryHarmonic: Int = 3,
     secondaryHarmonic: Int = 5,
-    primaryAmplitude: Float = 0.14f,
-    secondaryAmplitude: Float = 0.065f,
-    sampleCount: Int = 36,
+    primaryAmplitude: Float = 0.145f,
+    secondaryAmplitude: Float = 0.068f,
+    sampleCount: Int = 40,
     reducedMotion: Boolean = false
 ): List<MkAuraWavePoint> {
     val count = sampleCount.coerceAtLeast(12)
@@ -158,7 +193,8 @@ fun computeMkAuraWavePoints(
         val theta = (idx.toFloat() / count.toFloat()) * twoPi
         val waveMod = 1f +
             primaryAmplitude * sin(primaryHarmonic * theta + p1) +
-            secondaryAmplitude * cos(secondaryHarmonic * theta - p2)
+            secondaryAmplitude * cos(secondaryHarmonic * theta - p2) +
+            (secondaryAmplitude * 0.36f) * sin((primaryHarmonic + 1) * theta + (p1 - p2) * 0.5f)
         val r = safeRadius * waveMod
         MkAuraWavePoint(
             x = centerX + cos(theta) * r,
@@ -210,9 +246,9 @@ private fun DrawScope.drawCrystallineWaveLayer(
 
 /**
  * High-Definition "Aura do MK Inteligente":
- * Crisp crystalline fluid light waves rendered via smooth polar-harmonic Bezier ribbons
- * with luminous translucent fills and razor-sharp specular highlight edges — zero blur muddiness,
- * zero stars, and zero rigid circular border.
+ * Refined multi-petal silky aurora waves with a subtle atmospheric blur glaze over and around
+ * the fluid ribbons for luminous depth, plus an organic continuous red pulse when [isThinkingPulse]
+ * is active (zero stars, zero rigid circle).
  */
 @Composable
 fun MkFluidAuraOrb(
@@ -221,7 +257,8 @@ fun MkFluidAuraOrb(
     active: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     showPulseWaves: Boolean = true,
-    contentDescription: String? = "MK Intelligence pensando"
+    isThinkingPulse: Boolean = false,
+    contentDescription: String? = "MK Intelligence"
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
     val animate = active && !reducedMotion
@@ -237,7 +274,7 @@ fun MkFluidAuraOrb(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (showPulseWaves) 3_800 else 5_400, easing = LinearEasing),
+                animation = tween(durationMillis = if (showPulseWaves || isThinkingPulse) 3_600 else 5_400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "mk_aura_wave_primary"
@@ -246,16 +283,16 @@ fun MkFluidAuraOrb(
             initialValue = (2.0 * PI).toFloat(),
             targetValue = 0f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (showPulseWaves) 5_200 else 7_200, easing = LinearEasing),
+                animation = tween(durationMillis = if (showPulseWaves || isThinkingPulse) 5_000 else 7_200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "mk_aura_wave_secondary"
         )
         breatheScaleState = transition.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.06f,
+            initialValue = 0.93f,
+            targetValue = 1.07f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2_300, easing = EaseInOutSine),
+                animation = tween(durationMillis = if (isThinkingPulse) 1_900 else 2_400, easing = EaseInOutSine),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "mk_aura_breathe"
@@ -264,7 +301,7 @@ fun MkFluidAuraOrb(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3_200, easing = LinearEasing),
+                animation = tween(durationMillis = 3_100, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "mk_aura_shimmer"
@@ -276,8 +313,46 @@ fun MkFluidAuraOrb(
         shimmerPhaseState = remember { mutableFloatStateOf(0.95f) }
     }
 
-    val intensity = if (active) 1.0f else 0.72f
-    val dynamicAmpScale = if (showPulseWaves && active) 1.12f else 0.88f
+    // Smooth continuous red pulse (original -> crimson red -> original -> crimson red) while thinking
+    val redPulseCycleState: State<Float> = if (isThinkingPulse && !reducedMotion) {
+        val pulseTransition = rememberInfiniteTransition(label = "mk_aura_red_thinking_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_650, easing = EaseInOutSine),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mk_aura_red_cycle"
+        )
+    } else if (isThinkingPulse) {
+        remember { mutableFloatStateOf(0.78f) }
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val redBlendStrengthState = animateFloatAsState(
+        targetValue = if (isThinkingPulse) 1f else 0f,
+        animationSpec = tween(durationMillis = 520, easing = EaseInOutSine),
+        label = "mk_aura_red_blend_envelope"
+    )
+
+    val intensity = if (active || isThinkingPulse) 1.0f else 0.78f
+    val dynamicAmpScale = if (showPulseWaves || isThinkingPulse) 1.16f else 0.92f
+
+    // Subtle atmospheric blur halo + soft silk blur veil over the aura (proportionally scaled to orb size)
+    val haloBlurRadius = (size * 0.14f).coerceIn(2.5.dp, 9.dp)
+    val veilBlurRadius = (size * 0.055f).coerceIn(1.2.dp, 3.6.dp)
+    val haloBlurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(radius = haloBlurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
+    val veilBlurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(radius = veilBlurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
 
     val accessibilityModifier = if (!contentDescription.isNullOrBlank()) {
         Modifier.semantics { semanticsContentDescription = contentDescription }
@@ -292,6 +367,51 @@ fun MkFluidAuraOrb(
             .testTag("mk_fluid_aura_orb"),
         contentAlignment = Alignment.Center
     ) {
+        // Layer A: Soft blurred atmospheric aurora bloom behind the fluid ribbons
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(haloBlurModifier)
+        ) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val minDim = minOf(w, h).coerceAtLeast(1f)
+            val breathe = breatheScaleState.value
+            val p1 = primaryPhaseState.value
+            val p2 = secondaryPhaseState.value
+            val colors = resolveMkAuraColorSet(redPulseCycleState.value * redBlendStrengthState.value)
+
+            val outerBloomWave = computeMkAuraWavePoints(
+                centerX = cx,
+                centerY = cy,
+                baseRadius = minDim * 0.39f * breathe,
+                primaryPhaseRad = p1 * 0.9f,
+                secondaryPhaseRad = p2 * 0.9f,
+                primaryHarmonic = 3,
+                secondaryHarmonic = 5,
+                primaryAmplitude = 0.15f * dynamicAmpScale,
+                secondaryAmplitude = 0.065f * dynamicAmpScale,
+                sampleCount = 32,
+                reducedMotion = !animate
+            )
+            drawPath(
+                path = buildSmoothClosedWavePath(outerBloomWave),
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.secondary.copy(alpha = 0.42f * intensity),
+                        colors.primary.copy(alpha = 0.28f * intensity),
+                        colors.tertiary.copy(alpha = 0.18f * intensity),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx + cos(p1) * minDim * 0.06f, cy + sin(p1) * minDim * 0.06f),
+                    radius = minDim * 0.50f * breathe
+                )
+            )
+        }
+
+        // Layer B: High-definition multi-petal crystalline fluid waves
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
             val h = this.size.height
@@ -302,113 +422,101 @@ fun MkFluidAuraOrb(
             val p1 = primaryPhaseState.value
             val p2 = secondaryPhaseState.value
             val shimmer = shimmerPhaseState.value
+            val redFraction = redPulseCycleState.value * redBlendStrengthState.value
+            val colors = resolveMkAuraColorSet(redFraction)
+            val blendedAccent = lerpColor(accentColor, MkAuraPalette.ThinkingCrimson, redFraction)
 
-            // Crisp delicate ambient sheen (tight falloff, zero muddy fog)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        MkAuraPalette.Cyan.copy(alpha = 0.22f * intensity),
-                        MkAuraPalette.Sapphire.copy(alpha = 0.10f * intensity),
-                        Color.Transparent
-                    ),
-                    center = Offset(cx, cy),
-                    radius = minDim * 0.50f * breathe
-                ),
-                radius = minDim * 0.50f * breathe,
-                center = Offset(cx, cy)
-            )
+            val outerStrokePx = (minDim * 0.030f).coerceIn(1.0.dp.toPx(), 2.1.dp.toPx())
+            val innerStrokePx = (minDim * 0.024f).coerceIn(0.9.dp.toPx(), 1.7.dp.toPx())
 
-            val outerStrokePx = (minDim * 0.032f).coerceIn(1.1.dp.toPx(), 2.2.dp.toPx())
-            val innerStrokePx = (minDim * 0.026f).coerceIn(0.95.dp.toPx(), 1.8.dp.toPx())
-
-            // Layer 1: Outer Sapphire-Violet fluid wave ribbon
+            // Wave 1: Outer silk-aurora petal contour
             val wave1 = computeMkAuraWavePoints(
                 centerX = cx,
                 centerY = cy,
-                baseRadius = minDim * 0.37f * breathe,
+                baseRadius = minDim * 0.365f * breathe,
                 primaryPhaseRad = p1,
                 secondaryPhaseRad = p2,
                 primaryHarmonic = 3,
                 secondaryHarmonic = 5,
-                primaryAmplitude = 0.135f * dynamicAmpScale,
-                secondaryAmplitude = 0.055f * dynamicAmpScale,
-                sampleCount = 40,
+                primaryAmplitude = 0.155f * dynamicAmpScale,
+                secondaryAmplitude = 0.062f * dynamicAmpScale,
+                sampleCount = 44,
                 reducedMotion = !animate
             )
             drawCrystallineWaveLayer(
                 points = wave1,
                 fillBrush = Brush.linearGradient(
                     colors = listOf(
-                        MkAuraPalette.Sapphire.copy(alpha = 0.30f * intensity),
-                        MkAuraPalette.Violet.copy(alpha = 0.26f * intensity),
-                        MkAuraPalette.Cyan.copy(alpha = 0.20f * intensity)
+                        colors.primary.copy(alpha = 0.34f * intensity),
+                        colors.tertiary.copy(alpha = 0.30f * intensity),
+                        colors.secondary.copy(alpha = 0.24f * intensity)
                     ),
-                    start = Offset(cx + cos(p1) * minDim * 0.42f, cy + sin(p1) * minDim * 0.42f),
-                    end = Offset(cx - cos(p1) * minDim * 0.42f, cy - sin(p1) * minDim * 0.42f)
+                    start = Offset(cx + cos(p1) * minDim * 0.44f, cy + sin(p1) * minDim * 0.44f),
+                    end = Offset(cx - cos(p1) * minDim * 0.44f, cy - sin(p1) * minDim * 0.44f)
                 ),
                 rimBrush = Brush.sweepGradient(
                     colors = listOf(
-                        MkAuraPalette.Cyan.copy(alpha = 0.92f * intensity),
-                        MkAuraPalette.Sapphire.copy(alpha = 0.72f * intensity),
-                        MkAuraPalette.Violet.copy(alpha = 0.88f * intensity),
-                        MkAuraPalette.CrystalWhite.copy(alpha = 0.95f * intensity),
-                        MkAuraPalette.Cyan.copy(alpha = 0.92f * intensity)
+                        colors.secondary.copy(alpha = 0.90f * intensity),
+                        colors.primary.copy(alpha = 0.74f * intensity),
+                        colors.tertiary.copy(alpha = 0.88f * intensity),
+                        colors.highlight.copy(alpha = 0.95f * intensity),
+                        colors.secondary.copy(alpha = 0.90f * intensity)
                     ),
                     center = Offset(cx, cy)
                 ),
                 rimStrokeWidthPx = outerStrokePx
             )
 
-            // Layer 2: Counter-rotating Cyan-Emerald crystalline wave ribbon
+            // Wave 2: Counter-flowing 4-petal luminous ribbon
             val wave2 = computeMkAuraWavePoints(
                 centerX = cx,
                 centerY = cy,
-                baseRadius = minDim * 0.32f * (2.0f - breathe),
-                primaryPhaseRad = p2 + 1.15f,
-                secondaryPhaseRad = p1 + 0.75f,
+                baseRadius = minDim * 0.315f * (2.0f - breathe),
+                primaryPhaseRad = p2 + 1.25f,
+                secondaryPhaseRad = p1 + 0.85f,
                 primaryHarmonic = 4,
                 secondaryHarmonic = 3,
-                primaryAmplitude = 0.125f * dynamicAmpScale,
-                secondaryAmplitude = 0.06f * dynamicAmpScale,
-                sampleCount = 40,
+                primaryAmplitude = 0.140f * dynamicAmpScale,
+                secondaryAmplitude = 0.065f * dynamicAmpScale,
+                sampleCount = 44,
                 reducedMotion = !animate
             )
             drawCrystallineWaveLayer(
                 points = wave2,
                 fillBrush = Brush.linearGradient(
                     colors = listOf(
-                        MkAuraPalette.Cyan.copy(alpha = 0.36f * intensity),
-                        MkAuraPalette.Emerald.copy(alpha = 0.24f * intensity),
-                        accentColor.copy(alpha = 0.30f * intensity)
+                        colors.secondary.copy(alpha = 0.38f * intensity),
+                        colors.quaternary.copy(alpha = 0.26f * intensity),
+                        blendedAccent.copy(alpha = 0.32f * intensity)
                     ),
-                    start = Offset(cx + cos(p2) * minDim * 0.36f, cy - sin(p2) * minDim * 0.36f),
-                    end = Offset(cx - cos(p2) * minDim * 0.36f, cy + sin(p2) * minDim * 0.36f)
+                    start = Offset(cx + cos(p2) * minDim * 0.38f, cy - sin(p2) * minDim * 0.38f),
+                    end = Offset(cx - cos(p2) * minDim * 0.38f, cy + sin(p2) * minDim * 0.38f)
                 ),
                 rimBrush = Brush.linearGradient(
                     colors = listOf(
-                        MkAuraPalette.CrystalWhite.copy(alpha = 0.92f * intensity),
-                        MkAuraPalette.Cyan.copy(alpha = 0.85f * intensity),
-                        MkAuraPalette.Emerald.copy(alpha = 0.75f * intensity),
-                        MkAuraPalette.Sapphire.copy(alpha = 0.80f * intensity)
+                        colors.highlight.copy(alpha = 0.94f * intensity),
+                        colors.secondary.copy(alpha = 0.86f * intensity),
+                        colors.quaternary.copy(alpha = 0.78f * intensity),
+                        colors.primary.copy(alpha = 0.82f * intensity)
                     ),
-                    start = Offset(cx + cos(shimmer) * minDim * 0.35f, cy + sin(shimmer) * minDim * 0.35f),
-                    end = Offset(cx - cos(shimmer) * minDim * 0.35f, cy - sin(shimmer) * minDim * 0.35f)
+                    start = Offset(cx + cos(shimmer) * minDim * 0.36f, cy + sin(shimmer) * minDim * 0.36f),
+                    end = Offset(cx - cos(shimmer) * minDim * 0.36f, cy - sin(shimmer) * minDim * 0.36f)
                 ),
                 rimStrokeWidthPx = innerStrokePx
             )
 
-            // Layer 3: Inner prismatic crystal core wave with crisp specular crest
+            // Wave 3: Inner prismatic core wave with specular crest
             val wave3 = computeMkAuraWavePoints(
-                centerX = cx + cos(shimmer) * minDim * 0.03f,
-                centerY = cy + sin(shimmer) * minDim * 0.03f,
-                baseRadius = minDim * 0.22f * breathe,
+                centerX = cx + cos(shimmer) * minDim * 0.035f,
+                centerY = cy + sin(shimmer) * minDim * 0.035f,
+                baseRadius = minDim * 0.215f * breathe,
                 primaryPhaseRad = p1 * 1.35f + 2.1f,
                 secondaryPhaseRad = p2 + 2.4f,
                 primaryHarmonic = 3,
                 secondaryHarmonic = 4,
-                primaryAmplitude = 0.15f * dynamicAmpScale,
+                primaryAmplitude = 0.16f * dynamicAmpScale,
                 secondaryAmplitude = 0.06f * dynamicAmpScale,
-                sampleCount = 32,
+                sampleCount = 36,
                 reducedMotion = !animate
             )
             val specularOrigin = Offset(
@@ -419,10 +527,10 @@ fun MkFluidAuraOrb(
                 points = wave3,
                 fillBrush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.88f * intensity),
-                        MkAuraPalette.CrystalWhite.copy(alpha = 0.68f * intensity),
-                        MkAuraPalette.Cyan.copy(alpha = 0.42f * intensity),
-                        MkAuraPalette.Violet.copy(alpha = 0.22f * intensity)
+                        Color.White.copy(alpha = 0.90f * intensity),
+                        colors.highlight.copy(alpha = 0.72f * intensity),
+                        colors.secondary.copy(alpha = 0.44f * intensity),
+                        colors.tertiary.copy(alpha = 0.24f * intensity)
                     ),
                     center = specularOrigin,
                     radius = minDim * 0.26f
@@ -430,13 +538,57 @@ fun MkFluidAuraOrb(
                 rimBrush = Brush.linearGradient(
                     colors = listOf(
                         Color.White.copy(alpha = 0.96f * intensity),
-                        MkAuraPalette.Cyan.copy(alpha = 0.78f * intensity),
-                        MkAuraPalette.Violet.copy(alpha = 0.65f * intensity)
+                        colors.secondary.copy(alpha = 0.80f * intensity),
+                        colors.tertiary.copy(alpha = 0.68f * intensity)
                     ),
                     start = Offset(cx - minDim * 0.22f, cy - minDim * 0.22f),
                     end = Offset(cx + minDim * 0.22f, cy + minDim * 0.22f)
                 ),
                 rimStrokeWidthPx = (innerStrokePx * 0.85f).coerceAtLeast(0.85.dp.toPx())
+            )
+        }
+
+        // Layer C: Subtle luminous blur glaze OVER the aura for silky optical diffusion
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(veilBlurModifier)
+        ) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val minDim = minOf(w, h).coerceAtLeast(1f)
+            val shimmer = shimmerPhaseState.value
+            val p1 = primaryPhaseState.value
+            val breathe = breatheScaleState.value
+            val colors = resolveMkAuraColorSet(redPulseCycleState.value * redBlendStrengthState.value)
+
+            val glazeWave = computeMkAuraWavePoints(
+                centerX = cx + cos(shimmer) * minDim * 0.03f,
+                centerY = cy + sin(shimmer) * minDim * 0.03f,
+                baseRadius = minDim * 0.29f * breathe,
+                primaryPhaseRad = p1 + 0.65f,
+                secondaryPhaseRad = shimmer,
+                primaryHarmonic = 3,
+                secondaryHarmonic = 5,
+                primaryAmplitude = 0.14f * dynamicAmpScale,
+                secondaryAmplitude = 0.055f * dynamicAmpScale,
+                sampleCount = 32,
+                reducedMotion = !animate
+            )
+            drawPath(
+                path = buildSmoothClosedWavePath(glazeWave),
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.highlight.copy(alpha = 0.34f * intensity),
+                        colors.secondary.copy(alpha = 0.22f * intensity),
+                        colors.tertiary.copy(alpha = 0.12f * intensity),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx - cos(shimmer) * minDim * 0.08f, cy - sin(shimmer) * minDim * 0.08f),
+                    radius = minDim * 0.36f
+                )
             )
         }
     }

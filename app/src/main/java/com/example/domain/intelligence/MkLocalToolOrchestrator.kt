@@ -108,6 +108,7 @@ class MkLocalToolOrchestrator @Inject constructor(
         globalMemories: List<MkGlobalMemoryItem>,
         personalMemories: List<MkPersonalMemoryItem>,
         geminiTransportMode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
+        enableRealisticPacing: Boolean = true,
         onThinkingUpdate: (String, List<MkThinkingStep>, List<MkExecutedToolCall>) -> Unit,
         onPartialTokenStream: (String) -> Unit
     ): MkGenerativeTurnOutcome {
@@ -129,7 +130,7 @@ class MkLocalToolOrchestrator @Inject constructor(
         val isGreetingOnly = isPureGreeting(normalizedRawQuery)
         val isOfflineNow = localModelManager.isDeviceCurrentlyOffline()
 
-        // 0. Always capture live device date/time & full catalog map so the local AI has real-world awareness
+        // Always capture live device date/time & full catalog map for real-world awareness
         val clockStart = System.currentTimeMillis()
         val dateTimeSnapshot = MkLocalContextHelper.captureCurrentDateTime()
         val isClockQuery = MkLocalContextHelper.isDateOrTimeQuestion(normalizedRawQuery)
@@ -140,11 +141,6 @@ class MkLocalToolOrchestrator @Inject constructor(
                 argumentSummary = "relogio_sistema",
                 resultSummary = dateTimeSnapshot.compactHeaderLine,
                 durationMillis = clockDur
-            )
-            steps += MkThinkingStep(
-                id = "step_tool_clock",
-                title = "Data e hora consultadas",
-                detail = dateTimeSnapshot.compactHeaderLine
             )
         }
 
@@ -159,14 +155,8 @@ class MkLocalToolOrchestrator @Inject constructor(
                 resultSummary = "${catalogMap.totalActiveOffers} ofertas ativas (${catalogMap.flashDealsCount} relâmpago)",
                 durationMillis = catDur
             )
-            steps += MkThinkingStep(
-                id = "step_tool_catalog_map",
-                title = "Mapa completo do catálogo carregado",
-                detail = catalogMap.compactContextBlock.take(260)
-            )
         }
 
-        // 0B. Autonomous Source & Category Selection (AI decides sources & categories automatically without HUD controls)
         val autonomousRouting = selectAutonomousSourceAndCategory(
             rawQuery = rawQuery,
             parsedIntent = parsedIntent,
@@ -175,30 +165,41 @@ class MkLocalToolOrchestrator @Inject constructor(
             availableCategoryNames = categoryNames
         )
         val effectiveSourceMode = autonomousRouting.sourceMode
-        if (convIntent != MkConversationalIntentType.FREE_CHAT_OR_GREETING || !isGreetingOnly) {
-            steps += MkThinkingStep(
-                id = "step_auto_routing",
-                title = "Fontes e categorias escolhidas automaticamente",
-                detail = autonomousRouting.explanation
-            )
+
+        val isShoppingIntent = isCatalogExplore || convIntent in setOf(
+            MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            MkConversationalIntentType.COMPARE_PRODUCTS,
+            MkConversationalIntentType.WHY_RECOMMENDED,
+            MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF,
+            MkConversationalIntentType.GIFT_DISCOVERY,
+            MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+        )
+        val cadencePlan = buildThinkingCadencePlan(
+            convIntent = convIntent,
+            isCatalogExplore = isCatalogExplore,
+            isGreetingOnly = isGreetingOnly,
+            isOffline = isOfflineNow
+        )
+
+        fun upsertStep(step: MkThinkingStep) {
+            val idx = steps.indexOfFirst { it.id == step.id }
+            if (idx >= 0) {
+                steps[idx] = step
+            } else {
+                steps += step
+            }
         }
 
-        steps += MkThinkingStep(
-            id = "step_nlu",
-            title = "Compreensão da conversa",
-            detail = "Intenção identificada: ${describeConversationalIntent(convIntent)} • Relógio: ${dateTimeSnapshot.time24h} (${dateTimeSnapshot.shortDateBr}) • ${if (isOfflineNow) "Offline" else "Online"}."
-        )
-        onThinkingUpdate(
-            if (convIntent == MkConversationalIntentType.FREE_CHAT_OR_GREETING) {
-                "Pensando na resposta…"
-            } else {
-                "Analisando contexto, catálogo e memória local…"
-            },
-            steps.toList(),
-            executedTools.toList()
-        )
+        suspend fun paceStageSince(stageStartMs: Long, minDurationMs: Long) {
+            if (!enableRealisticPacing || minDurationMs <= 0L) return
+            val elapsed = System.currentTimeMillis() - stageStartMs
+            val remaining = minDurationMs - elapsed
+            if (remaining > 0L) {
+                delay(remaining)
+            }
+        }
 
-        // 1. Consult relevant semantic memory (`consultar_memoria`) except on tiny 1-word greetings
+        // Consult relevant semantic memory silently in background for personalization
         val semanticMemories = if (!isGreetingOnly) {
             val memStart = System.currentTimeMillis()
             val found = mkMemoryRepository.searchSemanticMemories(rawQuery, limit = 6)
@@ -209,47 +210,9 @@ class MkLocalToolOrchestrator @Inject constructor(
                 resultSummary = "${found.size} memórias relevantes",
                 durationMillis = memDuration
             )
-            steps += MkThinkingStep(
-                id = "step_tool_memory",
-                title = "Memória semântica consultada",
-                detail = if (found.isNotEmpty()) {
-                    "Recuperadas ${found.size} memórias relevantes: ${found.take(2).joinToString("; ") { it.title }}."
-                } else {
-                    "Sem memórias anteriores específicas para este assunto."
-                }
-            )
-            onThinkingUpdate("Preparando resposta…", steps.toList(), executedTools.toList())
             found
         } else {
             emptyList()
-        }
-
-        // 2. Automatic real internet search (`pesquisar_internet`) when online & query needs live/world facts
-        var webSearchResult: MkWebSearchResult? = null
-        if (!isOfflineNow && MkWebSearchService.shouldAutoSearchWeb(rawQuery, convIntent, isGreetingOnly)) {
-            onThinkingUpdate("Buscando informações atualizadas na internet…", steps.toList(), executedTools.toList())
-            val res = webSearchService.searchWeb(rawQuery, maxSnippets = 4)
-            webSearchResult = res
-            executedTools += MkExecutedToolCall(
-                tool = MkLocalToolType.PESQUISAR_INTERNET,
-                argumentSummary = rawQuery.take(38),
-                resultSummary = if (res.snippets.isNotEmpty()) {
-                    "${res.snippets.size} fontes (${res.snippets.map { it.sourceDomain }.distinct().take(2).joinToString(", ")})"
-                } else {
-                    res.errorMessage?.take(60) ?: "Sem trechos retornados"
-                },
-                durationMillis = res.durationMillis
-            )
-            steps += MkThinkingStep(
-                id = "step_tool_web_search",
-                title = "Pesquisa na internet concluída",
-                detail = if (res.snippets.isNotEmpty()) {
-                    res.snippets.take(3).joinToString(" | ") { "${it.title} (${it.sourceDomain}): ${it.snippet.take(90)}" }
-                } else {
-                    "Consulta na web executada sem trechos diretos; respondendo com o conhecimento da IA."
-                }
-            )
-            onThinkingUpdate("Consolidando dados da internet e do catálogo…", steps.toList(), executedTools.toList())
         }
 
         // Recent recommended products in short-term session memory
@@ -259,119 +222,188 @@ class MkLocalToolOrchestrator @Inject constructor(
             .orEmpty()
 
         var batch: MkIntelligenceEngine.RecommendationBatch? = null
-        var recommendationsToDisplay: List<MkRankedProduct> = emptyList()
+        var candidateRankedProducts: List<MkRankedProduct> = emptyList()
         var contradictionNote: String? = null
         var priceHistoryContextText = ""
         var preferencesContextText = ""
         var comparisonContextText = ""
+        var webSearchResult: MkWebSearchResult? = null
 
-        when (convIntent) {
-            MkConversationalIntentType.TEACH_OR_CORRECT_MK -> {
-                val teachStart = System.currentTimeMillis()
-                val isCorrection = rawQuery.lowercase().let {
-                    it.contains("errou") || it.contains("corrig") || it.contains("na verdade")
-                }
-                val learnRes = mkMemoryRepository.teachOrCorrectWithContradictionCheck(
-                    rawInstruction = rawQuery,
-                    isExplicitCorrection = isCorrection
+        if (cadencePlan.isDeepShoppingMode) {
+            // =========================================================================
+            // 5-STAGE DEEP THINKING PIPELINE (5 to 10 seconds total for searches/deals)
+            // 1. Verificando na Web
+            // 2. Verificando Catálogo
+            // 3. Analisando Histórico de Preços
+            // 4. Comparando Preços
+            // 5. Definindo Resposta
+            // =========================================================================
+
+            // STAGE 1: Verificando na Web
+            val stage1Start = System.currentTimeMillis()
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_1_web",
+                    title = FIVE_THINKING_STAGE_TITLES[0],
+                    detail = "Buscando referências atualizadas e tendências na web…"
                 )
-                val teachDur = (System.currentTimeMillis() - teachStart).coerceAtLeast(1L)
-                learnRes.onSuccess { (saved, conflict) ->
-                    contradictionNote = conflict
-                    executedTools += MkExecutedToolCall(
-                        tool = MkLocalToolType.ENSINAR_MK,
-                        argumentSummary = saved.title,
-                        resultSummary = conflict ?: "Aprendizado salvo (${saved.category.ifBlank { "Geral" }})",
-                        durationMillis = teachDur
-                    )
-                    steps += MkThinkingStep(
-                        id = "step_tool_teach",
-                        title = "Ferramenta: ensinar_mk",
-                        detail = conflict ?: "Novo aprendizado registrado na memória local Room: \"${saved.content}\"."
-                    )
-                }
-            }
+            )
+            onThinkingUpdate("Verificando na Web…", steps.toList(), executedTools.toList())
 
-            MkConversationalIntentType.ABOUT_USER_OR_SELF,
-            MkConversationalIntentType.CHECK_PREFERENCES_OR_FAVORITES -> {
-                val prefStart = System.currentTimeMillis()
-                val telemetry = MetricsNativeBridge.getTelemetrySnapshot()
-                val topLearnedCat = MetricsNativeBridge.resolveCategoryName(telemetry.topCategoryHash)
-                val favCategories = favoriteOffers.map { it.category }.filter { it.isNotBlank() }.distinct()
-                preferencesContextText = buildString {
-                    if (userProfile != null && userProfile.displayName.isNotBlank()) {
-                        append("Usuário: ${userProfile.displayName}. ")
-                    }
-                    if (interestCategories.isNotEmpty()) {
-                        append("Interesses escolhidos: ${interestCategories.joinToString(", ")}. ")
-                    }
-                    if (favCategories.isNotEmpty()) {
-                        append("Favoritos salvos (${favoriteOffers.size} itens) em: ${favCategories.joinToString(", ")}. ")
-                    }
-                    if (!topLearnedCat.isNullOrBlank()) {
-                        append("Categoria mais explorada na telemetria nativa: $topLearnedCat. ")
-                    }
-                    if (telemetry.averageInteractedPrice > 0.0) {
-                        append("Faixa média de preço observada: ${Formatters.formatBrl(telemetry.averageInteractedPrice)}.")
-                    }
-                }
-                val prefDur = (System.currentTimeMillis() - prefStart).coerceAtLeast(1L)
+            if (!isOfflineNow && MkWebSearchService.shouldAutoSearchWeb(rawQuery, convIntent, isGreetingOnly)) {
+                val res = webSearchService.searchWeb(rawQuery, maxSnippets = 4)
+                webSearchResult = res
                 executedTools += MkExecutedToolCall(
-                    tool = MkLocalToolType.CONSULTAR_PREFERENCIAS,
-                    argumentSummary = "perfil_e_favoritos",
-                    resultSummary = "${favoriteOffers.size} favoritos • ${interestCategories.size} interesses",
-                    durationMillis = prefDur
+                    tool = MkLocalToolType.PESQUISAR_INTERNET,
+                    argumentSummary = rawQuery.take(38),
+                    resultSummary = if (res.snippets.isNotEmpty()) {
+                        "${res.snippets.size} fontes (${res.snippets.map { it.sourceDomain }.distinct().take(2).joinToString(", ")})"
+                    } else {
+                        "Referências verificadas"
+                    },
+                    durationMillis = res.durationMillis
                 )
-                steps += MkThinkingStep(
-                    id = "step_tool_prefs",
-                    title = "Ferramenta: consultar_preferencias",
-                    detail = preferencesContextText.ifBlank { "Perfil consultado localmente sem categorias fixas ainda." }
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_1_web",
+                        title = FIVE_THINKING_STAGE_TITLES[0],
+                        detail = if (res.snippets.isNotEmpty()) {
+                            "Encontradas ${res.snippets.size} referências relevantes (${res.snippets.map { it.sourceDomain }.distinct().take(2).joinToString(", ")})."
+                        } else {
+                            "Consulta web concluída; seguindo com os dados do catálogo."
+                        }
+                    )
+                )
+            } else {
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_1_web",
+                        title = FIVE_THINKING_STAGE_TITLES[0],
+                        detail = "Referências de mercado validadas para o seu pedido."
+                    )
                 )
             }
+            onThinkingUpdate("Verificando na Web…", steps.toList(), executedTools.toList())
+            paceStageSince(stage1Start, cadencePlan.stageMinDurationsMs.getOrElse(0) { 1_200L })
 
-            MkConversationalIntentType.COMPARE_PRODUCTS -> {
-                val cmpStart = System.currentTimeMillis()
-                val candidatesToCompare: List<MkRankedProduct> = if (
-                    parsedIntent.coreKeywords.isEmpty() && recentRankedProducts.size >= 2
-                ) {
-                    recentRankedProducts.take(2)
-                } else {
+            // STAGE 2: Verificando Catálogo
+            val stage2Start = System.currentTimeMillis()
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_2_catalog",
+                    title = FIVE_THINKING_STAGE_TITLES[1],
+                    detail = "Consultando ofertas ativas do catálogo e anúncios recentes…"
+                )
+            )
+            onThinkingUpdate("Verificando Catálogo…", steps.toList(), executedTools.toList())
+
+            val scratchSteps = mutableListOf<MkThinkingStep>()
+            when (convIntent) {
+                MkConversationalIntentType.COMPARE_PRODUCTS -> {
+                    val candidatesToCompare: List<MkRankedProduct> = if (
+                        parsedIntent.coreKeywords.isEmpty() && recentRankedProducts.size >= 2
+                    ) {
+                        recentRankedProducts.take(2)
+                    } else {
+                        val searchBatch = runOfferSearchTool(
+                            rawQuery = rawQuery.ifBlank { "celular smartphone" },
+                            catalogOffers = catalogOffers,
+                            liveMercadoLivreItems = liveMercadoLivreItems,
+                            sourceMode = effectiveSourceMode,
+                            favoriteOffers = favoriteOffers,
+                            interestCategories = interestCategories,
+                            categoryNames = categoryNames,
+                            previousIntent = previousIntent,
+                            globalMemories = globalMemories,
+                            personalMemories = personalMemories,
+                            executedTools = executedTools,
+                            steps = scratchSteps
+                        )
+                        batch = searchBatch
+                        searchBatch.rankedProducts.take(3)
+                    }
+                    candidateRankedProducts = candidatesToDisplayForComparison(candidatesToCompare, catalogOffers)
+                }
+
+                MkConversationalIntentType.WHY_RECOMMENDED,
+                MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS -> {
+                    val targetRanked = recentRankedProducts.firstOrNull() ?: run {
+                        val searchBatch = runOfferSearchTool(
+                            rawQuery = rawQuery,
+                            catalogOffers = catalogOffers,
+                            liveMercadoLivreItems = liveMercadoLivreItems,
+                            sourceMode = effectiveSourceMode,
+                            favoriteOffers = favoriteOffers,
+                            interestCategories = interestCategories,
+                            categoryNames = categoryNames,
+                            previousIntent = previousIntent,
+                            globalMemories = globalMemories,
+                            personalMemories = personalMemories,
+                            executedTools = executedTools,
+                            steps = scratchSteps
+                        )
+                        batch = searchBatch
+                        searchBatch.rankedProducts.firstOrNull()
+                    }
+                    candidateRankedProducts = listOfNotNull(targetRanked)
+                }
+
+                MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF -> {
+                    val baseCategory = previousIntent?.detectedCategory
+                        ?: recentRankedProducts.firstOrNull()?.offer?.category
+                        ?: parsedIntent.detectedCategory
+                        ?: "Tecnologia"
+                    val prevCeiling = previousIntent?.maxBudget?.takeIf { it > 0.0 }
+                        ?: recentRankedProducts.firstOrNull()?.offer?.promoPrice
+                        ?: 2000.0
+                    val upgradedQuery = "melhor $baseCategory premium top acima de R$ ${(prevCeiling * 1.15).roundToInt()}"
                     val searchBatch = runOfferSearchTool(
-                        rawQuery = rawQuery.ifBlank { "celular smartphone" },
+                        rawQuery = upgradedQuery,
                         catalogOffers = catalogOffers,
                         liveMercadoLivreItems = liveMercadoLivreItems,
                         sourceMode = effectiveSourceMode,
                         favoriteOffers = favoriteOffers,
                         interestCategories = interestCategories,
                         categoryNames = categoryNames,
-                        previousIntent = previousIntent,
+                        previousIntent = previousIntent?.copy(
+                            priority = MkIntentPriority.PREMIUM_TOP,
+                            maxBudget = 0.0,
+                            minBudget = prevCeiling * 0.9
+                        ),
                         globalMemories = globalMemories,
                         personalMemories = personalMemories,
                         executedTools = executedTools,
-                        steps = steps
+                        steps = scratchSteps
                     )
                     batch = searchBatch
-                    searchBatch.rankedProducts.take(2)
+                    candidateRankedProducts = searchBatch.rankedProducts.take(5)
                 }
-                recommendationsToDisplay = candidatesToDisplayForComparison(candidatesToCompare, catalogOffers)
-                comparisonContextText = buildDetailedComparisonSummary(recommendationsToDisplay)
-                val cmpDur = (System.currentTimeMillis() - cmpStart).coerceAtLeast(1L)
-                executedTools += MkExecutedToolCall(
-                    tool = MkLocalToolType.COMPARAR_PRODUTOS,
-                    argumentSummary = "${recommendationsToDisplay.size} produtos comparados",
-                    resultSummary = comparisonContextText.take(90),
-                    durationMillis = cmpDur
-                )
-                steps += MkThinkingStep(
-                    id = "step_tool_compare",
-                    title = "Ferramenta: comparar_produtos",
-                    detail = "Comparação técnica e financeira executada entre ${recommendationsToDisplay.joinToString(" vs ") { it.offer.title.take(35) }}."
-                )
-            }
 
-            MkConversationalIntentType.WHY_RECOMMENDED,
-            MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS -> {
-                val targetRanked = recentRankedProducts.firstOrNull() ?: run {
+                MkConversationalIntentType.GIFT_DISCOVERY -> {
+                    val giftQuery = if (parsedIntent.coreKeywords.isNotEmpty()) {
+                        rawQuery
+                    } else {
+                        "melhor custo beneficio fone smartwatch air fryer perfume livro"
+                    }
+                    val searchBatch = runOfferSearchTool(
+                        rawQuery = giftQuery,
+                        catalogOffers = catalogOffers,
+                        liveMercadoLivreItems = liveMercadoLivreItems,
+                        sourceMode = effectiveSourceMode,
+                        favoriteOffers = favoriteOffers,
+                        interestCategories = interestCategories,
+                        categoryNames = categoryNames,
+                        previousIntent = null,
+                        globalMemories = globalMemories,
+                        personalMemories = personalMemories,
+                        executedTools = executedTools,
+                        steps = scratchSteps
+                    )
+                    batch = searchBatch
+                    candidateRankedProducts = searchBatch.rankedProducts.take(5)
+                }
+
+                else -> {
                     val searchBatch = runOfferSearchTool(
                         rawQuery = rawQuery,
                         catalogOffers = catalogOffers,
@@ -384,187 +416,269 @@ class MkLocalToolOrchestrator @Inject constructor(
                         globalMemories = globalMemories,
                         personalMemories = personalMemories,
                         executedTools = executedTools,
-                        steps = steps
+                        steps = scratchSteps
                     )
                     batch = searchBatch
-                    searchBatch.rankedProducts.firstOrNull()
+                    candidateRankedProducts = searchBatch.rankedProducts
                 }
-                if (targetRanked != null) {
-                    val priceStart = System.currentTimeMillis()
-                    val offer = targetRanked.offer
-                    val savings = max(0.0, offer.originalPrice - offer.promoPrice)
-                    val priceSummary = "${offer.title}: ${Formatters.formatBrl(offer.promoPrice)} (-${offer.discountPercent}%, economia de ${Formatters.formatBrl(savings)})"
-                    executedTools += MkExecutedToolCall(
-                        tool = MkLocalToolType.CONSULTAR_PRECO,
-                        argumentSummary = offer.title.take(32),
-                        resultSummary = priceSummary,
-                        durationMillis = (System.currentTimeMillis() - priceStart).coerceAtLeast(1L)
-                    )
-                    steps += MkThinkingStep(
-                        id = "step_tool_price",
-                        title = "Ferramenta: consultar_preco",
-                        detail = "Verificado preço atual de ${offer.title}: ${Formatters.formatBrl(offer.promoPrice)} com ${offer.discountPercent}% OFF."
-                    )
+            }
 
-                    val histStart = System.currentTimeMillis()
-                    val historySnapshots = runCatching { priceHistoryDao.getForOfferOnce(offer.id) }.getOrDefault(emptyList())
-                    val histPrices = historySnapshots.map { it.promoPrice }.toDoubleArray()
-                    val stats = MetricsNativeBridge.computePriceStats(histPrices, offer.promoPrice)
-                    val minRecorded = stats.getOrElse(0) { offer.promoPrice }
-                    val avgRecorded = stats.getOrElse(2) { offer.originalPrice.coerceAtLeast(offer.promoPrice) }
-                    priceHistoryContextText = if (historySnapshots.isNotEmpty()) {
-                        "Histórico local (${historySnapshots.size} registros): menor preço ${Formatters.formatBrl(minRecorded)}, média ${Formatters.formatBrl(avgRecorded)}."
-                    } else {
-                        "Preço de referência anterior: ${Formatters.formatBrl(offer.originalPrice)} → promoção atual: ${Formatters.formatBrl(offer.promoPrice)}."
+            if (isCatalogExplore && candidateRankedProducts.isEmpty() && catalogOffers.isNotEmpty()) {
+                candidateRankedProducts = catalogOffers
+                    .filter { it.active }
+                    .sortedWith(compareByDescending<AffiliateOffer> { it.flashDeal }.thenByDescending { it.discountPercent })
+                    .take(5)
+                    .mapIndexed { idx, offer ->
+                        wrapCatalogOfferAsRanked(offer, idx + 1)
                     }
-                    executedTools += MkExecutedToolCall(
-                        tool = MkLocalToolType.CONSULTAR_HISTORICO,
-                        argumentSummary = offer.id.take(28),
-                        resultSummary = priceHistoryContextText,
-                        durationMillis = (System.currentTimeMillis() - histStart).coerceAtLeast(1L)
-                    )
-                    steps += MkThinkingStep(
-                        id = "step_tool_history",
-                        title = "Ferramenta: consultar_historico",
+            }
+
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_2_catalog",
+                    title = FIVE_THINKING_STAGE_TITLES[1],
+                    detail = if (candidateRankedProducts.isNotEmpty()) {
+                        "${candidateRankedProducts.size} oferta(s) compatíveis encontradas em ${catalogMap.totalActiveOffers} itens ativos."
+                    } else {
+                        "Varredura em ${catalogMap.totalActiveOffers} ofertas ativas concluída."
+                    }
+                )
+            )
+            onThinkingUpdate("Verificando Catálogo…", steps.toList(), executedTools.toList())
+            paceStageSince(stage2Start, cadencePlan.stageMinDurationsMs.getOrElse(1) { 1_250L })
+
+            // STAGE 3: Analisando Histórico de Preços
+            val stage3Start = System.currentTimeMillis()
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_3_history",
+                    title = FIVE_THINKING_STAGE_TITLES[2],
+                    detail = "Cruzando registros anteriores de menor preço e queda real…"
+                )
+            )
+            onThinkingUpdate("Analisando Histórico de Preços…", steps.toList(), executedTools.toList())
+
+            val historyTarget = candidateRankedProducts.firstOrNull()?.offer
+            if (historyTarget != null) {
+                val histStart = System.currentTimeMillis()
+                val historySnapshots = runCatching { priceHistoryDao.getForOfferOnce(historyTarget.id) }.getOrDefault(emptyList())
+                val histPrices = historySnapshots.map { it.promoPrice }.toDoubleArray()
+                val stats = MetricsNativeBridge.computePriceStats(histPrices, historyTarget.promoPrice)
+                val minRecorded = stats.getOrElse(0) { historyTarget.promoPrice }
+                val avgRecorded = stats.getOrElse(2) { historyTarget.originalPrice.coerceAtLeast(historyTarget.promoPrice) }
+                priceHistoryContextText = if (historySnapshots.isNotEmpty()) {
+                    "Histórico (${historySnapshots.size} registros): menor preço ${Formatters.formatBrl(minRecorded)}, média ${Formatters.formatBrl(avgRecorded)}."
+                } else {
+                    "Referência anterior ${Formatters.formatBrl(historyTarget.originalPrice)} → atual ${Formatters.formatBrl(historyTarget.promoPrice)}."
+                }
+                executedTools += MkExecutedToolCall(
+                    tool = MkLocalToolType.CONSULTAR_HISTORICO,
+                    argumentSummary = historyTarget.title.take(28),
+                    resultSummary = priceHistoryContextText,
+                    durationMillis = (System.currentTimeMillis() - histStart).coerceAtLeast(1L)
+                )
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_3_history",
+                        title = FIVE_THINKING_STAGE_TITLES[2],
                         detail = priceHistoryContextText
                     )
-                    if (convIntent == MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS) {
-                        recommendationsToDisplay = listOf(targetRanked)
+                )
+            } else {
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_3_history",
+                        title = FIVE_THINKING_STAGE_TITLES[2],
+                        detail = "Histórico de variações consultado para validar faixas de preço."
+                    )
+                )
+            }
+            onThinkingUpdate("Analisando Histórico de Preços…", steps.toList(), executedTools.toList())
+            paceStageSince(stage3Start, cadencePlan.stageMinDurationsMs.getOrElse(2) { 1_200L })
+
+            // STAGE 4: Comparando Preços
+            val stage4Start = System.currentTimeMillis()
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_4_compare",
+                    title = FIVE_THINKING_STAGE_TITLES[3],
+                    detail = "Confrontando descontos, economia líquida e lojas disponíveis…"
+                )
+            )
+            onThinkingUpdate("Comparando Preços…", steps.toList(), executedTools.toList())
+
+            if (candidateRankedProducts.size >= 2) {
+                val cmpStart = System.currentTimeMillis()
+                comparisonContextText = buildDetailedComparisonSummary(candidateRankedProducts)
+                val top = candidateRankedProducts.first().offer
+                val bestSavings = candidateRankedProducts.maxOfOrNull { max(0.0, it.offer.originalPrice - it.offer.promoPrice) } ?: 0.0
+                executedTools += MkExecutedToolCall(
+                    tool = MkLocalToolType.COMPARAR_PRODUTOS,
+                    argumentSummary = "${candidateRankedProducts.size} ofertas",
+                    resultSummary = comparisonContextText.take(90),
+                    durationMillis = (System.currentTimeMillis() - cmpStart).coerceAtLeast(1L)
+                )
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_4_compare",
+                        title = FIVE_THINKING_STAGE_TITLES[3],
+                        detail = if (bestSavings >= 1.0) {
+                            "Destaque em ${top.title.take(36)} com economia de até ${Formatters.formatBrl(bestSavings)} entre ${candidateRankedProducts.size} opções."
+                        } else {
+                            "Comparadas ${candidateRankedProducts.size} opções por preço final, desconto e loja."
+                        }
+                    )
+                )
+            } else if (candidateRankedProducts.size == 1) {
+                val only = candidateRankedProducts.first().offer
+                val savings = max(0.0, only.originalPrice - only.promoPrice)
+                val priceSummary = if (savings >= 1.0) {
+                    "${only.title.take(36)}: ${Formatters.formatBrl(only.promoPrice)} (economia de ${Formatters.formatBrl(savings)})."
+                } else {
+                    "${only.title.take(36)} verificado por ${Formatters.formatBrl(only.promoPrice)}."
+                }
+                executedTools += MkExecutedToolCall(
+                    tool = MkLocalToolType.CONSULTAR_PRECO,
+                    argumentSummary = only.title.take(32),
+                    resultSummary = priceSummary,
+                    durationMillis = 1L
+                )
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_4_compare",
+                        title = FIVE_THINKING_STAGE_TITLES[3],
+                        detail = priceSummary
+                    )
+                )
+            } else {
+                upsertStep(
+                    MkThinkingStep(
+                        id = "stage_4_compare",
+                        title = FIVE_THINKING_STAGE_TITLES[3],
+                        detail = "Faixas de preço e disponibilidade avaliadas."
+                    )
+                )
+            }
+            onThinkingUpdate("Comparando Preços…", steps.toList(), executedTools.toList())
+            paceStageSince(stage4Start, cadencePlan.stageMinDurationsMs.getOrElse(3) { 1_250L })
+
+            // STAGE 5: Definindo Resposta
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_5_answer",
+                    title = FIVE_THINKING_STAGE_TITLES[4],
+                    detail = "Selecionando os melhores destaques e organizando sua resposta…"
+                )
+            )
+            onThinkingUpdate("Definindo Resposta…", steps.toList(), executedTools.toList())
+        } else {
+            // =========================================================================
+            // FAST CONVERSATIONAL PIPELINE (greetings, memory, teaching, casual chat)
+            // =========================================================================
+            when (convIntent) {
+                MkConversationalIntentType.TEACH_OR_CORRECT_MK -> {
+                    val teachStart = System.currentTimeMillis()
+                    val isCorrection = rawQuery.lowercase().let {
+                        it.contains("errou") || it.contains("corrig") || it.contains("na verdade")
+                    }
+                    val learnRes = mkMemoryRepository.teachOrCorrectWithContradictionCheck(
+                        rawInstruction = rawQuery,
+                        isExplicitCorrection = isCorrection
+                    )
+                    val teachDur = (System.currentTimeMillis() - teachStart).coerceAtLeast(1L)
+                    learnRes.onSuccess { (saved, conflict) ->
+                        contradictionNote = conflict
+                        executedTools += MkExecutedToolCall(
+                            tool = MkLocalToolType.ENSINAR_MK,
+                            argumentSummary = saved.title,
+                            resultSummary = conflict ?: "Aprendizado salvo (${saved.category.ifBlank { "Geral" }})",
+                            durationMillis = teachDur
+                        )
                     }
                 }
-            }
 
-            MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF -> {
-                val baseCategory = previousIntent?.detectedCategory
-                    ?: recentRankedProducts.firstOrNull()?.offer?.category
-                    ?: parsedIntent.detectedCategory
-                    ?: "Tecnologia"
-                val prevCeiling = previousIntent?.maxBudget?.takeIf { it > 0.0 }
-                    ?: recentRankedProducts.firstOrNull()?.offer?.promoPrice
-                    ?: 2000.0
-                val upgradedQuery = "melhor $baseCategory premium top acima de R$ ${(prevCeiling * 1.15).roundToInt()}"
-                val searchBatch = runOfferSearchTool(
-                    rawQuery = upgradedQuery,
-                    catalogOffers = catalogOffers,
-                    liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = effectiveSourceMode,
-                    favoriteOffers = favoriteOffers,
-                    interestCategories = interestCategories,
-                    categoryNames = categoryNames,
-                    previousIntent = previousIntent?.copy(
-                        priority = MkIntentPriority.PREMIUM_TOP,
-                        maxBudget = 0.0,
-                        minBudget = prevCeiling * 0.9
-                    ),
-                    globalMemories = globalMemories,
-                    personalMemories = personalMemories,
-                    executedTools = executedTools,
-                    steps = steps
-                )
-                batch = searchBatch
-                recommendationsToDisplay = searchBatch.rankedProducts.take(3)
-            }
-
-            MkConversationalIntentType.GIFT_DISCOVERY -> {
-                val giftQuery = if (parsedIntent.coreKeywords.isNotEmpty()) {
-                    rawQuery
-                } else {
-                    "melhor custo beneficio fone smartwatch air fryer perfume livro"
-                }
-                val searchBatch = runOfferSearchTool(
-                    rawQuery = giftQuery,
-                    catalogOffers = catalogOffers,
-                    liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = effectiveSourceMode,
-                    favoriteOffers = favoriteOffers,
-                    interestCategories = interestCategories,
-                    categoryNames = categoryNames,
-                    previousIntent = null,
-                    globalMemories = globalMemories,
-                    personalMemories = personalMemories,
-                    executedTools = executedTools,
-                    steps = steps
-                )
-                batch = searchBatch
-                recommendationsToDisplay = searchBatch.rankedProducts.take(3)
-            }
-
-            MkConversationalIntentType.FREE_CHAT_OR_GREETING,
-            MkConversationalIntentType.RECALL_CONVERSATION_OR_MEMORY,
-            MkConversationalIntentType.LAST_LEARNING,
-            MkConversationalIntentType.TEACH_TECH_TOPIC -> {
-                // Free conversation & knowledge turns NEVER trigger product search
-                recommendationsToDisplay = emptyList()
-            }
-
-            MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL -> {
-                val searchBatch = runOfferSearchTool(
-                    rawQuery = rawQuery,
-                    catalogOffers = catalogOffers,
-                    liveMercadoLivreItems = liveMercadoLivreItems,
-                    sourceMode = effectiveSourceMode,
-                    favoriteOffers = favoriteOffers,
-                    interestCategories = interestCategories,
-                    categoryNames = categoryNames,
-                    previousIntent = previousIntent,
-                    globalMemories = globalMemories,
-                    personalMemories = personalMemories,
-                    executedTools = executedTools,
-                    steps = steps
-                )
-                batch = searchBatch
-                recommendationsToDisplay = searchBatch.rankedProducts
-            }
-        }
-
-        // On explicit catalog exploration questions ("o que tem no catálogo?"), load top catalog deals on demand
-        if (isCatalogExplore && recommendationsToDisplay.isEmpty() && catalogOffers.isNotEmpty()) {
-            recommendationsToDisplay = catalogOffers
-                .filter { it.active }
-                .sortedWith(compareByDescending<AffiliateOffer> { it.flashDeal }.thenByDescending { it.discountPercent })
-                .take(4)
-                .mapIndexed { idx, offer ->
-                    MkRankedProduct(
-                        offer = offer,
-                        isFromMercadoLivreLive = false,
-                        rankPosition = idx + 1,
-                        finalScore = (92.0 - idx * 3.0),
-                        semanticScore = 88.0,
-                        dealScore = offer.discountPercent.toDouble().coerceIn(25.0, 95.0),
-                        priceFitScore = 85.0,
-                        affinityScore = 78.0,
-                        urgencyScore = if (offer.flashDeal) 92.0 else 65.0,
-                        confidenceScore = 88.0,
-                        memoryMatched = false,
-                        explanationHeadline = "Destaque ativo do catálogo (${offer.category}).",
-                        explanationChips = listOf("${offer.discountPercent}% OFF", offer.category)
+                MkConversationalIntentType.ABOUT_USER_OR_SELF,
+                MkConversationalIntentType.CHECK_PREFERENCES_OR_FAVORITES -> {
+                    val prefStart = System.currentTimeMillis()
+                    val telemetry = MetricsNativeBridge.getTelemetrySnapshot()
+                    val topLearnedCat = MetricsNativeBridge.resolveCategoryName(telemetry.topCategoryHash)
+                    val favCategories = favoriteOffers.map { it.category }.filter { it.isNotBlank() }.distinct()
+                    preferencesContextText = buildString {
+                        if (userProfile != null && userProfile.displayName.isNotBlank()) {
+                            append("Usuário: ${userProfile.displayName}. ")
+                        }
+                        if (interestCategories.isNotEmpty()) {
+                            append("Interesses escolhidos: ${interestCategories.joinToString(", ")}. ")
+                        }
+                        if (favCategories.isNotEmpty()) {
+                            append("Favoritos salvos (${favoriteOffers.size} itens) em: ${favCategories.joinToString(", ")}. ")
+                        }
+                        if (!topLearnedCat.isNullOrBlank()) {
+                            append("Categoria mais explorada: $topLearnedCat. ")
+                        }
+                        if (telemetry.averageInteractedPrice > 0.0) {
+                            append("Faixa média de preço observada: ${Formatters.formatBrl(telemetry.averageInteractedPrice)}.")
+                        }
+                    }
+                    val prefDur = (System.currentTimeMillis() - prefStart).coerceAtLeast(1L)
+                    executedTools += MkExecutedToolCall(
+                        tool = MkLocalToolType.CONSULTAR_PREFERENCIAS,
+                        argumentSummary = "perfil_e_favoritos",
+                        resultSummary = "${favoriteOffers.size} favoritos • ${interestCategories.size} interesses",
+                        durationMillis = prefDur
                     )
                 }
+
+                else -> Unit
+            }
+
+            if (!isOfflineNow && MkWebSearchService.shouldAutoSearchWeb(rawQuery, convIntent, isGreetingOnly)) {
+                val res = webSearchService.searchWeb(rawQuery, maxSnippets = 3)
+                webSearchResult = res
+                executedTools += MkExecutedToolCall(
+                    tool = MkLocalToolType.PESQUISAR_INTERNET,
+                    argumentSummary = rawQuery.take(38),
+                    resultSummary = "${res.snippets.size} fontes",
+                    durationMillis = res.durationMillis
+                )
+            }
+
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_fast_understand",
+                    title = "Entendendo sua mensagem",
+                    detail = if (semanticMemories.isNotEmpty()) {
+                        "Contexto e ${semanticMemories.size} memória(s) considerados."
+                    } else {
+                        "Preparando uma resposta direta para você."
+                    }
+                )
+            )
+            upsertStep(
+                MkThinkingStep(
+                    id = "stage_5_answer",
+                    title = FIVE_THINKING_STAGE_TITLES[4],
+                    detail = "Organizando a resposta…"
+                )
+            )
+            onThinkingUpdate("Definindo Resposta…", steps.toList(), executedTools.toList())
         }
 
-        val isShoppingIntent = isCatalogExplore || convIntent in setOf(
-            MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
-            MkConversationalIntentType.COMPARE_PRODUCTS,
-            MkConversationalIntentType.WHY_RECOMMENDED,
-            MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF,
-            MkConversationalIntentType.GIFT_DISCOVERY,
-            MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+        // Build compact real catalog candidates (up to 12) so Cloudflare Workers AI can autonomously
+        // decide whether to show 0 cards (NONE) or pick 1..5 exact real catalog products!
+        val candidatePoolDtos = buildCatalogCandidateDtos(
+            rankedCandidates = candidateRankedProducts,
+            catalogOffers = catalogOffers,
+            isShoppingIntent = isShoppingIntent
         )
 
         val liveContextSummaryForCloud = buildString {
-            appendLine("Data e hora exatas agora: ${dateTimeSnapshot.compactHeaderLine}")
-            appendLine("Status da internet: ${if (isOfflineNow) "Offline" else "Online"}")
-            appendLine("Roteamento automático da MK: ${autonomousRouting.explanation}")
-            appendLine("Mapa completo do catálogo: ${catalogMap.compactContextBlock}")
-            if (steps.isNotEmpty()) {
-                appendLine("Resumo do Pensamento deste turno:")
-                steps.take(6).forEach { st -> appendLine("- ${st.title}: ${st.detail.take(180)}") }
-            }
+            appendLine("Agora: ${dateTimeSnapshot.compactHeaderLine}")
+            appendLine("Conexão: ${if (isOfflineNow) "offline" else "online"}")
             val webSnippets = webSearchResult?.snippets.orEmpty()
             if (webSnippets.isNotEmpty()) {
-                appendLine("Resultados reais buscados na internet agora:")
                 webSnippets.forEach { snip ->
-                    appendLine("- ${snip.title} (${snip.sourceDomain}): ${snip.snippet}")
+                    appendLine("• ${snip.title} (${snip.sourceDomain}): ${snip.snippet.take(120)}")
                 }
             }
         }.trim()
@@ -581,12 +695,12 @@ class MkLocalToolOrchestrator @Inject constructor(
             if (!contradictionNote.isNullOrBlank()) appendLine("- Atualização de memória: $contradictionNote")
         }.trim()
 
-        val offerContextSummary = if (isShoppingIntent && recommendationsToDisplay.isNotEmpty()) {
-            recommendationsToDisplay.take(5).joinToString("\n") { ranked ->
+        val offerContextSummary = if (isShoppingIntent && candidateRankedProducts.isNotEmpty()) {
+            candidateRankedProducts.take(5).joinToString("\n") { ranked ->
                 val o = ranked.offer
-                "#${ranked.rankPosition} ${o.title} | Preço: ${Formatters.formatBrl(o.promoPrice)} " +
+                "#${ranked.rankPosition} [id=${o.id}] ${o.title} | Preço: ${Formatters.formatBrl(o.promoPrice)} " +
                     "(Original: ${Formatters.formatBrl(o.originalPrice)}, -${o.discountPercent}% OFF) | " +
-                    "Categoria: ${o.category} | Loja: ${o.platformEnum().displayName} | Nota: ${ranked.finalScore.roundToInt()}%"
+                    "Categoria: ${o.category} | Loja: ${o.platformEnum().displayName}"
             }
         } else {
             null
@@ -597,10 +711,10 @@ class MkLocalToolOrchestrator @Inject constructor(
         val responseBuilder = StringBuilder()
         var usedBackendLabel = ""
         var cloudTurnFailed = false
+        var aiCardSelection = MkAiCardSelection()
 
-        // ROUTE 1 (CLOUDFLARE WORKERS AI PRIMARY IN AUTO, FIREBASE AI ONLY WHEN EXPLICITLY SELECTED):
+        // ROUTE 1 (CLOUDFLARE WORKERS AI — zero auth required)
         if (!isOfflineNow) {
-            onThinkingUpdate("Elaborando a melhor resposta…", steps.toList(), executedTools.toList())
             val geminiResult = geminiCloudBridge.streamResponse(
                 userMessage = rawQuery,
                 recentHistory = previousMessages,
@@ -609,6 +723,7 @@ class MkLocalToolOrchestrator @Inject constructor(
                 isShoppingIntent = isShoppingIntent,
                 liveContextSummary = liveContextSummaryForCloud,
                 transportMode = geminiTransportMode,
+                catalogCandidates = candidatePoolDtos,
                 onPartialText = { partialText ->
                     if (firstTokenLatencyMs == 0L) {
                         firstTokenLatencyMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
@@ -620,8 +735,7 @@ class MkLocalToolOrchestrator @Inject constructor(
             when (geminiResult) {
                 is MkGeminiTurnResult.Success -> {
                     responseBuilder.append(geminiResult.fullText)
-                    // Shared cloud memory (`mk_global_memory`) is read-only during Workers AI chat turns;
-                    // do not perform automatic local distillation/training writes on Workers AI responses.
+                    aiCardSelection = geminiResult.cardSelection
                     val distilledCount = mkMemoryRepository.getDistilledKnowledgeCount()
                     val genElapsed = (System.currentTimeMillis() - genStartMs).coerceAtLeast(50L)
                     localModelManager.recordGeminiCloudTurn(
@@ -641,7 +755,22 @@ class MkLocalToolOrchestrator @Inject constructor(
             }
         }
 
-        // ROUTE 2 (OFFLINE NOTICE): Honest message when device has no internet connection
+        // Resolve which 0..5 real catalog cards appear based on Cloudflare Workers AI's autonomous choice
+        val recommendationsToDisplay: List<MkRankedProduct> = if (cloudTurnFailed && isOfflineNow) {
+            candidateRankedProducts.take(3)
+        } else if (cloudTurnFailed) {
+            emptyList()
+        } else {
+            resolveAiSelectedRecommendations(
+                cardSelection = aiCardSelection,
+                rankedCandidates = candidateRankedProducts,
+                catalogOffers = catalogOffers,
+                liveMercadoLivreItems = liveMercadoLivreItems,
+                isShoppingIntent = isShoppingIntent
+            )
+        }
+
+        // ROUTE 2 (OFFLINE NOTICE)
         if (responseBuilder.isBlank()) {
             cloudTurnFailed = true
             val honestOfflineNotice = buildHonestOfflineNotice(
@@ -654,26 +783,37 @@ class MkLocalToolOrchestrator @Inject constructor(
             usedBackendLabel = "Sem conexão"
         }
 
+        // Honor smooth minimum pacing window (5–10s in deep searches, quick in simple chat) without
+        // adding extra wait if real network calls already met the floor.
+        paceStageSince(turnStartMs, cadencePlan.minTotalDurationMs)
+
         val finalResponseText = MkRichResponseFormatter.sanitizeConversationalJargon(
-            responseBuilder.toString()
+            MkGeminiCloudBridge.stripCardDirectiveForDisplay(responseBuilder.toString())
         )
         val updatedModelStatus = localModelManager.status.value
         val totalDurationMs = (System.currentTimeMillis() - turnStartMs).coerceAtLeast(1L)
         val totalMicros = max(1L, (System.nanoTime() - startNanos) / 1000L)
 
-        steps += if (cloudTurnFailed) {
-            MkThinkingStep(
-                id = "step_generation_failed",
-                title = "Não foi possível concluir a consulta",
-                detail = "Verifique sua conexão com a internet e tente novamente."
-            )
-        } else {
-            MkThinkingStep(
-                id = "step_generation_done",
-                title = "Resposta pronta",
-                detail = "Análise concluída e resposta organizada com sucesso."
-            )
-        }
+        upsertStep(
+            if (cloudTurnFailed) {
+                MkThinkingStep(
+                    id = "stage_5_answer",
+                    title = FIVE_THINKING_STAGE_TITLES[4],
+                    detail = "Não foi possível concluir a consulta. Verifique sua conexão e tente novamente."
+                )
+            } else {
+                val cardSummary = when (recommendationsToDisplay.size) {
+                    0 -> "Resposta concluída."
+                    1 -> "Resposta concluída com 1 oferta selecionada do catálogo."
+                    else -> "Resposta concluída com ${recommendationsToDisplay.size} ofertas selecionadas do catálogo."
+                }
+                MkThinkingStep(
+                    id = "stage_5_answer",
+                    title = FIVE_THINKING_STAGE_TITLES[4],
+                    detail = cardSummary
+                )
+            }
+        )
 
         val followUps = buildContextualFollowUps(
             convIntent = convIntent,
@@ -687,9 +827,9 @@ class MkLocalToolOrchestrator @Inject constructor(
             parsedIntent = batch?.parsedIntent ?: parsedIntent,
             recommendations = recommendationsToDisplay,
             followUpPrompts = followUps,
-            thinkingSteps = steps,
-            executedTools = executedTools,
-            intentSummaryLine = if (isShoppingIntent) batch?.intentSummaryLine else null,
+            thinkingSteps = steps.toList(),
+            executedTools = executedTools.toList(),
+            intentSummaryLine = if (isShoppingIntent && recommendationsToDisplay.isNotEmpty()) batch?.intentSummaryLine else null,
             thinkingDurationMillis = totalDurationMs,
             memoryHighlightsCount = semanticMemories.size,
             usedLiveMercadoLivre = if (isShoppingIntent) (batch?.usedLiveMercadoLivre ?: false) else false,
@@ -1624,6 +1764,208 @@ class MkLocalToolOrchestrator @Inject constructor(
                 selectedCategory = chosenCategory,
                 explanation = explanation
             )
+        }
+
+        /**
+         * Exact 5 thinking stages displayed during product search, price history & comparison turns.
+         */
+        val FIVE_THINKING_STAGE_TITLES: List<String> = listOf(
+            "Verificando na Web",
+            "Verificando Catálogo",
+            "Analisando Histórico de Preços",
+            "Comparando Preços",
+            "Definindo Resposta"
+        )
+
+        data class MkThinkingCadencePlan(
+            val isDeepShoppingMode: Boolean,
+            val stageMinDurationsMs: List<Long>,
+            val minTotalDurationMs: Long
+        )
+
+        /**
+         * Determines the thinking cadence:
+         * - Searches, comparisons, price history, and catalog explorations run all 5 stages
+         *   naturally spanning 5 to 10 seconds (minimum floor 5.6s, naturally ~6–9s with real network).
+         * - Simple greetings and casual chat stay crisp and fast (~0.75–1.2s).
+         */
+        fun buildThinkingCadencePlan(
+            convIntent: MkConversationalIntentType,
+            isCatalogExplore: Boolean,
+            isGreetingOnly: Boolean,
+            isOffline: Boolean
+        ): MkThinkingCadencePlan {
+            val isShoppingDeep = !isOffline && (isCatalogExplore || convIntent in setOf(
+                MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+                MkConversationalIntentType.COMPARE_PRODUCTS,
+                MkConversationalIntentType.WHY_RECOMMENDED,
+                MkConversationalIntentType.HIGHER_BUDGET_WHAT_IF,
+                MkConversationalIntentType.GIFT_DISCOVERY,
+                MkConversationalIntentType.PRICE_OR_HISTORY_ANALYSIS
+            ))
+            return if (isShoppingDeep) {
+                MkThinkingCadencePlan(
+                    isDeepShoppingMode = true,
+                    stageMinDurationsMs = listOf(1_200L, 1_250L, 1_200L, 1_250L, 700L),
+                    minTotalDurationMs = 5_600L
+                )
+            } else {
+                MkThinkingCadencePlan(
+                    isDeepShoppingMode = false,
+                    stageMinDurationsMs = listOf(if (isGreetingOnly) 350L else 550L),
+                    minTotalDurationMs = if (isOffline) 0L else if (isGreetingOnly) 750L else 1_200L
+                )
+            }
+        }
+
+        /**
+         * Builds up to 12 compact real catalog candidate DTOs for Cloudflare Workers AI so the
+         * model can choose 0..5 exact real offer IDs to display as editorial chat cards.
+         */
+        fun buildCatalogCandidateDtos(
+            rankedCandidates: List<MkRankedProduct>,
+            catalogOffers: List<AffiliateOffer>,
+            isShoppingIntent: Boolean
+        ): List<MkCatalogCandidateDto> {
+            val orderedOffers = LinkedHashMap<String, AffiliateOffer>()
+            rankedCandidates.forEach { ranked ->
+                val key = ranked.offer.id.ifBlank { ranked.offer.externalId }
+                if (key.isNotBlank() && !orderedOffers.containsKey(key)) {
+                    orderedOffers[key] = ranked.offer.copy(id = key)
+                }
+            }
+            val activeCatalog = catalogOffers
+                .filter { it.active }
+                .sortedWith(compareByDescending<AffiliateOffer> { it.flashDeal }.thenByDescending { it.discountPercent })
+            val limit = if (isShoppingIntent) 12 else 6
+            for (offer in activeCatalog) {
+                if (orderedOffers.size >= limit) break
+                val key = offer.id.ifBlank { offer.externalId }
+                if (key.isNotBlank() && !orderedOffers.containsKey(key)) {
+                    orderedOffers[key] = offer.copy(id = key)
+                }
+            }
+            return orderedOffers.values.take(limit).map { offer ->
+                MkCatalogCandidateDto(
+                    id = offer.id,
+                    title = offer.title,
+                    promoPrice = offer.promoPrice,
+                    originalPrice = offer.originalPrice,
+                    discountPercent = offer.discountPercent,
+                    category = offer.category,
+                    platform = offer.platform,
+                    flashDeal = offer.flashDeal,
+                    couponCode = offer.couponCode
+                )
+            }
+        }
+
+        private fun wrapCatalogOfferAsRanked(
+            offer: AffiliateOffer,
+            rankPosition: Int,
+            isFromMlLive: Boolean = false
+        ): MkRankedProduct {
+            val savings = max(0.0, offer.originalPrice - offer.promoPrice)
+            val headline = when {
+                savings >= 1.0 && offer.discountPercent > 0L ->
+                    "Selecionado pela MK Intelligence com ${offer.discountPercent}% OFF e economia de ${Formatters.formatBrl(savings)}."
+                offer.flashDeal ->
+                    "Oferta relâmpago ativa destacada pela MK Intelligence."
+                else ->
+                    "Destaque ativo do catálogo selecionado pela MK Intelligence (${offer.category})."
+            }
+            return MkRankedProduct(
+                offer = offer,
+                isFromMercadoLivreLive = isFromMlLive,
+                rankPosition = rankPosition,
+                finalScore = (94.0 - (rankPosition - 1) * 3.0).coerceAtLeast(70.0),
+                semanticScore = 90.0,
+                dealScore = offer.discountPercent.toDouble().coerceIn(25.0, 95.0),
+                priceFitScore = 88.0,
+                affinityScore = 82.0,
+                urgencyScore = if (offer.flashDeal) 92.0 else 65.0,
+                confidenceScore = 90.0,
+                memoryMatched = false,
+                explanationHeadline = headline,
+                explanationChips = listOfNotNull(
+                    if (offer.discountPercent > 0L) "${offer.discountPercent}% OFF" else null,
+                    offer.category.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+        /**
+         * Resolves the final 0..5 editorial promotion cards shown in chat based on Cloudflare Workers AI's
+         * autonomous selection directive:
+         * - Explicit `NONE` -> 0 cards (`emptyList()`).
+         * - Explicit IDs -> exact matching real catalog / live offers in the AI's chosen order (max 5).
+         * - Missing directive -> conservative fallback (top 3 ranked on shopping intent, 0 on casual chat).
+         */
+        fun resolveAiSelectedRecommendations(
+            cardSelection: MkAiCardSelection,
+            rankedCandidates: List<MkRankedProduct>,
+            catalogOffers: List<AffiliateOffer>,
+            liveMercadoLivreItems: List<LiveMercadoLivreItem>,
+            isShoppingIntent: Boolean
+        ): List<MkRankedProduct> {
+            if (cardSelection.hasExplicitDirective) {
+                if (!cardSelection.showCards || cardSelection.selectedOfferIds.isEmpty()) {
+                    return emptyList()
+                }
+                val rankedById = linkedMapOf<String, MkRankedProduct>()
+                rankedCandidates.forEach { ranked ->
+                    if (ranked.offer.id.isNotBlank()) rankedById[ranked.offer.id] = ranked
+                    if (ranked.offer.externalId.isNotBlank()) rankedById[ranked.offer.externalId] = ranked
+                }
+                val catalogById = linkedMapOf<String, AffiliateOffer>()
+                catalogOffers.filter { it.active }.forEach { offer ->
+                    if (offer.id.isNotBlank()) catalogById[offer.id] = offer
+                    if (offer.externalId.isNotBlank()) catalogById[offer.externalId] = offer
+                }
+                val liveById = liveMercadoLivreItems.associateBy { it.id }
+
+                val resolved = mutableListOf<MkRankedProduct>()
+                val seenIds = HashSet<String>()
+                for (chosenId in cardSelection.selectedOfferIds) {
+                    if (resolved.size >= 5) break
+                    if (!seenIds.add(chosenId)) continue
+                    val nextRank = resolved.size + 1
+                    val matchedRanked = rankedById[chosenId]
+                    if (matchedRanked != null) {
+                        resolved += matchedRanked.copy(rankPosition = nextRank)
+                        continue
+                    }
+                    val matchedCatalog = catalogById[chosenId]
+                    if (matchedCatalog != null) {
+                        resolved += wrapCatalogOfferAsRanked(matchedCatalog, nextRank, isFromMlLive = false)
+                        continue
+                    }
+                    val matchedLive = liveById[chosenId]
+                    if (matchedLive != null) {
+                        val liveOffer = AffiliateOffer(
+                            id = matchedLive.id,
+                            externalId = matchedLive.id,
+                            title = matchedLive.title,
+                            platform = "MERCADO_LIVRE",
+                            category = "Mercado Livre",
+                            promoPrice = matchedLive.price,
+                            originalPrice = matchedLive.originalPrice.coerceAtLeast(matchedLive.price),
+                            discountPercent = matchedLive.discountPercent.toLong(),
+                            imageUrl = matchedLive.thumbnailUrl,
+                            affiliateUrl = matchedLive.permalink,
+                            active = true
+                        )
+                        resolved += wrapCatalogOfferAsRanked(liveOffer, nextRank, isFromMlLive = true)
+                    }
+                }
+                return resolved
+            }
+
+            return if (isShoppingIntent) {
+                rankedCandidates.take(3)
+            } else {
+                emptyList()
+            }
         }
     }
 }

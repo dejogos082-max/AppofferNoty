@@ -12,6 +12,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -50,13 +51,39 @@ enum class MkGeminiBackendChannel(val displaySuffix: String) {
     FRONTMK_WORKER_GATEWAY("Cloudflare Workers AI")
 }
 
+/**
+ * Autonomous card curation decision returned by Cloudflare Workers AI (0 to 5 real catalog IDs).
+ */
+data class MkAiCardSelection(
+    val hasExplicitDirective: Boolean = false,
+    val showCards: Boolean = false,
+    val selectedOfferIds: List<String> = emptyList()
+)
+
+/**
+ * Compact catalog candidate forwarded to Cloudflare Workers AI so the model can choose
+ * exact real catalog IDs to display as editorial cards in the chat.
+ */
+data class MkCatalogCandidateDto(
+    val id: String,
+    val title: String,
+    val promoPrice: Double,
+    val originalPrice: Double,
+    val discountPercent: Long,
+    val category: String,
+    val platform: String,
+    val flashDeal: Boolean = false,
+    val couponCode: String = ""
+)
+
 sealed interface MkGeminiTurnResult {
     data class Success(
         val fullText: String,
         val approxTokens: Int,
         val firstTokenLatencyMs: Long,
         val activeModelDisplayLabel: String,
-        val activeChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
+        val activeChannel: MkGeminiBackendChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY,
+        val cardSelection: MkAiCardSelection = MkAiCardSelection()
     ) : MkGeminiTurnResult
 
     data class Failure(
@@ -153,6 +180,7 @@ class MkGeminiCloudBridge @Inject constructor(
         liveContextSummary: String = "",
         transportMode: MkGeminiTransportMode = MkGeminiTransportMode.CLOUDFLARE_WORKERS_AI,
         workerBaseUrlOverride: String? = null,
+        catalogCandidates: List<MkCatalogCandidateDto> = emptyList(),
         onPartialText: (String) -> Unit
     ): MkGeminiTurnResult {
         val trimmedHistory = recentHistory
@@ -174,7 +202,8 @@ class MkGeminiCloudBridge @Inject constructor(
         val workerPrompt = buildWorkerPrompt(
             userMessage = userMessage,
             memoryContext = memoryContext,
-            liveContextSummary = liveContextSummary
+            liveContextSummary = liveContextSummary,
+            catalogCandidates = catalogCandidates
         )
 
         return streamViaFrontMkGateway(
@@ -182,6 +211,7 @@ class MkGeminiCloudBridge @Inject constructor(
             userQuery = userMessage,
             workerPrompt = workerPrompt,
             trimmedHistory = trimmedHistory,
+            catalogCandidates = catalogCandidates,
             onPartialText = onPartialText
         )
     }
@@ -191,6 +221,7 @@ class MkGeminiCloudBridge @Inject constructor(
         userQuery: String,
         workerPrompt: String,
         trimmedHistory: List<MkChatMessage>,
+        catalogCandidates: List<MkCatalogCandidateDto>,
         onPartialText: (String) -> Unit
     ): MkGeminiTurnResult = withContext(Dispatchers.IO) {
         val baseUrl = workerBaseUrl?.trim()?.trimEnd('/')
@@ -204,13 +235,15 @@ class MkGeminiCloudBridge @Inject constructor(
         val payloadJson = buildWorkerRequestPayload(
             userQuery = userQuery,
             workerPrompt = workerPrompt,
-            trimmedHistory = trimmedHistory
+            trimmedHistory = trimmedHistory,
+            catalogCandidates = catalogCandidates
         )
 
         val startMs = System.currentTimeMillis()
         var firstTokenLatencyMs = 0L
         val accumulated = StringBuilder()
         var activeModelName = WORKERS_AI_MODEL_ID
+        var serverCardSelection: MkAiCardSelection? = null
 
         try {
             val request = Request.Builder()
@@ -250,20 +283,33 @@ class MkGeminiCloudBridge @Inject constructor(
                                 if (extracted.modelName != null) {
                                     activeModelName = extracted.modelName
                                 }
+                                if (extracted.cardSelection != null) {
+                                    serverCardSelection = extracted.cardSelection
+                                }
                                 if (extracted.textDelta.isNotEmpty()) {
                                     if (firstTokenLatencyMs == 0L) {
                                         firstTokenLatencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                                     }
                                     accumulated.append(extracted.textDelta)
-                                    onPartialText(
-                                        MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString())
-                                    )
+                                    val visiblePartial = stripCardDirectiveForDisplay(accumulated.toString())
+                                    if (visiblePartial.isNotBlank()) {
+                                        onPartialText(
+                                            MkRichResponseFormatter.sanitizeConversationalJargon(visiblePartial)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString()).trim()
+                    val (strippedText, clientParsedSelection) = extractCardSelectionFromText(accumulated.toString())
+                    val effectiveCardSelection = when {
+                        serverCardSelection?.hasExplicitDirective == true -> serverCardSelection!!
+                        clientParsedSelection.hasExplicitDirective -> clientParsedSelection
+                        else -> serverCardSelection ?: MkAiCardSelection()
+                    }
+
+                    val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(strippedText).trim()
                     if (finalClean.isBlank()) {
                         return@withTimeout MkGeminiTurnResult.Failure(
                             userFacingMessage = "Cloudflare Workers AI retornou uma resposta vazia. Tente reformular sua pergunta.",
@@ -283,7 +329,8 @@ class MkGeminiCloudBridge @Inject constructor(
                         approxTokens = approxTokens,
                         firstTokenLatencyMs = firstTokenLatencyMs.coerceAtLeast(1L),
                         activeModelDisplayLabel = displayLabel,
-                        activeChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY
+                        activeChannel = MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY,
+                        cardSelection = effectiveCardSelection
                     )
                 }
             }
@@ -305,7 +352,8 @@ class MkGeminiCloudBridge @Inject constructor(
 
     data class ParsedSseDelta(
         val textDelta: String,
-        val modelName: String? = null
+        val modelName: String? = null,
+        val cardSelection: MkAiCardSelection? = null
     )
 
     companion object {
@@ -340,7 +388,8 @@ class MkGeminiCloudBridge @Inject constructor(
         fun buildWorkerPrompt(
             userMessage: String,
             memoryContext: String = "",
-            liveContextSummary: String = ""
+            liveContextSummary: String = "",
+            catalogCandidates: List<MkCatalogCandidateDto> = emptyList()
         ): String {
             val compactLive = extractCompactWorkerContext(liveContextSummary)
             return buildString {
@@ -352,6 +401,14 @@ class MkGeminiCloudBridge @Inject constructor(
                 if (memoryContext.isNotBlank()) {
                     appendLine("[PREFERÊNCIAS / CONTEXTO DA SESSÃO]")
                     appendLine(memoryContext.trim().take(700))
+                    appendLine()
+                }
+                if (catalogCandidates.isNotEmpty()) {
+                    appendLine("[CURADORIA DE CARDS — ESCOLHA DE 0 A 5 IDs REAIS OU NONE]")
+                    catalogCandidates.take(10).forEach { c ->
+                        appendLine("- id=${c.id} | ${c.title.take(64)} | ${c.category} | -${c.discountPercent}%")
+                    }
+                    appendLine("Finalize sua resposta com [[MK_CARDS: id1, id2]] (até 5 IDs acima) ou [[MK_CARDS: NONE]] se não precisar de cards.")
                     appendLine()
                 }
                 append("Mensagem atual do usuário: ")
@@ -377,7 +434,8 @@ class MkGeminiCloudBridge @Inject constructor(
         fun buildWorkerRequestPayload(
             userQuery: String,
             workerPrompt: String,
-            trimmedHistory: List<MkChatMessage>
+            trimmedHistory: List<MkChatMessage>,
+            catalogCandidates: List<MkCatalogCandidateDto> = emptyList()
         ): String {
             return buildJsonObject {
                 put("query", userQuery.trim().take(1200))
@@ -396,6 +454,28 @@ class MkGeminiCloudBridge @Inject constructor(
                         }
                     }
                 )
+                if (catalogCandidates.isNotEmpty()) {
+                    put(
+                        "catalogCandidates",
+                        buildJsonArray {
+                            catalogCandidates.take(12).forEach { candidate ->
+                                addJsonObject {
+                                    put("id", candidate.id.take(120))
+                                    put("title", candidate.title.take(140))
+                                    put("promoPrice", candidate.promoPrice)
+                                    put("originalPrice", candidate.originalPrice)
+                                    put("discountPercent", candidate.discountPercent)
+                                    put("category", candidate.category.take(60))
+                                    put("platform", candidate.platform.take(40))
+                                    put("flashDeal", candidate.flashDeal)
+                                    if (candidate.couponCode.isNotBlank()) {
+                                        put("couponCode", candidate.couponCode.take(40))
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
             }.toString()
         }
 
@@ -466,6 +546,55 @@ class MkGeminiCloudBridge @Inject constructor(
             else -> "erro temporário de comunicação. Tente novamente."
         }
 
+        private val CARD_DIRECTIVE_REGEX = Regex("""\[\[\s*MK_CARDS\s*:\s*([^\]]*)\s*\]\]""", RegexOption.IGNORE_CASE)
+        private val PARTIAL_CARD_TAG_REGEX = Regex("""\[\[\s*MK_CARDS[^\]]*$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Strips complete or in-progress `[[MK_CARDS: ...]]` tags so technical directives never appear in chat.
+         */
+        fun stripCardDirectiveForDisplay(rawText: String): String = rawText
+            .replace(CARD_DIRECTIVE_REGEX, "")
+            .replace(PARTIAL_CARD_TAG_REGEX, "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+
+        /**
+         * Defensively parses and strips `[[MK_CARDS: ...]]` directives directly from answer text
+         * (caps at 5 unique offer IDs; recognizes `NONE` / `NENHUM` to suppress cards completely).
+         */
+        fun extractCardSelectionFromText(rawText: String): Pair<String, MkAiCardSelection> {
+            val matches = CARD_DIRECTIVE_REGEX.findAll(rawText).toList()
+            val cleaned = stripCardDirectiveForDisplay(rawText)
+            if (matches.isEmpty()) {
+                return cleaned to MkAiCardSelection(
+                    hasExplicitDirective = false,
+                    showCards = false,
+                    selectedOfferIds = emptyList()
+                )
+            }
+            val rawDirective = matches.last().groupValues.getOrNull(1)?.trim().orEmpty()
+            val upper = rawDirective.uppercase()
+            if (rawDirective.isBlank() || upper == "NONE" || upper == "NENHUM" || upper == "NULL" || upper == "0") {
+                return cleaned to MkAiCardSelection(
+                    hasExplicitDirective = true,
+                    showCards = false,
+                    selectedOfferIds = emptyList()
+                )
+            }
+            val ids = rawDirective
+                .split(Regex("""[\s,;]+"""))
+                .map { it.trim().trim('"', '\'', '`', '[', ']', '(', ')') }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(5)
+
+            return cleaned to MkAiCardSelection(
+                hasExplicitDirective = true,
+                showCards = ids.isNotEmpty(),
+                selectedOfferIds = ids
+            )
+        }
+
         /**
          * Parses normalized SSE `data:` JSON frames returned by the FrontMK Workers AI endpoint.
          */
@@ -475,7 +604,30 @@ class MkGeminiCloudBridge @Inject constructor(
                 val obj = Json.parseToJsonElement(rawJson).jsonObject
                 val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val model = obj["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                if (text.isEmpty() && model == null) null else ParsedSseDelta(text, model)
+                val cardSelectionObj = obj["cardSelection"]?.jsonObject
+                val parsedSelection = cardSelectionObj?.let { sel ->
+                    val hasDirective = sel["hasExplicitDirective"]?.jsonPrimitive?.booleanOrNull == true
+                    val showCards = sel["showCards"]?.jsonPrimitive?.booleanOrNull == true
+                    val offerIds = sel["offerIds"]?.jsonArray
+                        ?.mapNotNull { el -> el.jsonPrimitive.contentOrNull?.trim()?.takeIf { it.isNotBlank() } }
+                        ?.distinct()
+                        ?.take(5)
+                        .orEmpty()
+                    MkAiCardSelection(
+                        hasExplicitDirective = hasDirective,
+                        showCards = showCards && offerIds.isNotEmpty(),
+                        selectedOfferIds = offerIds
+                    )
+                }
+                if (text.isEmpty() && model == null && parsedSelection == null) {
+                    null
+                } else {
+                    ParsedSseDelta(
+                        textDelta = text,
+                        modelName = model,
+                        cardSelection = parsedSelection
+                    )
+                }
             }.getOrNull()
         }
     }

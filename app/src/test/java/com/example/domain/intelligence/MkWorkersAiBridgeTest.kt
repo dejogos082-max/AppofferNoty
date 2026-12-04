@@ -1,5 +1,6 @@
 package com.example.domain.intelligence
 
+import com.example.data.model.AffiliateOffer
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -211,5 +212,141 @@ class MkWorkersAiBridgeTest {
         assertNull(MkGeminiCloudBridge.extractTextFromSsePayload("[DONE]"))
         assertNull(MkGeminiCloudBridge.extractTextFromSsePayload(""))
         assertNull(MkGeminiCloudBridge.extractTextFromSsePayload("{broken"))
+    }
+
+    @Test
+    fun cardDirectiveParser_extractsZeroToFiveIdsAndStripsTechnicalTagsCleanly() {
+        val (cleanNone, selNone) = MkGeminiCloudBridge.extractCardSelectionFromText(
+            "Oi! Tudo ótimo por aqui, posso ajudar com qualquer dúvida.\n[[MK_CARDS: NONE]]"
+        )
+        assertFalse(cleanNone.contains("MK_CARDS"))
+        assertTrue(selNone.hasExplicitDirective)
+        assertFalse(selNone.showCards)
+        assertTrue(selNone.selectedOfferIds.isEmpty())
+
+        val (cleanMany, selMany) = MkGeminiCloudBridge.extractCardSelectionFromText(
+            "Separei os melhores descontos do catálogo agora.\n[[MK_CARDS: off_1, off_2, off_3, off_4, off_5, off_6]]"
+        )
+        assertEquals("Separei os melhores descontos do catálogo agora.", cleanMany)
+        assertTrue(selMany.hasExplicitDirective)
+        assertTrue(selMany.showCards)
+        assertEquals(listOf("off_1", "off_2", "off_3", "off_4", "off_5"), selMany.selectedOfferIds)
+
+        val partialStripped = MkGeminiCloudBridge.stripCardDirectiveForDisplay(
+            "Aqui vai o destaque principal [[MK_CARDS: off_1"
+        )
+        assertEquals("Aqui vai o destaque principal", partialStripped)
+    }
+
+    @Test
+    fun sseParserAndPayloadBuilder_supportStructuredCardSelectionAndCatalogCandidates() {
+        val frame = MkGeminiCloudBridge.extractTextFromSsePayload(
+            """{"text":"Aqui está o notebook em destaque.","model":"@cf/ibm-granite/granite-4.0-h-micro","cardSelection":{"hasExplicitDirective":true,"showCards":true,"offerIds":["off_nb_1","off_nb_2"]}}"""
+        )
+        assertNotNull(frame)
+        assertNotNull(frame?.cardSelection)
+        assertTrue(frame!!.cardSelection!!.hasExplicitDirective)
+        assertTrue(frame.cardSelection!!.showCards)
+        assertEquals(listOf("off_nb_1", "off_nb_2"), frame.cardSelection!!.selectedOfferIds)
+
+        val payload = MkGeminiCloudBridge.buildWorkerRequestPayload(
+            userQuery = "melhor notebook",
+            workerPrompt = "Mensagem atual do usuário: melhor notebook",
+            trimmedHistory = emptyList(),
+            catalogCandidates = listOf(
+                MkCatalogCandidateDto(
+                    id = "off_nb_1",
+                    title = "Notebook Gamer RTX",
+                    promoPrice = 4999.0,
+                    originalPrice = 5999.0,
+                    discountPercent = 17L,
+                    category = "Tecnologia",
+                    platform = "AMAZON",
+                    flashDeal = true,
+                    couponCode = "NOTE100"
+                )
+            )
+        )
+        assertTrue(payload.contains("\"catalogCandidates\""))
+        assertTrue(payload.contains("\"off_nb_1\""))
+        assertTrue(payload.contains("\"NOTE100\""))
+    }
+
+    @Test
+    fun thinkingCadencePlan_usesFiveExactStagesForShoppingAndFastPacingForCasualChat() {
+        assertEquals(
+            listOf(
+                "Verificando na Web",
+                "Verificando Catálogo",
+                "Analisando Histórico de Preços",
+                "Comparando Preços",
+                "Definindo Resposta"
+            ),
+            MkLocalToolOrchestrator.FIVE_THINKING_STAGE_TITLES
+        )
+
+        val shoppingPlan = MkLocalToolOrchestrator.buildThinkingCadencePlan(
+            convIntent = MkConversationalIntentType.PRODUCT_SEARCH_OR_GENERAL,
+            isCatalogExplore = false,
+            isGreetingOnly = false,
+            isOffline = false
+        )
+        assertTrue(shoppingPlan.isDeepShoppingMode)
+        assertEquals(5, shoppingPlan.stageMinDurationsMs.size)
+        assertTrue(shoppingPlan.minTotalDurationMs in 5_000L..10_000L)
+
+        val casualPlan = MkLocalToolOrchestrator.buildThinkingCadencePlan(
+            convIntent = MkConversationalIntentType.FREE_CHAT_OR_GREETING,
+            isCatalogExplore = false,
+            isGreetingOnly = true,
+            isOffline = false
+        )
+        assertFalse(casualPlan.isDeepShoppingMode)
+        assertTrue(casualPlan.minTotalDurationMs < 1_500L)
+    }
+
+    @Test
+    fun aiCardSelectionResolver_honorsNoneAndZeroToFiveRealCatalogIdsIgnoringHallucinations() {
+        val catalog = (1..6).map { idx ->
+            AffiliateOffer(
+                id = "off_$idx",
+                title = "Produto Real $idx",
+                category = "Tecnologia",
+                platform = "AMAZON",
+                originalPrice = 1000.0 + idx * 100,
+                promoPrice = 700.0 + idx * 50,
+                discountPercent = 30L,
+                active = true
+            )
+        }
+
+        // Explicit NONE -> 0 cards even during shopping intent
+        val noneResolved = MkLocalToolOrchestrator.resolveAiSelectedRecommendations(
+            cardSelection = MkAiCardSelection(
+                hasExplicitDirective = true,
+                showCards = false,
+                selectedOfferIds = emptyList()
+            ),
+            rankedCandidates = emptyList(),
+            catalogOffers = catalog,
+            liveMercadoLivreItems = emptyList(),
+            isShoppingIntent = true
+        )
+        assertTrue(noneResolved.isEmpty())
+
+        // Explicit IDs with hallucinated ID + 6th extra ID -> exact real order, capped at 5
+        val chosenResolved = MkLocalToolOrchestrator.resolveAiSelectedRecommendations(
+            cardSelection = MkAiCardSelection(
+                hasExplicitDirective = true,
+                showCards = true,
+                selectedOfferIds = listOf("off_4", "fake_hallucinated", "off_1", "off_6", "off_2", "off_3", "off_5")
+            ),
+            rankedCandidates = emptyList(),
+            catalogOffers = catalog,
+            liveMercadoLivreItems = emptyList(),
+            isShoppingIntent = true
+        )
+        assertEquals(listOf("off_4", "off_1", "off_6", "off_2", "off_3"), chosenResolved.map { it.offer.id })
+        assertEquals(listOf(1, 2, 3, 4, 5), chosenResolved.map { it.rankPosition })
     }
 }

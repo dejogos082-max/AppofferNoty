@@ -76,6 +76,11 @@ import com.example.ui.theme.tabularNumbers
 import com.example.util.Formatters
 import kotlin.math.roundToInt
 
+/**
+ * Editorial promotion card displayed inside MK Intelligence chat responses.
+ * Highlights featured product photo, real savings in BRL, coupon pill, concise editorial reason,
+ * and 48dp accessible quick actions (Ver oferta, Favoritar, Carrinho, Alerta).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MkRankedProductGlassCard(
@@ -93,21 +98,23 @@ fun MkRankedProductGlassCard(
     val accent = platformAccentColor(offer.platformEnum())
     val primaryBg = MaterialTheme.colorScheme.primary
     val primaryFg = resolveAuthContrastForeground(primaryBg, MaterialTheme.colorScheme.onPrimary)
+    val savingsAmount = (offer.originalPrice - offer.promoPrice).coerceAtLeast(0.0)
+    val savingsGreen = Color(0xFF059669)
 
     FrostedGlassCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("mk_ranked_card_${ranked.rankPosition}_${offer.id}"),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(20.dp),
         accentColor = accent,
         isSelected = ranked.rankPosition == 1,
         onClick = onOpenOffer
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Rank + Score Header
+            // 1. Clean Editorial Top Bar: Rank pill + Store badge + Flash/Discount indicator
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -118,80 +125,66 @@ fun MkRankedProductGlassCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (ranked.rankPosition == 1) primaryBg else MaterialTheme.colorScheme.surfaceVariant
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (ranked.rankPosition == 1) {
+                            primaryBg
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                        }
                     ) {
                         Text(
-                            text = if (ranked.rankPosition == 1) "#1 Melhor Escolha" else "#${ranked.rankPosition} Recomendado",
+                            text = if (ranked.rankPosition == 1) "#1 Destaque" else "#${ranked.rankPosition} Opção",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (ranked.rankPosition == 1) primaryFg else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                     PlatformBadge(platform = offer.platformEnum())
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = "${ranked.finalScore.roundToInt()}% ideal",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = OutfitFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ).tabularNumbers(),
-                        color = resolveAuthContrastForeground(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                if (offer.discountPercent > 0L) {
+                    DiscountStamp(
+                        discountPercent = offer.discountPercent,
+                        isFlash = offer.flashDeal
                     )
                 }
             }
 
-            // Product Row
+            // 2. Editorial Hero Row: Prominent featured photo + crisp price & savings hierarchy
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(80.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(108.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
                         .border(
                             width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = RoundedCornerShape(14.dp)
-                        )
+                            color = accent.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(16.dp)
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     SmartOfferImage(
                         imageUrl = offer.imageUrl,
                         affiliateUrl = offer.affiliateUrl,
                         contentDescription = offer.title,
                         contentScale = ContentScale.Fit,
-                        fallbackIconSize = 26.dp,
+                        fallbackIconSize = 30.dp,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(4.dp)
+                            .padding(8.dp)
                     )
-                    if (offer.discountPercent > 0L) {
-                        DiscountStamp(
-                            discountPercent = offer.discountPercent,
-                            isFlash = offer.flashDeal,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(4.dp)
-                        )
-                    }
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = offer.title,
@@ -207,11 +200,13 @@ fun MkRankedProductGlassCard(
                     ) {
                         Text(
                             text = Formatters.formatBrl(offer.promoPrice),
-                            style = MaterialTheme.typography.titleMedium.copy(
+                            style = MaterialTheme.typography.titleLarge.copy(
                                 fontFamily = OutfitFontFamily,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             ).tabularNumbers(),
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (offer.originalPrice > offer.promoPrice) {
                             Text(
@@ -219,115 +214,52 @@ fun MkRankedProductGlassCard(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     textDecoration = TextDecoration.LineThrough
                                 ).tabularNumbers(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = onToggleFavorite,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .testTag("mk_fav_${offer.id}")
-                        ) {
-                            SpringAnimatedActionIcon(
-                                isActive = isFavorite,
-                                activeIcon = Icons.Filled.Favorite,
-                                inactiveIcon = Icons.Outlined.FavoriteBorder,
-                                contentDescription = if (isFavorite) "Remover dos favoritos" else "Favoritar",
-                                iconSize = 19.dp
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleAlert,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .testTag("mk_alert_${offer.id}")
-                        ) {
-                            SpringAnimatedActionIcon(
-                                isActive = hasAlert,
-                                activeIcon = Icons.Filled.NotificationsActive,
-                                inactiveIcon = Icons.Outlined.NotificationsNone,
-                                contentDescription = "Configurar alerta de preço",
-                                iconSize = 19.dp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Explained Ranking Box
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f),
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Por que recomendamos",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Text(
-                        text = ranked.explanationHeadline,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MkScoreMiniBar(
-                            label = "Aderência",
-                            percent = ranked.semanticScore.roundToInt(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        MkScoreMiniBar(
-                            label = "Oferta",
-                            percent = ranked.dealScore.roundToInt(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        MkScoreMiniBar(
-                            label = "Preço",
-                            percent = ranked.priceFitScore.roundToInt(),
-                            modifier = Modifier.weight(1f)
-                        )
                     }
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        ranked.explanationChips.forEach { chipText ->
+                        if (savingsAmount >= 1.0) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                shape = RoundedCornerShape(999.dp),
+                                color = savingsGreen.copy(alpha = 0.14f),
+                                border = BorderStroke(0.75.dp, savingsGreen.copy(alpha = 0.36f)),
+                                modifier = Modifier.testTag("mk_savings_pill_${offer.id}")
                             ) {
                                 Text(
-                                    text = chipText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    text = "Economize ${Formatters.formatBrl(savingsAmount)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ).tabularNumbers(),
+                                    color = savingsGreen,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        if (offer.couponCode.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accent.copy(alpha = 0.12f),
+                                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.32f))
+                            ) {
+                                Text(
+                                    text = "Cupom: ${offer.couponCode}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -335,7 +267,45 @@ fun MkRankedProductGlassCard(
                 }
             }
 
-            // Primary Action Row
+            // 3. Concise Editorial Reason Strip (zero star icons, zero cluttered metric bars)
+            if (ranked.explanationHeadline.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(22.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(primaryBg, accent)
+                                    )
+                                )
+                        )
+                        Text(
+                            text = ranked.explanationHeadline,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 4. Accessible Quick Actions Row (all touch targets >= 48dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -347,81 +317,128 @@ fun MkRankedProductGlassCard(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("mk_open_offer_${offer.id}"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = primaryBg,
                         contentColor = primaryFg
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp)
                 ) {
                     Text(
                         text = if (ranked.isFromMercadoLivreLive) "Ver no Mercado Livre" else "Ver oferta",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = primaryFg
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = primaryFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
                         tint = primaryFg,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onAddToCart,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("mk_cart_${offer.id}"),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isFavorite) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = 0.85.dp,
+                        color = if (isFavorite) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
-                        contentDescription = if (isInCart) "No carrinho" else "Adicionar ao carrinho",
-                        modifier = Modifier.size(17.dp)
-                    )
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("mk_fav_${offer.id}")
+                    ) {
+                        SpringAnimatedActionIcon(
+                            isActive = isFavorite,
+                            activeIcon = Icons.Filled.Favorite,
+                            inactiveIcon = Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remover dos favoritos" else "Favoritar oferta",
+                            iconSize = 20.dp
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isInCart) {
+                        primaryBg.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = 0.85.dp,
+                        color = if (isInCart) {
+                            primaryBg.copy(alpha = 0.42f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = onAddToCart,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("mk_cart_${offer.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isInCart) Icons.Filled.ShoppingCart else Icons.Filled.AddShoppingCart,
+                            contentDescription = if (isInCart) "No carrinho" else "Adicionar ao carrinho",
+                            tint = if (isInCart) primaryBg else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (hasAlert) {
+                        primaryBg.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = 0.85.dp,
+                        color = if (hasAlert) {
+                            primaryBg.copy(alpha = 0.42f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleAlert,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("mk_alert_${offer.id}")
+                    ) {
+                        SpringAnimatedActionIcon(
+                            isActive = hasAlert,
+                            activeIcon = Icons.Filled.NotificationsActive,
+                            inactiveIcon = Icons.Outlined.NotificationsNone,
+                            contentDescription = if (hasAlert) "Remover alerta de preço" else "Criar alerta de preço",
+                            iconSize = 20.dp
+                        )
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MkScoreMiniBar(
-    label: String,
-    percent: Int,
-    modifier: Modifier = Modifier
-) {
-    val clamped = percent.coerceIn(0, 100)
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "$clamped%",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold).tabularNumbers(),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-        LinearProgressIndicator(
-            progress = { clamped / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-        )
     }
 }
 

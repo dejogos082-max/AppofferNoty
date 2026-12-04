@@ -6,9 +6,11 @@ import com.example.data.model.PromoCampaign
 import com.example.data.model.ValidCategoryIconKeys
 import com.example.ui.components.CategoryIconGroup
 import com.example.ui.components.CategoryIconOptions
+import com.example.ui.components.MkAuraPalette
 import com.example.ui.components.computeMkAuraLobePoints
 import com.example.ui.components.computeMkAuraWavePoints
 import com.example.ui.components.filterCategoryIconOptions
+import com.example.ui.components.resolveMkAuraColorSet
 import com.example.domain.intelligence.MkLocalToolType
 import com.example.ui.screens.AdminCampaignTemplates
 import com.example.ui.screens.MkAuraDockStage
@@ -112,7 +114,7 @@ class MkAuraAndAdminEnhancementsTest {
     }
 
     @Test
-    fun `aura dock stage choreographs hero to header to thinking to active message and back to header`() {
+    fun `aura dock stage enforces single presence in active message while thinking and returns to header when idle`() {
         assertEquals(
             MkAuraDockStage.HERO,
             resolveMkAuraDockStage(isHeroMode = true, isAnalyzing = false, hasActiveStreamingText = false)
@@ -122,13 +124,32 @@ class MkAuraAndAdminEnhancementsTest {
             resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = false, hasActiveStreamingText = false)
         )
         assertEquals(
-            MkAuraDockStage.THINKING,
+            MkAuraDockStage.ACTIVE_MESSAGE,
             resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = true, hasActiveStreamingText = false)
         )
         assertEquals(
             MkAuraDockStage.ACTIVE_MESSAGE,
             resolveMkAuraDockStage(isHeroMode = false, isAnalyzing = true, hasActiveStreamingText = true)
         )
+    }
+
+    @Test
+    fun `thinking pulse color interpolation smoothly shifts between original crystalline blue and crimson red`() {
+        val calm = resolveMkAuraColorSet(0f)
+        assertEquals(MkAuraPalette.Sapphire, calm.primary)
+        assertEquals(MkAuraPalette.Cyan, calm.secondary)
+        assertEquals(MkAuraPalette.Violet, calm.tertiary)
+
+        val peakRed = resolveMkAuraColorSet(1f)
+        assertEquals(MkAuraPalette.ThinkingRuby, peakRed.primary)
+        assertEquals(MkAuraPalette.ThinkingCrimson, peakRed.secondary)
+        assertEquals(MkAuraPalette.ThinkingRose, peakRed.tertiary)
+
+        val midpoint = resolveMkAuraColorSet(0.5f)
+        assertTrue(midpoint.primary.red > calm.primary.red && midpoint.primary.red < peakRed.primary.red)
+        assertTrue(midpoint.primary.blue < calm.primary.blue && midpoint.primary.blue > peakRed.primary.blue)
+        assertEquals(calm, resolveMkAuraColorSet(-0.4f))
+        assertEquals(peakRed, resolveMkAuraColorSet(1.6f))
     }
 
     @Test

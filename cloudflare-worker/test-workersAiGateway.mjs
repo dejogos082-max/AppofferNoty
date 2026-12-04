@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import mkAiWorker from "./src/mkAiWorker.js";
 import {
   MK_WORKERS_AI_MODEL,
+  extractCardSelectionFromAnswer,
   handleMkWorkersAiChatRequest,
   resetRateLimiterForTests,
 } from "./src/workersAiGateway.js";
@@ -307,4 +308,76 @@ test("handles Workers AI missing binding (503), empty output (502), timeout (504
     makeEnv().env
   );
   assert.equal(oversized.status, 413);
+});
+
+test("extractCardSelectionFromAnswer parses NONE, 1-5 real IDs, caps at 5, and ignores hallucinated IDs", () => {
+  const validIds = ["o1", "o2", "o3", "o4", "o5", "o6"];
+
+  const noneResult = extractCardSelectionFromAnswer("Tudo bem! Como posso ajudar?\n[[MK_CARDS: NONE]]", validIds);
+  assert.equal(noneResult.cleanText, "Tudo bem! Como posso ajudar?");
+  assert.deepEqual(noneResult.cardSelection, {
+    hasExplicitDirective: true,
+    showCards: false,
+    offerIds: [],
+  });
+
+  const mixedResult = extractCardSelectionFromAnswer(
+    "Aqui estão os melhores itens.\n[[MK_CARDS: o3, fake_id, o1, o2, o4, o5, o6]]",
+    validIds
+  );
+  assert.equal(mixedResult.cleanText, "Aqui estão os melhores itens.");
+  assert.deepEqual(mixedResult.cardSelection, {
+    hasExplicitDirective: true,
+    showCards: true,
+    offerIds: ["o3", "o1", "o2", "o4", "o5"],
+  });
+});
+
+test("handleMkWorkersAiChatRequest emits validated cardSelection from MCP + client catalogCandidates and strips directive", async () => {
+  resetRateLimiterForTests();
+  const fixture = makeEnv({
+    AI: {
+      run: async () => ({
+        response:
+          "Comparei o notebook e o fone do catálogo e escolhi os dois melhores.\n[[MK_CARDS: offer-notebook-1, client-fone-9, invented-999]]",
+      }),
+    },
+  });
+
+  const response = await handleMkWorkersAiChatRequest(
+    chatRequest({
+      query: "Quero notebook ou fone em promoção",
+      prompt: "Mensagem atual do usuário: Quero notebook ou fone em promoção",
+      catalogCandidates: [
+        {
+          id: "client-fone-9",
+          title: "Fone Bluetooth ANC Pro",
+          promoPrice: 249.9,
+          originalPrice: 399.9,
+          discountPercent: 38,
+          category: "Tecnologia",
+          platform: "AMAZON",
+          flashDeal: true,
+          couponCode: "FONE20",
+        },
+      ],
+    }),
+    fixture.env
+  );
+
+  assert.equal(response.status, 200);
+  const sseText = await response.text();
+  assert.doesNotMatch(sseText, /\[\[MK_CARDS/);
+
+  const firstDataLine = sseText
+    .split("\n")
+    .find((line) => line.startsWith("data: ") && !line.includes("[DONE]"));
+  assert.ok(firstDataLine);
+  const parsed = JSON.parse(firstDataLine.slice("data: ".length));
+  assert.equal(parsed.text, "Comparei o notebook e o fone do catálogo e escolhi os dois melhores.");
+  assert.deepEqual(parsed.cardSelection, {
+    hasExplicitDirective: true,
+    showCards: true,
+    offerIds: ["offer-notebook-1", "client-fone-9"],
+  });
 });

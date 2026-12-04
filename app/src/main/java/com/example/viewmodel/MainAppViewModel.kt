@@ -1647,13 +1647,9 @@ class MainAppViewModel @Inject constructor(
                 price = preParsed.maxBudget
             )
 
-            val catalogOffers = if (shouldFetchOffers) {
-                (offersState.value as? UiState.Success)?.data
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
+            val catalogOffers = (offersState.value as? UiState.Success)?.data
+                ?.takeIf { it.isNotEmpty() }
+                ?: runCatching { offersPagingRepository.cachedActiveOffers.first() }.getOrDefault(emptyList())
 
             val isOfflineNow = mkLocalModelManager.isDeviceCurrentlyOffline()
             val liveMlItems: List<LiveMercadoLivreItem> =
