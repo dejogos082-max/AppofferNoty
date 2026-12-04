@@ -33,7 +33,7 @@ function makeEnv() {
       AI: {
         run: async (model, input) => {
           lastMessages = input.messages;
-          assert.equal(model, "@cf/meta/llama-3.1-8b-instruct-fast");
+          assert.equal(model, "@cf/ibm-granite/granite-4.0-h-micro");
           return { response: "Encontrei o notebook no catálogo e consultei o histórico." };
         },
       },
