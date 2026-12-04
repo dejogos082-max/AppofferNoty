@@ -104,7 +104,7 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Branch de implementação: `feature/mk-workers-ai-backend`.
 - Foi criado um Worker separado `frontmk-mk-ai` para a MK. O Worker existente `appoffer-media-api` (R2/mídia) não foi alterado em produção, evitando risco aos bindings e secrets já configurados.
 - URL do Worker dedicado: `https://frontmk-mk-ai.frontmk-rafael.workers.dev`.
-- Deploy Cloudflare confirmado: versão `ce02b41bce234c1faece759f66bc3969`, deployment id `ce02b41bce234c1faece759f66bc3969`.
+- Deploy Cloudflare confirmado: version id `ce02b41bce234c1faece759f66bc3969`, deployment id `36c5da9c-775a-4f44-b184-eb9ecdd8e031`.
 - Binding de Workers AI `AI` e variáveis de projeto Firestore foram configurados no Worker dedicado. Não registrar valores de chaves neste arquivo.
 
 ### Arquivos criados/alterados na branch
