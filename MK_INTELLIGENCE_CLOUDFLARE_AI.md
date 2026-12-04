@@ -69,9 +69,9 @@ Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway 
 - [ ] Manter regras de segurança Firestore e acesso server-side compatíveis com o novo fluxo.
 
 ### Fase 5 — Integração e testes
-- [ ] Trocar somente a implementação backend usada pela MK; preservar layout e comportamento visual.
+- [x] Alterar somente a implementação backend da MK na branch de PR; layout e comportamento visual preservados.
 - [x] Teste de inferência direto do modelo em português passou (Workers AI API). Teste ponta a ponta do Worker/app ainda pendente.
-- [x] Testes automatizados de integração simulada foram adicionados para busca e histórico; execução via GitHub Actions pendente.
+- [x] Testes automatizados de integração simulada para busca e histórico executados via GitHub Actions e passaram (run `47293593986`).
 - [ ] Testar dados ausentes, preços desatualizados, falha do modelo, limite gratuito e timeout.
 - [ ] Testar isolamento de dados privados e sanitização da memória coletiva.
 - [ ] Verificar que nenhum dado de aprendizado permanente é gravado no aparelho.
@@ -128,12 +128,12 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - A memória local antiga do app ainda existe no repositório e no fluxo de recomendação; foi removida apenas do prompt generativo da bridge. A migração completa da persistência de memória para nuvem permanece pendente.
 - A consulta do catálogo e histórico é paginada com limite defensivo de 20 páginas × 300 documentos; se o volume superar 6.000 registros por consulta, será necessário índice/cache dedicado e paginação adicional.
 - Testes Node não puderam ser executados localmente nesta sessão porque o ambiente não conseguiu resolver `github.com` para clonar o repositório. O workflow dedicado foi adicionado para executar os testes no GitHub Actions quando a PR for aberta.
-- O app Android ainda precisa ser recompilado com a branch e validado em dispositivo. Nenhum layout foi modificado.
+- O app Android precisa ser recompilado após resolver o Firebase config ausente e validado em dispositivo. Nenhum layout foi modificado.
 
 
 ### Revisão GitHub
 - Pull request aberta: [#1 — Implement Cloudflare Workers AI backend for MK Intelligence](https://github.com/dejogos082-max/AppofferNoty/pull/1).
-- O workflow de testes foi adicionado, mas não apareceu execução associada ao commit/PR até a última consulta. Testes automatizados permanecem pendentes de resultado.
+- O workflow `MK Workers AI Backend Tests` executou e passou; ver seção “Resultados de CI”.
 - O Worker foi publicado isoladamente; o app Android só passará a chamá-lo após a branch ser integrada e um novo APK ser compilado/instalado.
 
 
