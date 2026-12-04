@@ -495,7 +495,8 @@ class MkGeminiCloudBridge @Inject constructor(
     )
 
     companion object {
-        private const val TAG = "MkGeminiCloudBridge"\n        private const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
+        private const val TAG = "MkGeminiCloudBridge"
+        private const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
         const val MODEL_NAME = "gemini-3.8-flash"
         const val PRIMARY_MODEL_LABEL = "Gemini 3.8 Flash"
         private const val TIMEOUT_MS = 60_000L
