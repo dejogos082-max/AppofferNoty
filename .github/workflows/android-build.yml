@@ -110,20 +110,44 @@ jobs:
           fi
           keytool -list -v -keystore "$GITHUB_WORKSPACE/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
-      - name: Validate committed Firebase configuration
+      - name: Enforce the single committed Firebase configuration
         shell: bash
         run: |
           set -euo pipefail
-          test -s app/google-services.json
+          CONFIG="app/google-services.json"
+          test -s "$CONFIG"
+
+          # The app must use one committed source of Firebase configuration.
+          mapfile -t CONFIGS < <(find . -type f -name 'google-services.json' \
+            -not -path './.git/*' -not -path '*/build/*' -not -path './.gradle/*' | sort)
+          if [[ "${#CONFIGS[@]}" -ne 1 || "${CONFIGS[0]}" != "./app/google-services.json" ]]; then
+            printf 'Expected only ./app/google-services.json; found:\n%s\n' "${CONFIGS[*]}" >&2
+            exit 1
+          fi
+
           python - <<'PY'
           import json
           from pathlib import Path
-          config = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
-          clients = config.get("client", [])
-          expected = "com.frontmk.appoffer"
-          if not any(c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected for c in clients):
-              raise SystemExit(f"Firebase config does not contain Android package {expected}")
-          print("Firebase configuration validated for", expected)
+
+          path = Path("app/google-services.json")
+          config = json.loads(path.read_text(encoding="utf-8"))
+          project = config.get("project_info", {})
+          if project.get("project_id") != "appatualizacao-7216a":
+              raise SystemExit("Unexpected Firebase project_id in app/google-services.json")
+
+          package = "com.frontmk.appoffer"
+          matches = [
+              client for client in config.get("client", [])
+              if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == package
+          ]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected exactly one Firebase client for {package}; found {len(matches)}")
+          client = matches[0]
+          if not client.get("client_info", {}).get("mobilesdk_app_id"):
+              raise SystemExit("Firebase Android app_id is missing")
+          if not client.get("api_key", [{}])[0].get("current_key"):
+              raise SystemExit("Firebase API key is missing")
+          print(f"Using only {path} for {package} (project {project['project_id']})")
           PY
 
       - name: Build debug APK and debug bundle (cached, incremental)
