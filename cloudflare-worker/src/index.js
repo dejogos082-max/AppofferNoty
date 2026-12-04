@@ -1,5 +1,6 @@
 import { handleMcpRequest } from "./mcp.js";
 import { handleAiChatRequest } from "./aiGateway.js";
+import { handleMkWorkersAiChatRequest } from "./workersAiGateway.js";
 
 /**
  * FrontMK Offers — Private Cloudflare R2 Media Gateway Worker (`appoffer-media`).
@@ -629,6 +630,11 @@ export default {
       // Open Public MCP Server (JSON-RPC 2.0 + Discovery) — zero auth, CORS *, works independently of R2
       if (pathname === "/mcp" || pathname === "/mcp/" || pathname === "/mcp/manifest.json") {
         return await handleMcpRequest(request, env);
+      }
+
+      // MK Intelligence — Cloudflare Workers AI (authenticated, uses shared catalog/history)
+      if (pathname === "/ai/mk-chat" && method === "POST") {
+        return await handleMkWorkersAiChatRequest(request, env, authenticateWriteRequest);
       }
 
       // Authenticated Server-Side AI Streaming Gateway (POST /ai/chat) — keeps API key strictly in Worker Secrets

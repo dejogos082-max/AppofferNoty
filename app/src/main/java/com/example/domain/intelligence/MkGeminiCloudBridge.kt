@@ -1,7 +1,6 @@
 package com.example.domain.intelligence
 
 import android.util.Log
-import com.example.data.repository.CloudflareR2MediaRepository
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -42,7 +41,7 @@ enum class MkGeminiTransportMode(
 ) {
     AUTO(
         shortLabel = "Híbrido Auto",
-        description = "Tenta Firebase AI Logic e aciona automaticamente o Gateway FrontMK se houver bloqueio."
+        description = "Usa Cloudflare Workers AI. Firebase AI Logic só quando selecionado manualmente."
     ),
     FIREBASE_AI_LOGIC(
         shortLabel = "Firebase AI",
@@ -61,7 +60,7 @@ enum class MkGeminiTransportMode(
 
 enum class MkGeminiBackendChannel(val displaySuffix: String) {
     FIREBASE_DEVELOPER_API("Firebase AI"),
-    FRONTMK_WORKER_GATEWAY("Gateway FrontMK")
+    FRONTMK_WORKER_GATEWAY("Cloudflare Workers AI")
 }
 
 sealed interface MkGeminiTurnResult {
@@ -103,8 +102,7 @@ private data class FirebaseModelKey(
 @Singleton
 class MkGeminiCloudBridge @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val firebaseAuth: FirebaseAuth,
-    private val mediaRepository: CloudflareR2MediaRepository
+    private val firebaseAuth: FirebaseAuth
 ) {
     private val modelCache = ConcurrentHashMap<FirebaseModelKey, GenerativeModel>()
 
@@ -165,7 +163,7 @@ class MkGeminiCloudBridge @Inject constructor(
             liveContextSummary = liveContextSummary
         )
 
-        val gatewayBaseUrl = mediaRepository.activeWorkerBaseUrl()
+        val gatewayBaseUrl = MK_AI_WORKER_BASE_URL
         val executionPlan = buildTransportExecutionPlan(
             mode = transportMode,
             hasGatewayUrl = !gatewayBaseUrl.isNullOrBlank()
@@ -184,6 +182,7 @@ class MkGeminiCloudBridge @Inject constructor(
 
                 MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY -> streamViaFrontMkGateway(
                     workerBaseUrl = gatewayBaseUrl,
+                    userQuery = userMessage,
                     enrichedPrompt = enrichedPrompt,
                     trimmedHistory = trimmedHistory,
                     onPartialText = onPartialText
@@ -295,8 +294,8 @@ class MkGeminiCloudBridge @Inject constructor(
                 val userMsg = if (isAppCheckTokenError(e)) {
                     buildString {
                         appendLine("O Firebase App Check recusou o token de segurança deste aparelho.")
-                        appendLine("• Alternativa imediata: toque no seletor de motor no topo e escolha **Gateway FrontMK** (ou mantenha em **Híbrido Auto** com sua conta conectada).")
-                        append("• Para usar direto via Firebase AI Logic: abra **Perfil → Configurações → Firebase App Check** e valide o token.")
+                        appendLine("• Híbrido Auto usa Cloudflare Workers AI e não deve depender do Firebase App Check.")
+                        append("• Firebase AI Logic é uma opção separada; selecione-a manualmente apenas se quiser validar o App Check deste aparelho.")
                     }
                 } else {
                     "Não consegui consultar o Gemini agora (${e.localizedMessage?.take(120) ?: "erro de conexão"})."
@@ -316,6 +315,7 @@ class MkGeminiCloudBridge @Inject constructor(
 
     private suspend fun streamViaFrontMkGateway(
         workerBaseUrl: String?,
+        userQuery: String,
         enrichedPrompt: String,
         trimmedHistory: List<MkChatMessage>,
         onPartialText: (String) -> Unit
@@ -323,8 +323,8 @@ class MkGeminiCloudBridge @Inject constructor(
         val baseUrl = workerBaseUrl?.trimEnd('/')
         if (baseUrl.isNullOrBlank()) {
             return@withContext MkGeminiTurnResult.Failure(
-                userFacingMessage = "O Gateway FrontMK ainda não tem URL configurada. Configure o endpoint do servidor ou use o modo Firebase AI.",
-                technicalCause = "Missing Worker base URL for FrontMK AI Gateway"
+                userFacingMessage = "O endpoint Cloudflare Workers AI ainda não tem URL configurada.",
+                technicalCause = "Missing Worker base URL for Cloudflare Workers AI"
             )
         }
 
@@ -347,13 +347,14 @@ class MkGeminiCloudBridge @Inject constructor(
         val startMs = System.currentTimeMillis()
         var firstTokenLatencyMs = 0L
         val accumulated = StringBuilder()
-        var activeModelName = resolvedWorkingCandidate?.modelName ?: MODEL_NAME
+        var activeModelName = "cloudflare-workers-ai"
 
         try {
             val payload = JSONObject().apply {
                 put("model", activeModelName)
                 put("systemInstruction", BUILD_SYSTEM_INSTRUCTION)
                 put("prompt", enrichedPrompt)
+                put("query", userQuery.trim().take(1200))
                 val histArr = JSONArray()
                 trimmedHistory.forEach { msg ->
                     histArr.put(
@@ -367,7 +368,7 @@ class MkGeminiCloudBridge @Inject constructor(
             }
 
             val request = Request.Builder()
-                .url("$baseUrl/ai/chat")
+                .url("$baseUrl/ai/mk-chat")
                 .header("Authorization", "Bearer $idToken")
                 .header("Accept", "text/event-stream")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -379,8 +380,8 @@ class MkGeminiCloudBridge @Inject constructor(
                         val errBody = response.body?.string().orEmpty().take(200)
                         val friendly = when (response.code) {
                             401, 403 -> "Sua sessão expirou no Gateway FrontMK. Faça login novamente no Perfil."
-                            503 -> "O Gateway FrontMK está ativo, mas ainda falta configurar a chave server-side no servidor."
-                            else -> "O Gateway FrontMK retornou erro HTTP ${response.code}."
+                            503 -> "O Worker de IA está ativo, mas o binding Workers AI ainda não está configurado."
+                            else -> "Cloudflare Workers AI retornou erro HTTP ${response.code}."
                         }
                         return@withTimeout MkGeminiTurnResult.Failure(
                             userFacingMessage = friendly,
@@ -395,7 +396,7 @@ class MkGeminiCloudBridge @Inject constructor(
 
                     val bodyStream = response.body?.byteStream()
                         ?: return@withTimeout MkGeminiTurnResult.Failure(
-                            userFacingMessage = "O Gateway FrontMK não enviou dados de resposta.",
+                            userFacingMessage = "Cloudflare Workers AI não enviou dados de resposta.",
                             technicalCause = "Empty response stream from FrontMK Gateway"
                         )
 
@@ -427,7 +428,7 @@ class MkGeminiCloudBridge @Inject constructor(
                     val finalClean = MkRichResponseFormatter.sanitizeConversationalJargon(accumulated.toString()).trim()
                     if (finalClean.isBlank()) {
                         return@withTimeout MkGeminiTurnResult.Failure(
-                            userFacingMessage = "O Gateway FrontMK retornou uma resposta vazia.",
+                            userFacingMessage = "Cloudflare Workers AI retornou uma resposta vazia.",
                             technicalCause = "Empty SSE output from FrontMK Gateway"
                         )
                     }
@@ -447,13 +448,13 @@ class MkGeminiCloudBridge @Inject constructor(
             }
         } catch (e: TimeoutCancellationException) {
             MkGeminiTurnResult.Failure(
-                userFacingMessage = "O Gateway FrontMK demorou mais de 60 segundos para responder.",
+                userFacingMessage = "Cloudflare Workers AI demorou mais de 60 segundos para responder.",
                 technicalCause = "TimeoutCancellationException (FrontMK Gateway)"
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "FrontMK AI Gateway streaming failed", e)
+            Log.e(TAG, "Cloudflare Workers AI streaming failed", e)
             MkGeminiTurnResult.Failure(
                 userFacingMessage = "Falha ao conectar no Gateway FrontMK (${e.localizedMessage?.take(100) ?: "erro de rede"}).",
                 technicalCause = "${e.javaClass.simpleName} (FrontMK Gateway): ${e.localizedMessage.orEmpty()}"
@@ -473,11 +474,7 @@ class MkGeminiCloudBridge @Inject constructor(
             appendLine(liveContextSummary.trim())
             appendLine()
         }
-        if (memoryContext.isNotBlank()) {
-            appendLine("[MEMÓRIA LOCAL RECUPERADA DO USUÁRIO]")
-            appendLine(memoryContext.trim())
-            appendLine()
-        }
+        // Persistent MK memory is cloud-only. Workers AI retrieves shared cloud context server-side.
         if (isShoppingIntent && !offerCatalogContext.isNullOrBlank()) {
             appendLine("[OFERTAS REAIS VERIFICADAS NO CATÁLOGO DO APP]")
             appendLine(offerCatalogContext.trim())
@@ -499,6 +496,7 @@ class MkGeminiCloudBridge @Inject constructor(
 
     companion object {
         private const val TAG = "MkGeminiCloudBridge"
+        private const val MK_AI_WORKER_BASE_URL = "https://frontmk-mk-ai.frontmk-rafael.workers.dev"
         const val MODEL_NAME = "gemini-3.8-flash"
         const val PRIMARY_MODEL_LABEL = "Gemini 3.8 Flash"
         private const val TIMEOUT_MS = 60_000L
@@ -524,9 +522,12 @@ class MkGeminiCloudBridge @Inject constructor(
             mode: MkGeminiTransportMode,
             hasGatewayUrl: Boolean
         ): List<MkGeminiBackendChannel> = when (mode) {
-            MkGeminiTransportMode.AUTO -> buildList {
-                add(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
-                if (hasGatewayUrl) add(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
+            MkGeminiTransportMode.AUTO -> if (hasGatewayUrl) {
+                // Do not silently fall back to Firebase AI Logic: App Check can reject
+                // the device token and mask the actual Cloudflare gateway failure.
+                listOf(MkGeminiBackendChannel.FRONTMK_WORKER_GATEWAY)
+            } else {
+                listOf(MkGeminiBackendChannel.FIREBASE_DEVELOPER_API)
             }
 
             MkGeminiTransportMode.FIREBASE_AI_LOGIC -> listOf(
