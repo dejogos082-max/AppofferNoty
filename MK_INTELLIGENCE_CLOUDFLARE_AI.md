@@ -33,7 +33,7 @@ Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway 
 - Branch padrão confirmada: `main`.
 - Foi inspecionada a raiz do repositório; existe diretório `cloudflare-worker/`.
 - O diretório `cloudflare-worker/` contém `wrangler.toml`, `package.json`, `src/`, scripts de teste e setup relacionados ao Gateway Gemini existente.
-- O arquivo `MK_INTELLIGENCE_CLOUDFLARE_AI.md` não existia na branch `main); este documento está sendo criado para registrar o plano e as próximas ações.
+- O arquivo `MK_INTELLIGENCE_CLOUDFLARE_AI.md` não existia na branch `main`; este documento está sendo criado para registrar o plano e as próximas ações.
 - Em investigação anterior da MK, foram examinados `MkMemoryRepository.kt`, `MkIntelligenceModels.kt`, `MkLocalContextHelper.kt` e `MkLocalModelManager.kt`. A base atual possui memória local/Firestore e lógica de recomendação local; a implementação descrita em `MkLocalModelManager.kt` não usa modelo generativo local. A nova arquitetura deverá mover a memória de aprendizado para nuvem e tornar a memória coletiva a fonte compartilhada.
 - **Até este registro, nenhum arquivo de código do aplicativo ou workflow de build foi alterado.** A ação executada nesta etapa é a criação deste documento de acompanhamento.
 
