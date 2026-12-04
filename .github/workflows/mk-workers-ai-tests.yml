@@ -7,6 +7,7 @@ on:
       - ".github/workflows/mk-workers-ai-tests.yml"
   push:
     branches:
+      - "main"
       - "feature/mk-workers-ai-backend"
     paths:
       - "cloudflare-worker/**"
