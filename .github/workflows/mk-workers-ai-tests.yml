@@ -1,0 +1,30 @@
+name: MK Workers AI Backend Tests
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/mk-workers-ai-tests.yml"
+  push:
+    branches:
+      - "feature/mk-workers-ai-backend"
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/mk-workers-ai-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Cloudflare Worker tests
+        working-directory: cloudflare-worker
+        run: npm test
