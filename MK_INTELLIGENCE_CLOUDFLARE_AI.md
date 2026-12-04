@@ -4,7 +4,7 @@
 
 ## Objetivo
 
-Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway FrontMK, que foram reportados como não funcionais) por Cloudflare Workers AI, mantendo a experiência de conversa e a interface existentes do FrontMK Offers.
+A MK Intelligence deve usar exclusivamente Cloudflare Workers AI no Worker dedicado frontmk-mk-ai. Gemini e Firebase AI Logic foram removidos do fluxo da MK e não devem ser reintroduzidos como fallback. O restante do FrontMK Offers já estava funcionando e deve permanecer intacto.
 
 ## Requisitos definidos pelo proprietário
 
@@ -289,3 +289,16 @@ O código do Worker já foi publicado diretamente via Cloudflare API, mas a veri
 No Cloudflare, gere um API token para o account correto com permissões de Workers Scripts/Workers Editor (incluindo editar secrets) e Workers AI, e atualize o secret de Actions do repositório `CLOUDFLARE_API_TOKEN`. Não envie o token pelo chat. O workflow usa o account ID fixo no arquivo Wrangler e extrai a Firebase API key do cliente `com.frontmk.appoffer` para criar o secret no Worker. Após atualizar o token, execute manualmente o workflow `Deploy FrontMK MK Intelligence Workers AI`.
 
 A etapa `wrangler whoami` foi removida do workflow porque exige listar contas e pode falhar com tokens escopados mesmo quando o account ID está explicitamente configurado. A permissão efetiva necessária será validada pela operação de deploy/secret.
+
+
+## Correção de escopo e status atual — 2026-12-04
+
+O proprietário confirmou que o FrontMK Offers já estava funcionando; o único problema a corrigir é a MK Intelligence conectando e respondendo por Cloudflare Workers AI. Não reintroduzir Gemini nem Firebase AI Logic, não alterar telas/layout, o app em geral, o pipeline APK/AAB, nem o Worker de mídia/R2.
+
+- A bridge Android atual usa exclusivamente https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat e não envia token Firebase Auth; o Worker mantém o endpoint público compatível com essa chamada e limita requisições por IP.
+- O binding AI do Cloudflare está configurado. O Worker também precisa de FIREBASE_API_KEY para consultar o catálogo/histórico público do Firestore via MCP. Essa é a Firebase Web API key pública do google-services.json do app, usada somente para leitura de dados do app; não é Firebase AI Logic nem uma chave de modelo.
+- A configuração Cloudflare foi atualizada para incluir FIREBASE_API_KEY como variável do Worker. A variável foi configurada diretamente no Worker, sem colocar o valor no repositório ou no APK.
+- O workflow dedicado foi corrigido: gera um arquivo de configuração temporário no runner a partir do app/google-services.json, não tenta mais executar wrangler secret put contra uma variável plain-text, faz dry-run e deploy do Worker dedicado, e inclui teste HTTP de inferência real no endpoint /ai/mk-chat.
+- Commits desta correção: 79523a73b05ad5f8672472b823cf0022aad1131d, d9cd1686fb9ea867ec264dff1c6b700ff1f5fd31, 02871a5aeba1ae16603a1727963dcb14315c3c87.
+- Deploy ativo confirmado antes da última atualização do workflow: versão 4a21fe8a-6292-4625-b47e-408f92172da5, 100% do tráfego. Após a correção do binding, a validação de chat real fica no workflow de deploy; não marcar como validada até o job concluir.
+- Nenhum arquivo de UI ou workflow APK/AAB foi alterado nesta correção. O Worker de mídia/R2 permanece separado.
