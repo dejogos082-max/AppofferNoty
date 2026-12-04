@@ -35,9 +35,9 @@ jobs:
 
       - name: Test live MK chat inference
         run: |
-          response="$(curl --fail --silent --show-error --max-time 60 \\
-            -H 'Content-Type: application/json' \\
-            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \\
+          response="$(curl --fail --silent --show-error --max-time 60 \
+            -H 'Content-Type: application/json' \
+            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \
             https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat)"
           printf '%s' "$response" | grep -q '"text"' || {
             echo "::error::Live MK chat endpoint did not return an SSE text frame"
@@ -106,9 +106,9 @@ jobs:
 
       - name: Smoke test live Workers AI chat
         run: |
-          response="$(curl --fail --silent --show-error --max-time 60 \\
-            -H 'Content-Type: application/json' \\
-            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \\
+          response="$(curl --fail --silent --show-error --max-time 60 \
+            -H 'Content-Type: application/json' \
+            --data '{"query":"Olá MK","prompt":"Responda apenas: MK Workers AI funcionando.","history":[]}' \
             https://frontmk-mk-ai.frontmk-rafael.workers.dev/ai/mk-chat)"
           printf '%s' "$response" | grep -q '"text"' || {
             echo "::error::MK chat endpoint did not return an SSE text frame"
