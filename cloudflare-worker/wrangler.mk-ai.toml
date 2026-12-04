@@ -1,0 +1,28 @@
+name = "frontmk-mk-ai"
+main = "src/mkAiWorker.js"
+compatibility_date = "2026-11-28"
+account_id = "7b6b27d12265ebd16b19f2cf1577f778"
+
+[ai]
+binding = "AI"
+remote = true
+
+[vars]
+FIREBASE_PROJECT_ID = "appatualizacao-7216a"
+FIRESTORE_DATABASE_ID = "ai-studio-android-lumeofer-3f76e40c-6718-4c3c-9732-ff4ba7bd3d4e"
+MK_RATE_LIMIT_MAX = "20"
+MK_RATE_LIMIT_WINDOW_MS = "60000"
+FIRESTORE_FETCH_TIMEOUT_MS = "10000"
+# Set ALLOWED_ORIGINS to a comma-separated list only if browser clients are enabled.
+ALLOWED_ORIGINS = ""
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+head_sampling_rate = 1
