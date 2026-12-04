@@ -13,6 +13,8 @@ FIRESTORE_DATABASE_ID = "ai-studio-android-lumeofer-3f76e40c-6718-4c3c-9732-ff4b
 MK_RATE_LIMIT_MAX = "20"
 MK_RATE_LIMIT_WINDOW_MS = "60000"
 FIRESTORE_FETCH_TIMEOUT_MS = "10000"
+# Public Firebase web API key is injected from app/google-services.json by CI; never commit its value.
+FIREBASE_API_KEY = ""
 # Set ALLOWED_ORIGINS to a comma-separated list only if browser clients are enabled.
 ALLOWED_ORIGINS = ""
 
