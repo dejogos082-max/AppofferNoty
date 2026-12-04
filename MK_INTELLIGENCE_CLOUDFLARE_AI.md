@@ -146,3 +146,10 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - O Worker foi redeployado após corrigir busca de termos de higiene e adicionar cache de borda; versão ativa Cloudflare `d8c8a6a0-251f-4bce-a31d-e5c5749e7fab`.
 
 - O cache de borda foi adicionado para catálogo e histórico com TTL de 60 segundos; o smoke test /health continua passando após o redeploy.
+
+
+### Correção do erro vermelho do KSP — 2026-12-04
+- Inspecionados os logs do workflow Android run `47294756195`: o erro vermelho era uma exceção não fatal do processo auxiliar do KSP/IntelliJ (`ApplicationManager.getApplication() == null`, em `FileDocumentManager.getInstance`). O Gradle concluiu `BUILD SUCCESSFUL` tanto para Debug quanto para Release; portanto, não era falha de compilação do código do app.
+- Atualizada a versão do plugin KSP no catálogo de versões de `2.3.5` para `2.3.12`, versão indicada na documentação atual do KSP como compatível com Kotlin 2.4.x e AGP 8.13+.
+- Arquivo alterado: `gradle/libs.versions.toml`. Nenhuma tela/layout ou workflow de APK/AAB foi alterado.
+- A validação automática da nova versão está pendente neste commit; registrar o resultado do Android Build assim que o GitHub Actions concluir.
