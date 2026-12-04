@@ -69,7 +69,7 @@ test("retrieves catalog and price history and returns existing SSE contract", as
   assert.match(response.headers.get("content-type") || "", /text\/event-stream/);
   const body = await response.text();
   assert.match(body, /"text":"Encontrei o notebook no catálogo/);
-  assert.match(body, /"model":"@cf\/meta\/llama-3\.1-8b-instruct-fast"/);
+  assert.match(body, /"model":"@cf\/ibm-granite\/granite-4\.0-h-micro"/);
   const messages = fixture.getMessages();
   assert.ok(messages);
   const system = messages[0].content;
