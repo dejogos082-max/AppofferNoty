@@ -135,3 +135,10 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 - Pull request aberta: [#1 — Implement Cloudflare Workers AI backend for MK Intelligence](https://github.com/dejogos082-max/AppofferNoty/pull/1).
 - O workflow de testes foi adicionado, mas não apareceu execução associada ao commit/PR até a última consulta. Testes automatizados permanecem pendentes de resultado.
 - O Worker foi publicado isoladamente; o app Android só passará a chamá-lo após a branch ser integrada e um novo APK ser compilado/instalado.
+
+
+### Resultados de CI — 2026-12-04
+- Workflow `MK Workers AI Backend Tests`: **success** no commit `0923dd45dc6f22a733bfc1b00adf14f3234b8634` (run `47293593986`). Os testes Node passaram.
+- Workflow `Android Build`: **failure antes da compilação Kotlin**, no guard `test -s app/google-services.json`. O arquivo esperado não existe na árvore do repositório; há `google-services (1).json` na raiz, mas não foi copiado para `app/google-services.json` para respeitar o escopo de alteração somente da MK. Portanto, o código Android ainda não foi validado por Gradle nesta execução.
+- O Worker `frontmk-mk-ai` e seu binding `AI` estão implantados; a versão ativa foi confirmada pela API Cloudflare. O teste de inferência direta do modelo passou.
+- Próximo bloqueio para validar o app: disponibilizar o Firebase config no caminho esperado pelo workflow, sem alterar o workflow APK/AAB.
