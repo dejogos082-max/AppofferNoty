@@ -6,7 +6,14 @@ on:
     branches:
       - main
     paths:
-      - "cloudflare-worker/**"
+      - "cloudflare-worker/src/index.js"
+      - "cloudflare-worker/src/aiGateway.js"
+      - "cloudflare-worker/src/mcp.js"
+      - "cloudflare-worker/wrangler.toml"
+      - "cloudflare-worker/package.json"
+      - "cloudflare-worker/test-ai-gateway.mjs"
+      - "cloudflare-worker/test-worker.mjs"
+      - "cloudflare-worker/verify-r2-live.mjs"
       - ".github/workflows/deploy-frontmk-gateway.yml"
 
 permissions:
