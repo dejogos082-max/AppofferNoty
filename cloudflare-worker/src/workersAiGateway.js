@@ -64,17 +64,17 @@ function cleanHistory(raw) {
 
 function searchTerms(query) {
   const normalized = String(query || "")
-    .normalize("NFD").replace(/[\\u0300-\\u036f]/g, "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\\b(rtx|gtx)\\s*(\\d{3,4})\\s*(ti|super)?\\b/g, (_, a, b, suffix) => `${a} ${b}${suffix ? " " + suffix : ""}`)
-    .replace(/[^a-z0-9\\s-]/g, " ");
+    .replace(/\b(rtx|gtx)\s*(\d{3,4})\s*(ti|super)?\b/g, (_, a, b, suffix) => `${a} ${b}${suffix ? " " + suffix : ""}`)
+    .replace(/[^a-z0-9\s-]/g, " ");
   const stopwords = new Set([
     "quero","procuro","buscar","busca","pesquisar","pesquisa","me","um","uma","de","do","da","com","para","por","qual","quais","melhor","melhores","barato","barata","preco","precos","historico","produto","produtos","oferta","ofertas","tem","no","na","e","ou","ate","esse","esta","aquele"
   ]);
-  const words = normalized.split(/\\s+/).filter((w) => w.length > 1 && !stopwords.has(w));
+  const words = normalized.split(/\s+/).filter((w) => w.length > 1 && !stopwords.has(w));
   const candidates = [];
-  const gpu = normalized.match(/\\b(?:rtx|gtx)\\s*\\d{3,4}\\s*(?:ti|super)?\\b/i);
-  if (gpu) candidates.push(gpu[0].replace(/\\s+/g, " ").trim());
+  const gpu = normalized.match(/\b(?:rtx|gtx)\s*\d{3,4}\s*(?:ti|super)?\b/i);
+  if (gpu) candidates.push(gpu[0].replace(/\s+/g, " ").trim());
   if (wantsNotebook(query)) candidates.push("notebook gamer", "notebook");
   if (words.length) candidates.push(words.slice(0, 3).join(" "));
   if (words.length > 1) candidates.push(words.slice(-2).join(" "));
