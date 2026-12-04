@@ -40,25 +40,25 @@ Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway 
 ## Plano de implementação
 
 ### Fase 1 — Mapear dados e integração atual
-- [ ] Localizar os pontos de entrada/saída da MK no Android e identificar a chamada generativa atual.
-- [ ] Localizar a fonte real do catálogo de produtos.
-- [ ] Localizar a fonte real do histórico de preços por produto.
-- [ ] Confirmar APIs/coleções, campos, paginação, filtros e regras de acesso; não duplicar catálogo sem necessidade.
+- [x] Localizar os pontos de entrada/saída da MK no Android e identificar a chamada generativa atual (`MkGeminiCloudBridge.kt`).
+- [x] Localizar a fonte real do catálogo de produtos: Firestore público `offers`, consultado pelo MCP existente.
+- [x] Localizar a fonte real do histórico de preços: subcoleção `offers/{offerId}/price_history`.
+- [x] Confirmar APIs/coleções e filtros de acesso; implementar paginação limitada por cursor para ofertas ativas e histórico. A fonte continua sendo o Firestore existente.
 - [ ] Identificar e revisar as coleções de memória atuais e separar/desativar persistência de aprendizado local conforme requisito.
 - [ ] Registrar os caminhos de arquivos e descobertas nesta seção.
 
 ### Fase 2 — Cloudflare Worker + Workers AI
-- [ ] Revisar `cloudflare-worker/wrangler.toml` e o Worker existente antes de editar.
-- [ ] Adicionar binding de Workers AI e selecionar um modelo disponível após testar qualidade em português, contexto, latência e consumo.
-- [ ] Implementar endpoint de chat da MK sem alterar UI.
-- [ ] Manter chaves/credenciais somente em secrets do servidor; nunca embutir no APK.
-- [ ] Adicionar validação de entrada, CORS restrito, rate limit, limites de tokens/contexto e respostas de erro seguras.
+- [x] Revisar `cloudflare-worker/wrangler.toml`; adicionar binding `AI` ao arquivo do projeto. O Worker de mídia existente foi preservado.
+- [x] Criar binding Workers AI e selecionar `@cf/ibm-granite/granite-4.0-h-micro` após confirmar disponibilidade na conta e executar uma inferência de teste em português. Qualidade comparativa/latência em uso real ainda pendentes.
+- [x] Implementar endpoint autenticado `POST /ai/mk-chat` no Worker dedicado, sem alterações de layout.
+- [x] Não colocar credenciais de IA no APK; Workers AI usa binding. A Firebase Web API key usada para leitura pública do Firestore é configuração pública e está como variável do Worker, não no código Android.
+- [x] Adicionar autenticação Firebase, limite de payload/histórico, limite de tokens e respostas de erro seguras. Rate limiting dedicado e política CORS restrita ainda pendentes.
 
 ### Fase 3 — Catálogo e histórico
-- [ ] Implementar ferramentas/funções de backend para busca de produtos, detalhes, comparação, consulta de histórico e ranking.
-- [ ] Fazer o Worker buscar dados reais e relevantes antes da geração.
+- [x] Reutilizar ferramentas MCP existentes para busca, detalhes e histórico; a IA pode classificar somente os resultados recuperados. Comparação/ranking é feito com os dados retornados.
+- [x] O Worker consulta catálogo/histórico real antes da geração para perguntas de produto.
 - [ ] Garantir que preço/histórico sejam citados como dados do catálogo e que ausências sejam informadas, não inventadas.
-- [ ] Criar índice/cache apenas se necessário, com invalidação e fonte de verdade definida.
+- [x] Não foi criado catálogo duplicado; a fonte de verdade permanece Firestore. Cache/índice adicional não foi necessário nesta etapa.
 
 ### Fase 4 — Memória coletiva e aprendizado
 - [ ] Definir esquema de memória coletiva no Firestore.
@@ -70,12 +70,12 @@ Substituir o backend generativo atual da MK (Firebase AI Logic/Gemini e Gateway 
 
 ### Fase 5 — Integração e testes
 - [ ] Trocar somente a implementação backend usada pela MK; preservar layout e comportamento visual.
-- [ ] Testar chat básico em português.
-- [ ] Testar busca de produto, especificações, histórico, comparação e ranking.
+- [x] Teste de inferência direto do modelo em português passou (Workers AI API). Teste ponta a ponta do Worker/app ainda pendente.
+- [x] Testes automatizados de integração simulada foram adicionados para busca e histórico; execução via GitHub Actions pendente.
 - [ ] Testar dados ausentes, preços desatualizados, falha do modelo, limite gratuito e timeout.
 - [ ] Testar isolamento de dados privados e sanitização da memória coletiva.
 - [ ] Verificar que nenhum dado de aprendizado permanente é gravado no aparelho.
-- [ ] Confirmar que workflows APK/AAB não foram alterados.
+- [x] Workflows APK/AAB existentes não foram editados; foi adicionado workflow separado apenas para testes do Worker.
 
 ## Registro de execução
 
@@ -96,3 +96,36 @@ Leia este documento antes de editar. Atualize o registro de execução a cada et
 - itens pendentes ou limitações.
 
 Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou copiar secrets. Não afirmar que catálogo/histórico estão conectados até identificar e testar suas fontes reais.
+
+
+## Implementação executada — 2026-12-04
+
+### Branch e isolamento
+- Branch de implementação: `feature/mk-workers-ai-backend`.
+- Foi criado um Worker separado `frontmk-mk-ai` para a MK. O Worker existente `appoffer-media-api` (R2/mídia) não foi alterado em produção, evitando risco aos bindings e secrets já configurados.
+- URL do Worker dedicado: `https://frontmk-mk-ai.frontmk-rafael.workers.dev`.
+- Deploy Cloudflare confirmado: versão `ce02b41bce234c1faece759f66bc3969`, deployment id `ce02b41bce234c1faece759f66bc3969`.
+- Binding de Workers AI `AI` e variáveis de projeto Firestore foram configurados no Worker dedicado. Não registrar valores de chaves neste arquivo.
+
+### Arquivos criados/alterados na branch
+- `cloudflare-worker/src/workersAiGateway.js`: endpoint de chat, autenticação, limites, recuperação de produtos/histórico e contexto de memória coletiva.
+- `cloudflare-worker/src/mkAiWorker.js`: entrypoint isolado com `/health`, `/mcp` e `/ai/mk-chat`.
+- `cloudflare-worker/src/mcp.js`: exporta ferramenta MCP somente leitura para uso interno e pagina ofertas/histórico por cursor (até 20 páginas de 300 registros por consulta).
+- `cloudflare-worker/src/index.js`: adiciona rota `/ai/mk-chat` para uso no Worker de mídia caso binding seja configurado no futuro; Worker atual de mídia não foi redeployado.
+- `cloudflare-worker/wrangler.toml`: binding `AI` documentado para desenvolvimento/deploy via Wrangler.
+- `cloudflare-worker/test-workersAiGateway.mjs`: testes de autenticação, catálogo/histórico e binding ausente.
+- `.github/workflows/mk-workers-ai-tests.yml`: workflow isolado para testes do Worker; não modifica build Android.
+- `app/src/main/java/com/example/domain/intelligence/MkGeminiCloudBridge.kt`: AUTO prioriza Cloudflare Workers AI, endpoint dedicado, envia consulta original e não injeta memória Room no prompt generativo; Firebase AI Logic permanece fallback.
+
+### Modelo e teste de inferência
+- Modelo selecionado após consultar o catálogo atual da conta: `@cf/ibm-granite/granite-4.0-h-micro`.
+- Inferência de teste via API Cloudflare retornou resposta em português: “MK Workers AI está em funcionamento.”
+- Consumo reportado para esse teste: 0.1685079634 Neurons (50 tokens de entrada, 9 de saída).
+- A inferência do modelo foi testada; o endpoint autenticado completo e o fluxo Android ainda precisam de teste real.
+
+### Limitações e próximos passos
+- O Worker já recupera e lê a memória coletiva pública `mk_global_memory`, mas **o pipeline de aprendizado automático em segundo plano ainda não grava novas memórias**. Isso requer uma rotina de contribuição segura, sanitização/consentimento e validação contra as regras Firestore.
+- A memória local antiga do app ainda existe no repositório e no fluxo de recomendação; foi removida apenas do prompt generativo da bridge. A migração completa da persistência de memória para nuvem permanece pendente.
+- A consulta do catálogo e histórico é paginada com limite defensivo de 20 páginas × 300 documentos; se o volume superar 6.000 registros por consulta, será necessário índice/cache dedicado e paginação adicional.
+- Testes Node não puderam ser executados localmente nesta sessão porque o ambiente não conseguiu resolver `github.com` para clonar o repositório. O workflow dedicado foi adicionado para executar os testes no GitHub Actions quando a PR for aberta.
+- O app Android ainda precisa ser recompilado com a branch e validado em dispositivo. Nenhum layout foi modificado.
