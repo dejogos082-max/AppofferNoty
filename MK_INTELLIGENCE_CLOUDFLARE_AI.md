@@ -250,3 +250,27 @@ Não modificar layout. Não alterar o pipeline de build APK/AAB. Não expor ou c
 
 
 
+
+
+## Auditoria e correções — 2026-12-04
+
+### Correções aplicadas no repositório
+- Restaurado `app/google-services.json` a partir do commit válido anterior, mantendo o cliente Firebase `com.frontmk.appoffer`. A falha de build do último commit era causada pela ausência desse arquivo.
+- Criado `cloudflare-worker/wrangler.mk-ai.toml` com Worker isolado `frontmk-mk-ai`, entrypoint `src/mkAiWorker.js`, binding Workers AI `AI` e configuração Firestore específica.
+- Criado workflow `.github/workflows/deploy-mk-workers-ai.yml` para testar, validar bundle, configurar a chave Firebase server-side e publicar apenas o Worker do MK.
+- Ajustado `.github/workflows/deploy-frontmk-gateway.yml` para não disparar o deploy do Worker de mídia/R2 por alterações exclusivas do MK.
+- Ajustado `.github/workflows/mk-workers-ai-tests.yml` para executar testes em pushes na branch `main`.
+- Testes do backend MK passaram no GitHub Actions após essas alterações.
+
+### Bloqueio externo de deploy
+O workflow dedicado validou o bundle Wrangler, mas falhou ao publicar o secret `FIREBASE_API_KEY` por erro Cloudflare API `Authentication error [code: 10000]` no recurso de secrets do Worker `frontmk-mk-ai`. O secret do GitHub `CLOUDFLARE_API_TOKEN` precisa ser substituído/ajustado pelo proprietário com permissões para editar Workers Scripts e secrets no account `7b6b27d12265ebd16b19f2cf1577f778`. Não registrar o token no repositório nem no aplicativo.
+
+### Segurança / limitações ainda abertas
+- O endpoint de chat atual está configurado como público sem Firebase Auth; o rate limiter atual usa memória do isolate e não é global/persistente. Isso é aceitável apenas para teste controlado, não como proteção forte contra abuso ou consumo de Workers AI.
+- A memória compartilhada `mk_global_memory` é consultada em modo somente leitura. Aprendizado automático e escrita coletiva continuam desativados, deliberadamente, até existir sanitização, validação, deduplicação e proteção contra prompt/data poisoning.
+- Não afirmar que o Worker foi atualizado em produção enquanto o deploy falhar por autenticação Cloudflare.
+
+### Validação pendente
+- Confirmar conclusão do workflow Android após restauração do Firebase config.
+- Corrigir permissões do secret Cloudflare e executar novamente `Deploy FrontMK MK Intelligence Workers AI`.
+- Após deploy, confirmar `/health` e realizar uma chamada real autenticada/limitada ao chat.
