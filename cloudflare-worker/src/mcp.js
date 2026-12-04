@@ -203,6 +203,20 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
     return Array.isArray(mockData) ? mockData : [];
   }
 
+  // Short-lived edge cache keeps catalog/history lookups fast without making
+  // the product list or price history stale for long.
+  const cacheable = collectionPath === "offers" || collectionPath.includes("/price_history");
+  const edgeCache = globalThis.caches?.default;
+  const cacheKey = new Request("https://mk-data-cache.invalid/" + encodeURIComponent(collectionPath) + "?pageSize=" + pageSize);
+  if (cacheable && edgeCache) {
+    try {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) return await cached.json();
+    } catch {
+      // Cache is an optimization; Firestore remains the source of truth.
+    }
+  }
+
   const projectId = (env?.FIREBASE_PROJECT_ID || "appatualizacao-7216a").trim();
   const databaseId = (env?.FIRESTORE_DATABASE_ID || "(default)").trim();
   const apiKey = (env?.FIREBASE_API_KEY || "").trim();
@@ -283,7 +297,20 @@ async function fetchPublicCollection(env, collectionPath, pageSize = 200) {
     cursor = nextCursor;
   }
 
-  return documents.map(decodeFirestoreDocument);
+  const decoded = documents.map(decodeFirestoreDocument);
+  if (cacheable && edgeCache) {
+    try {
+      await edgeCache.put(cacheKey, new Response(JSON.stringify(decoded), {
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+        },
+      }));
+    } catch {
+      // Cache write failures must not fail a catalog query.
+    }
+  }
+  return decoded;
 }
 async function fetchActiveOffers(env) {
   const docs = await fetchPublicCollection(env, "offers", 300);
