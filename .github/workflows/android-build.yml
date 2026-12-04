@@ -110,19 +110,21 @@ jobs:
           fi
           keytool -list -v -keystore "$GITHUB_WORKSPACE/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
-      - name: Restore Firebase configuration
+      - name: Validate committed Firebase configuration
         shell: bash
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -euo pipefail
-          if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
-            echo "ERROR: GitHub Secret GOOGLE_SERVICES_JSON is empty or unavailable." >&2
-            exit 1
-          fi
-          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          python -c "import json; json.load(open('app/google-services.json', encoding='utf-8'))"
-          echo "Firebase configuration restored and validated."
+          test -s app/google-services.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
+          clients = config.get("client", [])
+          expected = "com.frontmk.appoffer"
+          if not any(c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected for c in clients):
+              raise SystemExit(f"Firebase config does not contain Android package {expected}")
+          print("Firebase configuration validated for", expected)
+          PY
 
       - name: Build debug APK and debug bundle (cached, incremental)
         run: |
